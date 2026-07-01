@@ -23,6 +23,9 @@ meta:
     "Grounding uplift" evals compare the grounded agent against the same model
     with no tools. Uplift = grounded answer carries location/soil/climate-specific
     structure (a distribution + surfaced assumptions) that the baseline cannot.
+    IMPORTANT: uplift is judged on answer SPECIFICITY + HONESTY, NOT on agronomic
+    OUTCOME improvement — the only paper claiming grounding lifts outcomes (49%/67%
+    profit) was refuted in the research pass. Do not claim outcome gains.
 
 evals:
 

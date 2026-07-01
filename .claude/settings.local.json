@@ -46,7 +46,9 @@
       "Bash(.venv/Scripts/python.exe -c 'import sys; sys.path.insert\\(0,'\\\\''src'\\\\''\\); import apsim_mcp; print\\('\\\\''tools:'\\\\'', apsim_mcp.__all__\\)')",
       "Bash(.venv/Scripts/python.exe -m pytest -q)",
       "Bash(git add *)",
-      "Bash(git -c user.name=Claude -c user.email=noreply@anthropic.com commit -q -m ' *)"
+      "Bash(git -c user.name=Claude -c user.email=noreply@anthropic.com commit -q -m ' *)",
+      "WebFetch(domain:socket.dev)",
+      "WebFetch(domain:libraries.io)"
     ]
   }
 }

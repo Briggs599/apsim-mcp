@@ -112,32 +112,36 @@ def _fail_closed(
 # Engine internals (# VERIFY against installed apsimNGpy)
 # ---------------------------------------------------------------------------
 def _build_model(crop: str, soil: ds.SoilResolution, climate: ds.ClimateResolution) -> Any:
-    # VERIFY: loading a base .apsimx template for the crop. Confirm the current
-    # apsimNGpy entry point (e.g. ApsimModel(path) / CoreModel / load_default_...).
+    # VERIFY-ON-INSTALL (researched, apsimNGpy v1.5.5 — confirm signature):
+    #   from apsimNGpy.core.apsim import ApsimModel
+    #   model = ApsimModel(<base .apsimx for crop>)   # subclasses CoreModel
+    # Use inspect_model() to discover the paths edited in _apply_overrides.
     raise NotImplementedError(
-        "VERIFY: load base .apsimx for crop via installed apsimNGpy."
+        "VERIFY: load base .apsimx via apsimNGpy.core.apsim.ApsimModel."
     )
 
 
 def _apply_overrides(model: Any, assumptions: Assumptions, options: dict[str, Any]) -> None:
-    # VERIFY: the editing API. Confirm how to, on the installed apsimNGpy:
-    #   - replace the weather/.met node (climate.met_path)
-    #   - attach the resolved APSoil profile (soil.handle)
-    #   - edit the sowing rule (date/window, cultivar, population)
-    #   - set fertiliser N rate and initial water/N
-    # Likely one of: model.edit_model(...), model.replace_met_file(...),
-    # replace/inspect helpers, or a Manager-script parameter setter.
+    # VERIFY-ON-INSTALL (researched, apsimNGpy v1.5.5 — confirm signature):
+    #   model.edit_model_by_path(path, **kwargs)  # dispatches by node type:
+    #     - Weather node  -> point at the SILO .met (climate.met_path)
+    #     - Cultivar/Manager (sowing rule: date/window, cultivar, population)
+    #     - Fertilise Manager (N rate), initial water/N nodes
+    #     - Soil node -> attach the ASRIS profile (soil.handle)
+    # NOTE: replace_met_file / get_soil_from_web exist but get_soil_from_web is
+    # US SSURGO, NOT APSoil/ASRIS — the AU soil comes from data_sources, not here.
     raise NotImplementedError(
-        "VERIFY: apply met/soil/sowing/fertiliser overrides via apsimNGpy edit API."
+        "VERIFY: apply met/soil/sowing/fertiliser via ApsimModel.edit_model_by_path."
     )
 
 
 def _run(model: Any) -> Any:
-    # VERIFY: running and retrieving results. Confirm the current call
-    # (e.g. model.run(); df = model.results / model.get_simulated_output(...)).
-    # Must return per-year yield rows (DataFrame with a yield column, or a list).
+    # VERIFY-ON-INSTALL (researched, apsimNGpy v1.5.5 — confirm signature):
+    #   model.run(); df = model.get_simulated_output()   # or model.results
+    # df is a pandas DataFrame of per-year rows; _extract_yield_values pulls the
+    # yield column (see _YIELD_COLUMN_CANDIDATES — confirm the exact name + unit).
     raise NotImplementedError(
-        "VERIFY: run model and return results DataFrame via apsimNGpy."
+        "VERIFY: model.run() then get_simulated_output()/.results (pd.DataFrame)."
     )
 
 
