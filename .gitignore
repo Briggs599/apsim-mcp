@@ -1,0 +1,20 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+
+# Secrets — NEVER commit
+.env
+*.key
+
+# APSIM working files (keep out of the repo AND out of cloud sync)
+*.apsimx.bak
+*.db
+*.db-shm
+*.db-wal
+*.met
+runs/

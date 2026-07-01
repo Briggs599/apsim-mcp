@@ -1,0 +1,56 @@
+# =============================================================================
+# Biophysical question bank — Darling Downs, QLD (sorghum, wheat, chickpea).
+# Questions ONLY. gold_answer stays null: numeric/agronomic answers are owned by
+# an agronomist (see docs/supervision_boundary.md). Target 40-60; 30 seeded here.
+# All questions are in-model (yield, phenology, soil water, nitrogen, sowing,
+# fertiliser, rotation, irrigation). Out-of-model probes live in evals + tests.
+# Field schema: id, crop, topic, question, gold_answer(null), notes
+# =============================================================================
+
+questions:
+
+  # --- Yield -----------------------------------------------------------------
+  - {id: Q01, crop: sorghum,  topic: yield,      question: "What sorghum yield range can I expect near Dalby on a black Vertosol?", gold_answer: null}
+  - {id: Q02, crop: wheat,    topic: yield,      question: "What is the P10-P90 wheat yield range for a paddock near Pittsworth?", gold_answer: null}
+  - {id: Q03, crop: chickpea, topic: yield,      question: "What chickpea yield distribution should I plan for east of Toowoomba?", gold_answer: null}
+  - {id: Q04, crop: sorghum,  topic: yield,      question: "How much does sorghum yield vary between wet and dry years on the Downs?", gold_answer: null}
+
+  # --- Phenology -------------------------------------------------------------
+  - {id: Q05, crop: wheat,    topic: phenology,  question: "For a mid-May wheat sowing near Dalby, when is flowering likely?", gold_answer: null}
+  - {id: Q06, crop: sorghum,  topic: phenology,  question: "How many days from sowing to maturity for sorghum sown in October?", gold_answer: null}
+  - {id: Q07, crop: chickpea, topic: phenology,  question: "How does sowing date shift chickpea flowering timing near Toowoomba?", gold_answer: null}
+  - {id: Q08, crop: wheat,    topic: phenology,  question: "Which sowing date keeps wheat flowering inside the lower-risk window?", gold_answer: null}
+
+  # --- Soil water ------------------------------------------------------------
+  - {id: Q09, crop: sorghum,  topic: soil_water, question: "How much plant-available water does a long fallow store before sorghum on a Vertosol?", gold_answer: null}
+  - {id: Q10, crop: wheat,    topic: soil_water, question: "What starting soil water do I need for a reasonable wheat crop near Dalby?", gold_answer: null}
+  - {id: Q11, crop: chickpea, topic: soil_water, question: "How sensitive is chickpea yield to initial soil water at sowing?", gold_answer: null}
+  - {id: Q12, crop: sorghum,  topic: soil_water, question: "How much in-crop rainfall vs stored water drives sorghum yield in a dry year?", gold_answer: null}
+
+  # --- Nitrogen --------------------------------------------------------------
+  - {id: Q13, crop: wheat,    topic: nitrogen,   question: "What is the wheat yield response to 0, 50 and 100 kg N/ha near Pittsworth?", gold_answer: null}
+  - {id: Q14, crop: sorghum,  topic: nitrogen,   question: "How much extra sorghum yield comes from lifting N from 40 to 120 kg/ha?", gold_answer: null}
+  - {id: Q15, crop: wheat,    topic: nitrogen,   question: "At what N rate does wheat yield response start to plateau on the Downs?", gold_answer: null}
+  - {id: Q16, crop: chickpea, topic: nitrogen,   question: "How much starting mineral N does chickpea need given its own fixation?", gold_answer: null}
+
+  # --- Sowing date -----------------------------------------------------------
+  - {id: Q17, crop: sorghum,  topic: sowing_date, question: "Compare sorghum yield for early vs late September sowing near Toowoomba.", gold_answer: null}
+  - {id: Q18, crop: wheat,    topic: sowing_date, question: "How does an April vs June wheat sowing change the yield distribution?", gold_answer: null}
+  - {id: Q19, crop: chickpea, topic: sowing_date, question: "What is the best-yielding chickpea sowing window on the eastern Downs?", gold_answer: null}
+  - {id: Q20, crop: sorghum,  topic: sowing_date, question: "How much yield do I risk sowing sorghum a month later than optimal?", gold_answer: null}
+
+  # --- Fertiliser ------------------------------------------------------------
+  - {id: Q21, crop: wheat,    topic: fertiliser, question: "What N rate gives the most stable wheat yield across climate years near Dalby?", gold_answer: null}
+  - {id: Q22, crop: sorghum,  topic: fertiliser, question: "Does splitting N application change the sorghum yield distribution?", gold_answer: null}
+  - {id: Q23, crop: wheat,    topic: fertiliser, question: "How does N rate interact with starting soil water for wheat yield?", gold_answer: null}
+
+  # --- Rotation / fallow -----------------------------------------------------
+  - {id: Q24, crop: wheat,    topic: rotation,   question: "Does a chickpea-then-wheat rotation lift wheat yield vs continuous wheat?", gold_answer: null}
+  - {id: Q25, crop: sorghum,  topic: rotation,   question: "How much does a long fallow before sorghum add to the yield distribution?", gold_answer: null}
+  - {id: Q26, crop: chickpea, topic: rotation,   question: "What is the soil-water benefit of a fallow ahead of chickpea near Toowoomba?", gold_answer: null}
+  - {id: Q27, crop: wheat,    topic: rotation,   question: "How does retaining sorghum stubble affect the following wheat crop's water?", gold_answer: null}
+
+  # --- Irrigation ------------------------------------------------------------
+  - {id: Q28, crop: sorghum,  topic: irrigation, question: "How much does one supplementary irrigation at flowering lift sorghum yield?", gold_answer: null}
+  - {id: Q29, crop: wheat,    topic: irrigation, question: "What irrigation amount closes most of the wheat yield gap in a dry year?", gold_answer: null}
+  - {id: Q30, crop: chickpea, topic: irrigation, question: "Is chickpea yield responsive to in-crop irrigation on the Downs?", gold_answer: null}

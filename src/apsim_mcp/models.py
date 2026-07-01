@@ -1,0 +1,108 @@
+"""Typed I/O models for the APSIM MCP tool surface.
+
+Plain dataclasses (stdlib only) so the pure logic imports with zero third-party
+dependencies. FastMCP derives tool schemas from the type hints on the tool
+functions; these dataclasses are the return shapes the model sees.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field, asdict
+from typing import Any, Literal, Optional
+
+Verdict = Literal["in_model", "out_of_model", "mixed", "unclear"]
+
+
+@dataclass
+class ScopeResult:
+    """Result of the biophysical-scope gate (see scope.classify_question)."""
+
+    verdict: Verdict
+    in_model_topics: list[str] = field(default_factory=list)
+    out_of_model_flags: list[str] = field(default_factory=list)
+    guidance: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class Capabilities:
+    """Static statement of what APSIM can and cannot simulate here."""
+
+    in_model: list[str]
+    out_of_model: list[str]
+    posture: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class Assumptions:
+    """Every assumption a run rests on. ALL fields must be surfaced to the user."""
+
+    soil_series: str
+    soil_source: str
+    soil_proximity_km: Optional[float]
+    soil_proximity_note: str
+    climate_source: str
+    climate_years: str
+    initial_soil_water: str
+    initial_nitrogen_kg_ha: Optional[float]
+    cultivar: str
+    sowing_window: str
+    fertiliser_kg_n_ha: Optional[float]
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class YieldDistribution:
+    """A yield distribution across climate years. NEVER a single number."""
+
+    p10: float
+    p50: float
+    p90: float
+    unit: str
+    n_years: int
+    mean: float
+    min: float
+    max: float
+    decile_note: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class RunContext:
+    """What explain_assumptions returns: the assumption set a run WOULD use."""
+
+    crop: str
+    location: str
+    assumptions: Assumptions
+    notes: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        d = asdict(self)
+        return d
+
+
+@dataclass
+class SimulationResult:
+    """What run_scenario returns. ok=False means we could not run — fabricate nothing."""
+
+    ok: bool
+    crop: str
+    location: str
+    distribution: Optional[YieldDistribution]
+    assumptions: Optional[Assumptions]
+    phenology: dict[str, Any] = field(default_factory=dict)
+    provenance: dict[str, Any] = field(default_factory=dict)
+    notes: list[str] = field(default_factory=list)
+    error: Optional[str] = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)

@@ -1,0 +1,35 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "apsim-mcp"
+version = "0.0.1"
+description = "MCP server to operate the APSIM Next Gen crop simulator in natural language for Australian grain growers."
+readme = "README.md"
+requires-python = ">=3.10,<3.14"
+license = { text = "Apache-2.0" }
+keywords = ["apsim", "mcp", "crop-model", "agronomy", "simulation"]
+
+# Runtime is deliberately thin. The engine (apsimNGpy + pandas, which need a
+# .NET 8 SDK + APSIM binaries) is an OPTIONAL extra so the pure tool logic and
+# its tests install and run WITHOUT the engine.
+dependencies = []
+
+[project.optional-dependencies]
+serve = ["fastmcp>=2.0"]
+engine = ["apsimNGpy", "pandas"]
+dev = ["pytest>=8.0", "pyyaml>=6.0"]
+all = ["fastmcp>=2.0", "apsimNGpy", "pandas", "pytest>=8.0"]
+
+[project.scripts]
+apsim-mcp = "apsim_mcp.server:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/apsim_mcp"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "engine: requires an installed APSIM Next Gen engine (apsimNGpy + .NET).",
+]
