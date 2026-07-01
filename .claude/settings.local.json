@@ -48,7 +48,8 @@
       "Bash(git add *)",
       "Bash(git -c user.name=Claude -c user.email=noreply@anthropic.com commit -q -m ' *)",
       "WebFetch(domain:socket.dev)",
-      "WebFetch(domain:libraries.io)"
+      "WebFetch(domain:libraries.io)",
+      "Bash(.venv/Scripts/python.exe -m pip install -e \".[engine,serve]\")"
     ]
   }
 }

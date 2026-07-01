@@ -12,6 +12,7 @@ dist/
 *.key
 
 # APSIM working files (keep out of the repo AND out of cloud sync)
+.scratch/
 *.apsimx.bak
 *.db
 *.db-shm

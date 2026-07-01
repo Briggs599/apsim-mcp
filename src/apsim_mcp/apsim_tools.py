@@ -50,10 +50,50 @@ DEFAULT_INITIAL_SOIL_WATER = "50% of plant-available water capacity (VERIFY)"
 DEFAULT_INITIAL_N_KG_HA = 50.0  # VERIFY: starting mineral N
 DEFAULT_FERTILISER_N_KG_HA = 0.0  # nil unless the scenario specifies a rate
 
-# VERIFY: the APSIM report variable that holds harvestable grain yield and its
-# UNIT. Configure the report to emit yield in t/ha (or convert in _run). Common
-# candidates: a "Yield" column, or "[Crop].Grain.Wt". Confirm against the model.
-_YIELD_COLUMN_CANDIDATES = ["Yield", "yield", "GrainYield", "Grain.Wt"]
+# Per-crop yield source: (results column, multiplier -> t/ha). APSIM biomass .Wt
+# is g/m² and 1 g/m² = 0.01 t/ha. CONFIRMED against the APSIM 2026.7 examples:
+#   sorghum  -> Sorghum.Grain.Wt
+#   wheat    -> Wheat.Grain.Total.Wt (== the example's kg/ha 'Yield' column / 10)
+#   chickpea -> GrainWt (GrainWt/AboveGround.Wt gives HI≈0.38, so it is g/m² too)
+# Each example ships different report columns, so this map is explicit per crop.
+_G_M2_TO_T_HA = 0.01
+_YIELD_SOURCE = {
+    "sorghum": ("Sorghum.Grain.Wt", _G_M2_TO_T_HA),
+    "wheat": ("Wheat.Grain.Total.Wt", _G_M2_TO_T_HA),
+    "chickpea": ("GrainWt", _G_M2_TO_T_HA),
+}
+
+# Bundled APSIM example per supported crop (…/APSIM<ver>/Examples/<Name>.apsimx).
+_CROP_EXAMPLE = {"sorghum": "Sorghum", "wheat": "Wheat", "chickpea": "Chickpea"}
+
+
+def _workdir() -> str:
+    """Directory for .apsimx runs AND apsimNGpy's .scratch. MUST NOT be cloud-
+    synced (OneDrive/Dropbox corrupts the SQLite results DB mid-run). Override
+    via APSIM_MCP_WORKDIR; otherwise a temp subdir."""
+    import os
+    import tempfile
+
+    wd = os.environ.get("APSIM_MCP_WORKDIR") or os.path.join(
+        tempfile.gettempdir(), "apsim_mcp_runs"
+    )
+    os.makedirs(wd, exist_ok=True)
+    return wd
+
+
+def _ensure_engine() -> None:
+    """Configure the engine before apsimNGpy is imported. chdir to the workdir so
+    apsimNGpy's SCRATCH (`<cwd>/.scratch`, resolved at import) lands there and not
+    in the repo/cloud; set the bin path from APSIM_BIN_PATH if provided. Engine-
+    only, so it never runs during the pure test suite."""
+    import os
+
+    os.chdir(_workdir())
+    bin_path = os.environ.get("APSIM_BIN_PATH")
+    if bin_path:
+        from apsimNGpy.config import set_apsim_bin_path
+
+        set_apsim_bin_path(bin_path)
 
 
 # ---------------------------------------------------------------------------
@@ -112,61 +152,84 @@ def _fail_closed(
 # Engine internals (# VERIFY against installed apsimNGpy)
 # ---------------------------------------------------------------------------
 def _build_model(crop: str, soil: ds.SoilResolution, climate: ds.ClimateResolution) -> Any:
-    # VERIFY-ON-INSTALL (researched, apsimNGpy v1.5.5 — confirm signature):
-    #   from apsimNGpy.core.apsim import ApsimModel
-    #   model = ApsimModel(<base .apsimx for crop>)   # subclasses CoreModel
-    # Use inspect_model() to discover the paths edited in _apply_overrides.
-    raise NotImplementedError(
-        "VERIFY: load base .apsimx via apsimNGpy.core.apsim.ApsimModel."
-    )
+    """Load the bundled APSIM example for the crop. WIRED to apsimNGpy 1.5.5:
+    ApsimModel('<Crop>') copies the shipped …/Examples/<Crop>.apsimx (which
+    carries its own multi-year weather + soil). Localizing to a specific paddock
+    (SILO .met, ASRIS soil) is a later increment — see _apply_overrides."""
+    import os
+
+    _ensure_engine()  # chdir to workdir + set bin path BEFORE importing apsimNGpy
+    from apsimNGpy.core.apsim import ApsimModel
+
+    example = _CROP_EXAMPLE[crop.lower().strip()]
+    out_path = os.path.join(_workdir(), f"{example}_run.apsimx")
+    return ApsimModel(example, out_path=out_path)
 
 
 def _apply_overrides(model: Any, assumptions: Assumptions, options: dict[str, Any]) -> None:
-    # VERIFY-ON-INSTALL (researched, apsimNGpy v1.5.5 — confirm signature):
-    #   model.edit_model_by_path(path, **kwargs)  # dispatches by node type:
-    #     - Weather node  -> point at the SILO .met (climate.met_path)
-    #     - Cultivar/Manager (sowing rule: date/window, cultivar, population)
-    #     - Fertilise Manager (N rate), initial water/N nodes
-    #     - Soil node -> attach the ASRIS profile (soil.handle)
-    # NOTE: replace_met_file / get_soil_from_web exist but get_soil_from_web is
-    # US SSURGO, NOT APSoil/ASRIS — the AU soil comes from data_sources, not here.
-    raise NotImplementedError(
-        "VERIFY: apply met/soil/sowing/fertiliser via ApsimModel.edit_model_by_path."
-    )
+    """No-op for now: the bundled example runs with its shipped management,
+    weather and soil, so the golden path is deterministic and offline. NEXT
+    INCREMENT (apsimNGpy 1.5.5 entry points, confirmed):
+      - localize weather: model.replace_met_file(weather_file=<SILO .met>)
+      - localize soil:    model.get_soil_from_web(lonlat=(lon,lat))  # ISRIC (global)
+                          — for AU-curated soil use ASRIS/APSoil (data_sources)
+      - sowing/cultivar/fertiliser: model.edit_model(model_type, model_name, ...)
+    run_scenario flags that the current run is NOT localized to the location."""
+    return None
 
 
 def _run(model: Any) -> Any:
-    # VERIFY-ON-INSTALL (researched, apsimNGpy v1.5.5 — confirm signature):
-    #   model.run(); df = model.get_simulated_output()   # or model.results
-    # df is a pandas DataFrame of per-year rows; _extract_yield_values pulls the
-    # yield column (see _YIELD_COLUMN_CANDIDATES — confirm the exact name + unit).
-    raise NotImplementedError(
-        "VERIFY: model.run() then get_simulated_output()/.results (pd.DataFrame)."
-    )
+    """Run the model and return the results DataFrame. WIRED to apsimNGpy 1.5.5:
+    run() then the .results property (per-year harvest rows)."""
+    model.run(verbose=False)
+    return model.results
 
 
-def _extract_yield_values(results: Any) -> list[float]:
-    """Pull the per-year yield series from engine results (DataFrame or list)."""
+def _extract_yield_values(results: Any, crop: str) -> list[float]:
+    """Pull the per-year yield series from engine results (DataFrame or list),
+    converted to t/ha via the crop's entry in _YIELD_SOURCE. A plain list
+    (tests/fakes) is assumed to already be t/ha and passed through unchanged."""
     if results is None:
         return []
-    if hasattr(results, "columns"):  # pandas-like
-        cols = list(results.columns)
-        col = next((c for c in _YIELD_COLUMN_CANDIDATES if c in cols), None)
-        if col is None:
+    if hasattr(results, "columns"):  # pandas DataFrame from the engine
+        src = _YIELD_SOURCE.get(crop.lower().strip())
+        if src is None:
             return []
-        series = results[col]
-        return list(series.tolist() if hasattr(series, "tolist") else series)
-    return list(results)  # already a sequence of per-year yields
+        col, mult = src
+        if col not in list(results.columns):
+            return []
+        return [float(v) * mult for v in results[col].tolist()]
+    return list(results)  # list path: already t/ha
 
 
-def _summarize(results: Any, unit: str = "t/ha") -> Optional[YieldDistribution]:
+def _summarize(
+    results: Any, crop: str, unit: str = "t/ha"
+) -> Optional[YieldDistribution]:
     """Extract yields and summarize to P10/P50/P90 (None if nothing valid)."""
-    return summarize_distribution(_extract_yield_values(results), unit=unit)
+    return summarize_distribution(_extract_yield_values(results, crop), unit=unit)
 
 
 def _extract_phenology(results: Any) -> dict[str, Any]:
-    # VERIFY: phenology columns (e.g. flowering/maturity dates or days). Optional.
-    return {}
+    """Best-effort phenology from the results (final growth stage, sample harvest
+    dates). Defensive: returns {} if the columns aren't present."""
+    if not hasattr(results, "columns"):
+        return {}
+    out: dict[str, Any] = {}
+    cols = list(results.columns)
+    stage_col = next((c for c in cols if c.endswith("CurrentStageName")), None)
+    if stage_col is not None:
+        try:
+            out["final_stage"] = str(results[stage_col].iloc[-1])
+        except Exception:
+            pass
+    if "Clock.Today" in cols:
+        try:
+            out["harvest_dates_sample"] = [
+                str(x) for x in results["Clock.Today"].tolist()[:3]
+            ]
+        except Exception:
+            pass
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -265,7 +328,7 @@ def run_scenario(
             crop, location, None, f"APSIM run failed: {type(e).__name__}: {e}"
         )
 
-    distribution = _summarize(results)
+    distribution = _summarize(results, crop_l)
     if distribution is None:
         return _fail_closed(
             crop, location, assumptions,
@@ -280,7 +343,7 @@ def run_scenario(
         assumptions=assumptions,
         phenology=_extract_phenology(results),
         provenance={
-            "soil": ds.SoilResolution.__name__,
+            "soil_source": assumptions.soil_source,
             "climate_source": assumptions.climate_source,
             "climate_years": assumptions.climate_years,
             "engine": "APSIM Next Gen via apsimNGpy",
@@ -288,5 +351,11 @@ def run_scenario(
         notes=[
             "Yields are model estimates across climate years, framed as insight "
             "not prescription. An agronomist must interpret them.",
+            "This run uses the bundled APSIM example as shipped (its own climate, "
+            "soil AND management) - it is NOT yet localized to the requested "
+            "location, nor to the cultivar/sowing/fertiliser assumptions listed "
+            "here (those describe the intended configuration, not what ran). Treat "
+            "the distribution as a plumbing/illustrative result until SILO + ASRIS "
+            "+ management overrides are wired.",
         ],
     )
