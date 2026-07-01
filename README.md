@@ -27,7 +27,9 @@ says so and fabricates nothing.
 ## Status
 Pre-engine scaffold. Pure logic + **20/20 tests green**; 20 benchmark evals and a
 30-question bank drafted. Engine touch-points are marked `# VERIFY` and wired
-after installing APSIM. See [docs/test_and_eval_plan.md](docs/test_and_eval_plan.md).
+after installing APSIM. A research pass confirmed **no existing APSIM-MCP or APSIM
+LLM integration** — see [docs/research_scope.md](docs/research_scope.md). Plan:
+[docs/test_and_eval_plan.md](docs/test_and_eval_plan.md).
 
 ## Quickstart
 ```

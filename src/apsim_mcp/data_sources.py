@@ -45,10 +45,11 @@ class SoilResolution:
     handle: Any = None   # opaque soil object/path for the engine
 
 
-# VERIFY: SILO access. Research + installed apsimNGpy must confirm ONE of:
-#   (a) apsimNGpy has a SILO/met helper (e.g. a met module or weather downloader), or
-#   (b) call SILO DataDrill directly (format=apsim) with SILO_API_KEY and write .met.
-# Confirm: endpoint, required key/param names, date-range limits, .met column order.
+# VERIFY (researched): SILO support in apsimNGpy is UNCONFIRMED — build .met
+# ourselves. Use the SILO DataDrill API (longpaddock.qld.gov.au/silo) which emits
+# an APSIM format; the rOpenSci weatherOz get_data_drill_apsim() is a working
+# reference for the params. SILO now requires a registered key (SILO_API_KEY).
+# Confirm: endpoint, key/param names, date-range limits, .met column order/units.
 def resolve_climate(
     lat: float = DARLING_DOWNS_LATLON[0],
     lon: float = DARLING_DOWNS_LATLON[1],
@@ -62,12 +63,11 @@ def resolve_climate(
     )
 
 
-# VERIFY: soil access. Confirm the maintained path in the installed apsimNGpy:
-#   - a downloader that pulls APSoil/ASRIS by lat/lon and returns the nearest
-#     profile with a distance, OR
-#   - APSIM-NG's own on-the-fly soil download node.
-# Confirm: the method name, whether it returns distance, and how the soil is
-# attached to the model (see apsim_tools._apply_overrides).
+# VERIFY (researched): DO NOT use apsimNGpy.get_soil_from_web() here — it is US
+# SSURGO-derived, NOT APSoil/ASRIS. For the Darling Downs, query the ASRIS API
+# (asris.csiro.au/ASRISApi) or the APSoil catalogue for the nearest profile, and
+# CAPTURE THE DISTANCE for the proximity disclosure. Confirm: endpoint, nearest-
+# profile call, and how the profile attaches to the model (apsim_tools._apply_overrides).
 def resolve_soil(
     lat: float = DARLING_DOWNS_LATLON[0],
     lon: float = DARLING_DOWNS_LATLON[1],

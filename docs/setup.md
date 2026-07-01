@@ -15,14 +15,19 @@ python eval/harness.py summary
 ## Engine tier (to simulate) — requires supervision (licence choice)
 1. Install **.NET 8 SDK**.
 2. Install **APSIM Next Gen** (licence decision pending — see supervision_boundary.md).
-3. `pip install -e ".[engine,serve]"`
+   Ensure `Models.exe` is on PATH (apsimNGpy requires it).
+3. `pip install -e ".[engine,serve]"`  — package is `apsimngpy` (lowercase) on PyPI;
+   pin the version (`pip index versions apsimNGpy`; latest researched: **v1.5.5**).
 4. Point apsimNGpy at the binaries:
    ```python
    from apsimNGpy.core.config import set_apsim_bin_path
    set_apsim_bin_path(r"C:\Program Files\APSIM<version>\bin")   # VERIFY path/version
    ```
-5. Resolve the `# VERIFY` markers in `apsim_tools.py` / `data_sources.py` against
-   the **installed** apsimNGpy (its API shifts between releases).
+5. Confirm the researched API entry points against the **installed** version and
+   resolve the `# VERIFY` markers (`apsim_tools.py` / `data_sources.py`). Start:
+   `python -c "from apsimNGpy.core.apsim import ApsimModel; help(ApsimModel)"`.
+   See [research_scope.md](research_scope.md) for the researched surface + the
+   SILO/APSoil gap (the AU data path is custom, not a built-in helper).
 
 ## Secrets (env only — never commit)
 ```

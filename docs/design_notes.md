@@ -19,15 +19,20 @@ Decisions made this pass, and why. Prioritised **simplicity** and **stability**.
   the first line; the agent prompt is the second. Both pinned by tests + E3.
 - **Assumptions are first-class**, including the proximity-chosen soil disclosure.
 
-## Open design questions (confirm with research + installed engine)
-- Exact apsimNGpy entry points for load / edit / met / soil / run / results
-  (`# VERIFY` markers). API shifts between releases.
-- APSIM report variable + unit for harvestable yield (convert to t/ha).
-- How many climate years to run for a stable decile distribution.
-- SILO access shape (DataDrill params, key handling) and APSoil nearest-profile call.
+## Open design questions — updated by research (see research_scope.md)
+- **apsimNGpy entry points: researched, VERIFY-ON-INSTALL.** Load `ApsimModel`;
+  edit `edit_model_by_path`; run `run()`; results `get_simulated_output()`/`.results`;
+  introspect `inspect_model()`. Confirm signatures against installed v1.5.5.
+- APSIM report variable + unit for yield — still `# VERIFY` (convert to t/ha).
+- Climate years for a stable decile distribution — still open; Australian practice
+  (Yield Prophet) uses a long historical run.
+- **SILO/APSoil is a GAP:** apsimNGpy `get_soil_from_web()` is US SSURGO, not
+  APSoil/ASRIS — the AU soil + SILO `.met` path is likely **custom** (ASRIS API +
+  SILO DataDrill). This is why `data_sources.py` is a separate boundary.
 
-## Prior-art scan
-A deep-research job was run to check for an existing APSIM MCP / LLM-over-crop-model
-solution and to pin the apsimNGpy API and yield-distribution conventions.
-**Findings: see the research report (pasted into this section once the job completes).**
-Until then, treat the API specifics above as unverified.
+## Prior-art scan — result: no duplication
+The deep-research job found **no existing APSIM MCP server and no APSIM Next Gen
+LLM/agent integration**. Full cited findings, API surface, and the SILO/APSoil gap
+are in [research_scope.md](research_scope.md). Note: the one paper claiming
+grounding improves agronomic *outcomes* was **refuted** — frame the uplift evals
+around answer specificity/honesty, not outcome gains.

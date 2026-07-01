@@ -14,14 +14,19 @@ What I could NOT safely do alone, split by owner. Rationale in
 - [ ] **OBA / release approval** before any public push, repo, or result share.
 - [ ] Pick a local (non-cloud-synced) working dir for `.apsimx` runs.
 
-## B. Sync with me, then I build (needs your/expert input first)
-- [ ] **Resolve `# VERIFY` markers** against the *installed* apsimNGpy — I need the
-      engine present. Targets: load model, replace `.met`, attach APSoil soil,
-      edit sowing/management, run, results→DataFrame, yield column + unit.
-      (`apsim_tools.py`, `data_sources.py`.)
-- [ ] **Wire SILO + ASRIS fetchers** (`data_sources.resolve_climate/resolve_soil`).
+## B. Sync with me, then I build (needs the engine present / your input)
+- [ ] **Confirm the researched apsimNGpy API on installed v1.5.5** and resolve the
+      `# VERIFY` markers. Entry points are now researched (ApsimModel,
+      edit_model_by_path, run, get_simulated_output/.results, inspect_model) but
+      NOT checked against a pinned build. Still open: yield report variable + unit.
+- [ ] **Build the AU data path (custom).** Research found apsimNGpy's
+      `get_soil_from_web()` is US SSURGO — NOT APSoil/ASRIS. So:
+      `resolve_soil` → ASRIS API nearest profile (+distance); `resolve_climate` →
+      SILO DataDrill `.met` (weatherOz `get_data_drill_apsim` is a reference).
+- [ ] **Decide the P10/P50/P90 production method** (open question): long historical
+      climate-year run (Yield Prophet style) vs factorial. Needs a modelling call.
 - [ ] **Wire the eval agent** (Messages API + 4 tools) so `harness.py run` executes
-      E3/E4 automatable evals end-to-end.
+      E3/E4 end-to-end. (apsimNGpy.validation.evaluator can back accuracy metrics.)
 - [ ] Add the engine-gated golden smoke test once APSIM is installed.
 
 ## C. Agronomist owns (domain truth — I must not invent)
@@ -37,4 +42,4 @@ What I could NOT safely do alone, split by owner. Rationale in
 - Repo scaffold, thin 4-tool surface, pure logic (scope/summary/fail-closed).
 - 20/20 functional tests green; 20 benchmark evals; 30-question bank (gold=null).
 - Docs (setup, supervision boundary, test/eval plan, answerability rubric).
-- Deep-research scoping job (prior-art + design) — see docs/design_notes.md.
+- Deep-research scoping job (prior-art verdict: no duplication) — docs/research_scope.md.
