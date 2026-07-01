@@ -14,6 +14,7 @@ Test map (docs/test_and_eval_plan.md):
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -224,3 +225,25 @@ def test_contract_thin_surface_and_no_hardcoded_secrets():
         assert 'api_key = "' not in text
         assert 'silo_api_key = "' not in text
         assert "sk-" not in text
+
+
+# --- engine-gated: real APSIM run (skips unless APSIM_BIN_PATH is set) -------
+@pytest.mark.engine
+def test_engine_golden_sorghum_real():
+    """End-to-end against the INSTALLED APSIM engine. Opt-in via env so the pure
+    suite stays green on any machine. Asserts plumbing + a sane yield magnitude,
+    NOT an agronomic band (that needs an expert)."""
+    pytest.importorskip("apsimNGpy")
+    if not os.environ.get("APSIM_BIN_PATH"):
+        pytest.skip("set APSIM_BIN_PATH (+ APSIM_MCP_WORKDIR) to run the real engine")
+    cwd = os.getcwd()
+    try:
+        r = run_scenario("sorghum", "Darling Downs, QLD")
+    finally:
+        os.chdir(cwd)  # _ensure_engine chdir's to the workdir; restore for pytest
+    assert r.ok is True, r.error
+    d = r.distribution
+    assert d is not None and d.p10 <= d.p50 <= d.p90
+    assert d.n_years >= 1 and d.unit == "t/ha"
+    assert 0 < d.p50 < 30  # sane t/ha magnitude (plumbing check, not agronomy)
+    assert r.assumptions is not None

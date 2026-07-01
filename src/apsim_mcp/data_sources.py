@@ -56,10 +56,17 @@ def resolve_climate(
     start: str = "1990-01-01",
     end: Optional[str] = None,
 ) -> ClimateResolution:
-    """Fetch/generate a SILO .met for the point and return its metadata."""
-    raise NotImplementedError(
-        "VERIFY: wire SILO .met generation (apsimNGpy met helper OR SILO "
-        "DataDrill format=apsim). Requires SILO_API_KEY in env."
+    """Return metadata for the climate the run WILL use. Current increment: the
+    bundled APSIM example's shipped weather (honest, not yet localized). The SILO
+    localization above is the next increment."""
+    return ClimateResolution(
+        source="APSIM bundled example weather (.met as shipped)",
+        years="as shipped in the example",
+        met_path="(example default)",
+        note=(
+            "NOT localized to the requested location - uses the example's own "
+            "climate. Localize via SILO DataDrill for a real paddock."
+        ),
     )
 
 
@@ -72,8 +79,16 @@ def resolve_soil(
     lat: float = DARLING_DOWNS_LATLON[0],
     lon: float = DARLING_DOWNS_LATLON[1],
 ) -> SoilResolution:
-    """Select the nearest APSoil profile to the point and return its metadata."""
-    raise NotImplementedError(
-        "VERIFY: wire APSoil/ASRIS nearest-profile lookup and capture the "
-        "proximity distance for disclosure."
+    """Return metadata for the soil the run WILL use. Current increment: the
+    bundled APSIM example's shipped soil (honest, not proximity-chosen). ASRIS/
+    APSoil nearest-profile lookup (with distance) is the next increment."""
+    return SoilResolution(
+        series="as configured in the APSIM example",
+        source="APSIM bundled example soil",
+        distance_km=None,
+        note=(
+            "NOT localized to the requested location - uses the example's own "
+            "soil profile. Localize via ASRIS/APSoil for a real paddock."
+        ),
+        handle=None,
     )
