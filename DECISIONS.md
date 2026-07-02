@@ -1,39 +1,53 @@
-# Decisions for review — apsim-mcp
+# Decisions — apsim-mcp
 
-Prepared overnight for your morning review. These are calls **only you (or an
-agronomist) can make** — I've taken each as far as I safely can and given a
-recommendation. Nothing here is blocking the code from running today; they're
-about turning a working engine into a *trustworthy, localized* tool.
-
-Context on tonight's progress is at the bottom ("What changed tonight").
+Calls **only you (or an agronomist) can make**. **D1, D2, D3 are now RESOLVED and
+built** (2026-07-03 pass); the remaining open items are **D4–D9 plus two follow-ups
+(D2b soil-proximity, chickpea clean series)**. See "What changed" at the bottom.
 
 ---
 
-## TL;DR — the four that matter most
-1. **D2 — Localize climate + soil (SILO key + soil source).** Biggest gap between
-   "demo" and "real". I need a free SILO API key from you and a soil-source call.
-2. **D4 — Agronomist sign-off on defaults** (cultivar, sowing, N rate, initial
-   water/N). Right now these are the APSIM *example's* values, not Darling Downs.
-3. **D3 — How we produce P10/P50/P90** (esp. chickpea, which is currently only
-   4 climate years). A modelling call.
-4. **D1 — APSIM licence** (non-commercial vs Special Use). Blocks any commercial
-   or distributed use.
+## ✅ Resolved in this pass (your calls)
+- **D1 — Licence: NON-COMMERCIAL / free MCP for farmers.** No blocker. (Detail in D1.)
+- **D2 — Localize climate: DONE.** Real **SILO** DataDrill climate is now wired
+  (1980–2024, cached), driving every run. Soil is now **read back** from the model
+  and reported honestly (the examples already ship real Darling Downs Vertosols —
+  Hermitage, Bongeen). *Open follow-up D2b: pick the APSoil profile nearest the
+  user's paddock (with proximity distance).* Validation datasets researched →
+  [docs/validation_datasets.md](docs/validation_datasets.md).
+- **D3 — One long continuous climate run: DONE for sorghum & wheat** (clean 42- and
+  37-year localized series). *Open follow-up: chickpea still runs its 3× time-of-
+  sowing factorial (honestly flagged at runtime); a clean single series needs a
+  config rebuild.*
+
+## TL;DR — what's still open (most important first)
+1. **D4 — Agronomist sign-off on defaults** (cultivar, sowing, N rate, initial
+   water/N). Climate + soil are now real; management defaults still need a domain check.
+2. **D2b — APSoil nearest-paddock soil** (with proximity distance) — the soil-fidelity
+   upgrade over the example's (already-reasonable) Vertosol.
+3. **D6/D7 — Gold answers + live eval agent** (needs an agronomist + ANTHROPIC_API_KEY).
+4. **Chickpea clean series** — rebuild the chickpea config as one continuous run.
 
 ---
 
-## D1. APSIM licence: non-commercial vs Special Use  ⚠️ blocks distribution
-**Context.** APSIM Next Gen needs a licence to use. The repo itself (Apache-2.0,
-Python only, no APSIM binaries) is already public, but *running* APSIM is governed
-by APSIM's licence.
-**Options.** (a) **Non-commercial** — free; fine for research, a portfolio piece,
-internal insight. (b) **Special Use** — required if this becomes a paid product or
-a service offered to third parties (negotiated with APSIM Initiative).
-**My recommendation.** Non-commercial for now (this is a research/insight tool).
-Revisit only if you decide to commercialize. Also worth a 5-min check that the
-public repo is compliant (I believe it is — no binaries shipped).
-**What it unblocks.** Any external sharing / commercial deployment.
+## D1. APSIM licence  ✅ RESOLVED: non-commercial
+**Your call:** non-commercial — a **free MCP for farmers**, not a commercial product.
+No blocker. The repo (Apache-2.0, Python only, no APSIM binaries) is fine to keep
+public under APSIM's non-commercial terms. Revisit only if this ever becomes a paid
+service. (One tidy-up worth doing before promoting it: a short LICENSE/usage note
+stating the non-commercial APSIM dependency and the "insight, not advice" posture.)
 
-## D2. Localize climate + soil  ⭐ biggest functional gap
+## D2. Localize climate + soil  ✅ climate DONE · soil read-back DONE · D2b open
+**Built this pass:** `resolve_climate` now fetches a real **SILO DataDrill `.met`**
+for the point (1980–2024, cached to the workdir) and `_localize` swaps it into every
+run and aligns the Clock — so all crops run the same real Darling Downs climate. The
+SILO auth turned out to be `username=<email> + password=apirequest` (free/public);
+the JWT you saved isn't accepted by DataDrill, so I added `SILO_USERNAME` to `.env`
+and used that. Soil is now **read back** from the model and reported with its real
+name + PAWC (e.g. chickpea = *Black Vertosol-Mywybilla (Bongeen No001)*, ~334 mm — an
+actual Darling Downs APSoil profile). **Still open — D2b:** select the APSoil profile
+*nearest the user's specific paddock* (ASRIS API) and disclose the distance.
+<details><summary>original context</summary>
+
 **Context.** Every run today uses the bundled example's *own* climate and soil, not
 the actual Darling Downs paddock. The tool already says so in every result. To be
 genuinely useful it needs real local data.
@@ -51,21 +65,17 @@ with the proximity distance surfaced (the assumption plumbing for this already
 exists in `data_sources.py`).
 **What it unblocks.** Location-specific accuracy; evals E07/E10/E11 that assume a
 localized soil/climate; real grower relevance.
+</details>
 
-## D3. How we produce the P10/P50/P90 distribution  (modelling call)
-**Context (measured tonight).** The examples differ:
-- Sorghum: 1 site × **96 climate years (1901–2000)** → clean deciles ✓
-- Wheat: 1 site × **77 climate years (1900–2000)** → clean deciles ✓
-- Chickpea: a **Time-of-Sowing factorial, only 4 years (1992–1995)** → 12 rows =
-  4 years × 3 sowing times. **Not** a clean climate-year distribution. The tool now
-  emits a CAUTION note for this, but it's not a real fix.
-**Options.** (a) *(recommended)* Once SILO is wired, run **all three crops as one
-continuous long single-site series over the same window** (e.g. 1980–2023) so
-P10/P50/P90 means the same thing for every crop and comparisons are fair.
-(b) Keep each example's shipped design (inconsistent; chickpea stays weak).
-**My recommendation.** (a). It also makes cross-crop evals (E18: "wheat vs chickpea
-in a dry year") legitimate.
-**What it unblocks.** Trustworthy chickpea deciles; cross-crop comparability.
+## D3. P10/P50/P90 over one continuous climate run  ✅ DONE (sorghum, wheat)
+**Your call:** yes — run all crops as one continuous long series over the same
+window. **Built:** with SILO wired, `_localize` sets each crop's Clock to 1980–2024,
+so **sorghum (42 yr) and wheat (37 yr)** are now clean, comparable, real-climate
+decile series. **Still open:** chickpea's example is a Time-of-Sowing *factorial*
+(3 sowings × 45 yr = 135 rows). Attaching the real climate works and the tool
+honestly flags it ("135 rows span 45 climate years"), but a **clean single chickpea
+series needs the config rebuilt** as one continuous simulation (removing the factor
+node breaks its FactorialReport, so it's a real rebuild, not a one-liner).
 
 ## D4. Agronomist sign-off on defaults  (domain truth — I must not invent)
 **Context.** Cultivar / sowing / fertiliser now come from the APSIM example and are
@@ -121,22 +131,25 @@ any release (ties back to D1 OBA/approval).
 
 ---
 
-## What changed tonight (engine iteration)
-- **Real overrides.** `run_scenario` now edits the example's managers for
-  **fertiliser N, cultivar, and plant population**, and reads management back so
-  the reported assumptions equal what actually ran. Verified N-response (sorghum
-  0→160 kg N lifts P50 ≈ 0.6 → 8.4 t/ha; textbook plateau by 250).
-- **Fixed a standing honesty bug:** chickpea cultivar default was `Jimbour`; the
-  example actually runs `Amethyst` — now read from the model, not guessed.
-- **Distribution honesty:** the tool now counts distinct climate years and flags
-  when a "distribution" is really a small factorial (chickpea).
-- **Eval harness:** grading dispatch implemented + unit-tested (fake agent).
-- **Question bank:** 30 → 45 (incl. cultivar/population levers). All gold=null.
-- **Tests:** 34 green (32 pure + 2 engine-gated). README/design_notes/TODO updated.
-- Housekeeping: dead code removed, typing fixed, all engine I/O kept off C:/OneDrive.
+## What changed — localization pass (2026-07-03, your D1/D2/D3 calls)
+- **Real SILO climate** wired end-to-end (`resolve_climate` → `_localize`): every
+  run now uses actual Darling Downs weather (1980–2024, cached). Auth is the free
+  `username=email + password=apirequest` method; `SILO_USERNAME` added to `.env`.
+- **Soil read-back**: the reported soil is now the model's real profile + PAWC
+  (sorghum *HRS* 176 mm, wheat 361 mm, chickpea *Bongeen Black Vertosol* 334 mm).
+- **D3 clean series** for sorghum (42 yr) & wheat (37 yr); chickpea localized +
+  factorial flagged (clean-series rebuild is the follow-up).
+- **Validation datasets** researched → `docs/validation_datasets.md` (top pick:
+  CSIRO Northern Farming Systems / Pampas, on the Darling Downs).
+- **Tests: 37 green** (35 pure + 2 engine). N-override still verified under real climate.
+
+## Earlier pass (engine + overrides)
+- Real overrides (fertiliser N / cultivar / population) with management read-back;
+  sorghum N-response 0→160 kg N lifts P50 ≈ 0.6 → 8.4 t/ha. Distribution-honesty
+  factorial flag. Eval harness grading dispatch. Question bank 30 → 45.
 
 ## What I'll do next once you decide
-- **D2 approved** → build SILO `.met` + APSoil nearest-profile resolvers.
-- **D4 values given** → set real defaults + wire initial water/N (D5).
-- **D3 = long series** → switch all crops to one continuous climate-year run.
+- **D4 values given** → set real management defaults + wire initial water/N (D5).
+- **D2b** → APSoil nearest-paddock profile (with proximity distance) via ASRIS API.
+- **Chickpea** → rebuild as one continuous simulation for a clean decile series.
 - **D7 key given** → wire the live eval agent and run the E3/E4 trust gates.

@@ -294,6 +294,44 @@ def test_run_scenario_applies_override_and_assumptions_match_reality(monkeypatch
     assert any("90" in n for n in r.notes)  # applied override surfaced
 
 
+# --- localization (pure: climate fallback, met swap no-op, soil read-back) --
+def test_resolve_climate_falls_back_without_username(monkeypatch):
+    monkeypatch.delenv("SILO_USERNAME", raising=False)
+    monkeypatch.delenv("SILO_EMAIL", raising=False)
+    c = data_sources.resolve_climate()
+    assert "example" in c.source.lower()  # honest fallback, no fabrication
+    assert "SILO_USERNAME" in c.note
+
+
+def test_localize_is_noop_when_met_missing():
+    climate = data_sources.ClimateResolution(
+        source="x", years="1980-2024", met_path=r"/no/such/file.met", note=""
+    )
+
+    class Boom:  # must not be touched when there's no real .met
+        def replace_met_file(self, *a, **k):
+            raise AssertionError("_localize must not edit the model without a .met")
+
+    assert apsim_tools._localize(Boom(), climate) == []
+
+
+def test_soil_resolution_read_from_model():
+    class FakeSoilModel:
+        def inspect_model(self, mt, fullpath=True):
+            return ["Black Vertosol-Mywybilla (Bongeen No001)"]
+
+        def inspect_model_parameters(self, mt, name):
+            # PAWC = sum((DUL-LL15)*Thickness) = (0.45-0.25)*300 * 2 layers = 120 mm
+            return {"Parameters": {
+                "DUL": [0.45, 0.45], "LL15": [0.25, 0.25], "Thickness": [300, 300]
+            }}
+
+    sr = apsim_tools._soil_resolution_from_model(FakeSoilModel())
+    assert sr is not None
+    assert "Bongeen" in sr.series
+    assert "PAWC ~120 mm" in sr.series  # computed from the profile, not fabricated
+
+
 # --- 20: contract (thin surface) + secrets hygiene -------------------------
 def test_contract_thin_surface_and_no_hardcoded_secrets():
     import apsim_mcp
