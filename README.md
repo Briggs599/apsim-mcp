@@ -30,18 +30,21 @@ the model**, so what the tool reports equals what actually ran.
 | `run_scenario(crop, location, sowing_window?, options?)` | Run → P10/P50/P90 yield. |
 
 ## Status
-**Live engine wired.** APSIM Next Gen (2026.7) via `apsimNGpy` runs sorghum,
-wheat and chickpea end-to-end, returning real P10/P50/P90 across the example's
-climate years. Overrides (fertiliser N, cultivar, population) apply to the model
-and are read back into the assumptions. **28 tests green** (26 pure + 2
-engine-gated); 20 benchmark evals + a 30-question bank drafted.
+**Live engine + real localized climate.** APSIM Next Gen (2026.7) via `apsimNGpy`
+runs sorghum, wheat and chickpea end-to-end against **real SILO climate for the
+Darling Downs** (1980–2024), returning P10/P50/P90 over a consistent window
+(sorghum 42 yr, wheat 37 yr). Overrides (fertiliser N, cultivar, population) apply
+to the model, and soil + management are **read back** so the reported assumptions
+equal what ran (the examples ship real Darling Downs Vertosols — Hermitage,
+Bongeen). **37 tests green** (35 pure + 2 engine-gated); 20 evals + a 45-question bank.
 
-**Not done yet (disclosed in every result):** runs use the bundled example's own
-climate and soil — **not yet localized** to a paddock via SILO/ASRIS — and initial
-soil water/N are not yet read or edited. See [DECISIONS.md](DECISIONS.md) for the
-open calls and [docs/test_and_eval_plan.md](docs/test_and_eval_plan.md) for the
-plan. A research pass confirmed **no existing APSIM-MCP or APSIM LLM integration**
-([docs/research_scope.md](docs/research_scope.md)).
+**Not done yet (disclosed in every result):** soil is the example's Vertosol, not
+yet the **APSoil profile nearest your paddock**; initial soil water/N aren't read/
+edited yet; chickpea still runs a time-of-sowing factorial (flagged at runtime); and
+management defaults await agronomist sign-off. See [DECISIONS.md](DECISIONS.md) for
+the open calls, [docs/validation_datasets.md](docs/validation_datasets.md) for open
+data to validate against, and [docs/research_scope.md](docs/research_scope.md) (a
+research pass confirmed **no existing APSIM-MCP / APSIM LLM integration**).
 
 ## Quickstart
 Pure logic + tests, no engine needed:

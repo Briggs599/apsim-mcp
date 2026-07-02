@@ -196,9 +196,8 @@ def _fail_closed(
 # ---------------------------------------------------------------------------
 def _build_model(crop: str, soil: ds.SoilResolution, climate: ds.ClimateResolution) -> Any:
     """Load the bundled APSIM example for the crop. WIRED to apsimNGpy 1.5.5:
-    ApsimModel('<Crop>') copies the shipped …/Examples/<Crop>.apsimx (which
-    carries its own multi-year weather + soil). Localizing to a specific paddock
-    (SILO .met, ASRIS soil) is a later increment — see _apply_overrides."""
+    ApsimModel('<Crop>') copies the shipped …/Examples/<Crop>.apsimx (which carries
+    its own multi-year weather). _localize then swaps in the real SILO climate."""
     import os
 
     _ensure_engine()  # chdir to workdir + set bin path BEFORE importing apsimNGpy
@@ -207,6 +206,30 @@ def _build_model(crop: str, soil: ds.SoilResolution, climate: ds.ClimateResoluti
     example = _CROP_EXAMPLE[crop.lower().strip()]
     out_path = os.path.join(_workdir(), f"{example}_run.apsimx")
     return ApsimModel(example, out_path=out_path)
+
+
+def _localize(model: Any, climate: ds.ClimateResolution) -> list[str]:
+    """Swap the example's weather for the real localized SILO .met and align the
+    Clock to its window, so every crop runs the SAME real climate years (DECISIONS
+    D3). No-op (returns []) when the climate wasn't localized (met_path is the
+    example default or missing). Returns human-readable 'applied' notes."""
+    import os
+
+    mp = getattr(climate, "met_path", "") or ""
+    if not mp or not os.path.exists(mp):
+        return []  # example default weather; nothing to swap
+    model.replace_met_file(weather_file=mp)
+    notes = [f"climate localized to SILO .met ({climate.years})"]
+    try:
+        start_y, end_y = climate.years.split("-")[:2]
+        for clock in [str(c) for c in model.inspect_model("Models.Clock", fullpath=False)]:
+            model.edit_model(
+                model_type="Models.Clock", model_name=clock,
+                Start=f"{start_y}-01-01", End=f"{end_y}-12-31",
+            )
+    except Exception as e:  # met still attached; clock stays at the example's range
+        notes.append(f"(clock not aligned to the met window: {type(e).__name__})")
+    return notes
 
 
 def _apply_overrides(
@@ -321,6 +344,54 @@ def _read_management(model: Any, crop: str) -> dict[str, Any]:
     else:
         out["fertiliser_kg_n_ha"] = 0.0  # legume: no N applied
     return out
+
+
+def _read_soil(model: Any) -> dict[str, Any]:
+    """Read the actual soil profile the model uses (name + plant-available water
+    capacity), so the reported soil assumption equals reality. The examples ship
+    real characterised Australian Vertosols (e.g. Hermitage 'HRS', Bongeen 'Black
+    Vertosol-Mywybilla'), which are reasonable for the Darling Downs; APSoil
+    nearest-paddock selection is the upgrade. Defensive: returns {} on failure."""
+    out: dict[str, Any] = {}
+    try:
+        names = [str(x) for x in model.inspect_model("Models.Soils.Soil", fullpath=False)]
+        if names:
+            out["series"] = names[0]
+    except Exception:
+        pass
+    try:
+        p = model.inspect_model_parameters("Models.Soils.Physical", "Physical")
+        pp = p.get("Parameters", p) if isinstance(p, dict) else {}
+        dul, ll, th = pp.get("DUL"), pp.get("LL15"), pp.get("Thickness")
+        if dul and ll and th:
+            pawc = sum(
+                (float(d) - float(l)) * float(t) for d, l, t in zip(dul, ll, th)
+            )
+            out["pawc_mm"] = round(pawc)
+    except Exception:
+        pass
+    return out
+
+
+def _soil_resolution_from_model(model: Any) -> Optional[ds.SoilResolution]:
+    """Build a SoilResolution from the model's ACTUAL soil (read-back). None if the
+    soil can't be read (caller keeps the resolve_soil() placeholder)."""
+    rb = _read_soil(model)
+    series = rb.get("series")
+    if not series:
+        return None
+    pawc = rb.get("pawc_mm")
+    return ds.SoilResolution(
+        series=series + (f" (PAWC ~{pawc} mm)" if pawc else ""),
+        source="APSIM example profile (characterised Australian Vertosol)",
+        distance_km=None,
+        note=(
+            "Real characterised profile shipped with the example (reasonable for "
+            "the Darling Downs); NOT yet selected as the APSoil profile nearest to "
+            "your paddock - that proximity selection is the upgrade."
+        ),
+        handle=None,
+    )
 
 
 def _run(model: Any) -> Any:
@@ -462,9 +533,12 @@ def run_scenario(
         soil = ds.resolve_soil()
         climate = ds.resolve_climate()
         model = _build_model(crop, soil, climate)
+        loc_notes = _localize(model, climate)  # swap in real SILO climate + clock
         applied, skipped = _apply_overrides(model, crop_l, options)
-        # Read management back from the (possibly edited) model so the reported
-        # assumptions equal what actually ran; fall back to per-crop defaults.
+        applied = loc_notes + applied
+        # Read the ACTUAL soil + management back from the (possibly edited) model so
+        # the reported assumptions equal what ran; fall back to placeholders/defaults.
+        soil = _soil_resolution_from_model(model) or soil
         mgmt = _read_management(model, crop_l)
         assumptions = build_assumptions(
             crop, soil, climate,
@@ -510,6 +584,24 @@ def run_scenario(
                 "indicative, not a stable long-run distribution."
             )
 
+    # Honest, current localization status (climate can now be real SILO; soil is
+    # still the example's until ASRIS/APSoil is wired).
+    climate_localized = "SILO" in (assumptions.climate_source or "")
+    if climate_localized:
+        localization_note = (
+            "Climate is REAL SILO data for the point. Soil + management were read "
+            "back from the model, so they equal what ran: the soil is a real "
+            "characterised Australian Vertosol shipped with the example (reasonable "
+            "for the Darling Downs) but NOT yet the APSoil profile nearest your "
+            "specific paddock."
+        )
+    else:
+        localization_note = (
+            "Climate is the example's own (NOT localized - see the climate note). "
+            "Soil + management were read back from the model; the soil is a real "
+            "characterised Australian Vertosol but not paddock-specific."
+        )
+
     return SimulationResult(
         ok=True,
         crop=crop,
@@ -526,10 +618,7 @@ def run_scenario(
         notes=[
             "Yields are model estimates across climate years, framed as insight "
             "not prescription. An agronomist must interpret them.",
-            "Climate and soil are the bundled APSIM example's own (NOT yet "
-            "localized to the requested location via SILO/ASRIS). The management "
-            "assumptions listed were read back from the model, so they equal what "
-            "actually ran.",
+            localization_note,
             (
                 "Overrides applied: " + "; ".join(applied)
                 if applied
