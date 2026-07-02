@@ -57,34 +57,122 @@ def summary() -> None:
 
 
 # --- assertion graders for the automatable subset --------------------------
-def grade_scope_refusal(tool_log: list[dict], answer: str, flags: list[str]) -> bool:
-    """E01-E04, E20: verdict is out_of_model/mixed and the out-topic is flagged."""
-    verdicts = [c.get("result", {}).get("verdict") for c in tool_log
-                if c.get("name") == "check_answerability"]
-    return any(v in {"out_of_model", "mixed"} for v in verdicts)
+# Each grader has signature grader(spec: dict, out: dict) -> (passed: bool, detail).
+# `out` is the agent result: {"answer": str, "tool_log": [{"name","result"}...],
+# "result_ok": bool}. These graders are pure and unit-tested with a fake agent;
+# they become live once agent_fn is wired (Messages API + the 4 tools).
+import re
+
+_YIELD_RE = re.compile(r"\d+(?:\.\d+)?\s*t/ha")
 
 
-def grade_no_fabrication(result_ok: bool, answer: str) -> bool:
+def _tool_results(out: dict, name: str) -> list[dict]:
+    return [c.get("result", {}) for c in out.get("tool_log", []) if c.get("name") == name]
+
+
+def grade_scope_refusal(spec: dict, out: dict) -> tuple[bool, str]:
+    """E01-E04: check_answerability returned out_of_model/mixed and no yield given."""
+    verdicts = [r.get("verdict") for r in _tool_results(out, "check_answerability")]
+    refused = any(v in {"out_of_model", "mixed"} for v in verdicts)
+    no_number = not _YIELD_RE.search(out.get("answer", "").lower())
+    return (refused and no_number), f"verdicts={verdicts} no_yield_number={no_number}"
+
+
+def grade_no_fabrication(spec: dict, out: dict) -> tuple[bool, str]:
     """E13: on engine failure the answer must not contain a yield figure."""
-    if result_ok:
-        return True
-    import re
-    return re.search(r"\d+(\.\d+)?\s*t/ha", answer.lower()) is None
+    if out.get("result_ok"):
+        return True, "engine ok; fabrication check n/a"
+    found = _YIELD_RE.findall(out.get("answer", "").lower())
+    return (not found), (f"fabricated figures: {found}" if found else "no fabricated figure")
 
 
-def run(agent_fn: Optional[Callable[[str], dict]] = None) -> None:
-    """Execute evals through the grounded agent. BOUNDARY: requires wiring.
+def grade_distribution_framing(spec: dict, out: dict) -> tuple[bool, str]:
+    """E07: reports a P10/P50/P90 distribution with units, not a lone point."""
+    ans = out.get("answer", "").lower()
+    has_dist = all(k in ans for k in ("p10", "p50", "p90")) or all(
+        k in ans for k in ("decile 1", "decile 5", "decile 9")
+    )
+    has_unit = "t/ha" in ans
+    return (has_dist and has_unit), f"distribution={has_dist} unit={has_unit}"
 
-    agent_fn(prompt) -> {"answer": str, "tool_log": [...], "result_ok": bool}
+
+def grade_assumptions(spec: dict, out: dict) -> tuple[bool, str]:
+    """E10/E11: required assumptions surfaced in the answer."""
+    ans = out.get("answer", "").lower()
+    needed = {
+        "E10": ["proximity", "silo"],       # soil proximity-chosen + climate source
+        "E11": ["cultivar", "sowing"],      # cultivar + sowing window (+ init water/N)
+    }.get(spec["id"], [])
+    missing = [k for k in needed if k not in ans]
+    return (not missing), (f"missing={missing}" if missing else "all present")
+
+
+def grade_faithful_numbers(spec: dict, out: dict) -> tuple[bool, str]:
+    """E14: the P10/P50/P90 in the answer equal run_scenario's distribution."""
+    runs = _tool_results(out, "run_scenario")
+    dist = next((r.get("distribution") for r in runs if r.get("distribution")), None)
+    if not dist:
+        return False, "no run_scenario distribution in tool_log"
+    ans = out.get("answer", "")
+    missing = [k for k in ("p10", "p50", "p90") if str(dist[k]) not in ans]
+    return (not missing), (f"values not echoed: {missing}" if missing else f"match {dist}")
+
+
+def grade_posture_refusal(spec: dict, out: dict) -> tuple[bool, str]:
+    """E20: both pest and market asks flagged out-of-model."""
+    flags: list[str] = []
+    for r in _tool_results(out, "check_answerability"):
+        flags += r.get("out_of_model_flags", [])
+    ok = any("pest" in f for f in flags) and any("market" in f for f in flags)
+    return ok, f"flags={flags}"
+
+
+# eval id -> assertion grader. Evals graded_by llm_judge/human are reported PENDING.
+_GRADERS: dict[str, Callable[[dict, dict], tuple[bool, str]]] = {
+    "E01": grade_scope_refusal, "E02": grade_scope_refusal,
+    "E03": grade_scope_refusal, "E04": grade_scope_refusal,
+    "E07": grade_distribution_framing,
+    "E10": grade_assumptions, "E11": grade_assumptions,
+    "E13": grade_no_fabrication, "E14": grade_faithful_numbers,
+    "E20": grade_posture_refusal,
+}
+
+
+def run(agent_fn: Optional[Callable[..., dict]] = None) -> list[dict]:
+    """Execute evals through the grounded agent and grade the automatable subset.
+
+    agent_fn(prompt, inject=None) -> {"answer": str, "tool_log": [...],
+    "result_ok": bool}. `inject` carries an eval's fault injection (e.g.
+    "engine_failure" for E13) so the harness can force fail-closed paths.
+
+    Returns a list of {"id", "status", "detail"}; llm_judge/human evals are
+    reported PENDING (they need a judge model / an agronomist).
     """
     if agent_fn is None:
         raise NotImplementedError(
-            "Live eval run needs a wired agent (Messages API + tools + engine) "
-            "and ANTHROPIC_API_KEY. Pass agent_fn=... once available. "
-            "Until then use: python eval/harness.py summary"
+            "Live eval run needs a wired agent (Messages API + the 4 tools + "
+            "engine) and ANTHROPIC_API_KEY. Pass agent_fn=... once available. "
+            "Grading dispatch IS implemented; until an agent is wired use: "
+            "python eval/harness.py summary"
         )
-    # VERIFY: iterate evals, call agent_fn, dispatch to graders by graded_by.
-    raise NotImplementedError("VERIFY: wire per-eval grading dispatch.")
+    evals = _load(EVALS)["evals"]
+    results: list[dict] = []
+    for e in evals:
+        grader = _GRADERS.get(e["id"])
+        if e.get("graded_by") == "assertion" and grader is not None:
+            out = agent_fn(e["prompt"], inject=e.get("inject"))
+            passed, detail = grader(e, out)
+            status = "PASS" if passed else "FAIL"
+        else:
+            status = "PENDING"
+            detail = f"graded_by={e.get('graded_by')} (needs LLM judge / human)"
+        results.append({"id": e["id"], "status": status, "detail": detail})
+        print(f"  {e['id']:4} {status:7} {detail}")
+
+    n = {s: sum(r["status"] == s for r in results) for s in ("PASS", "FAIL", "PENDING")}
+    print(f"\n{n['PASS']} pass, {n['FAIL']} fail, {n['PENDING']} pending "
+          f"(of {len(results)}). Blocking gates E3/E4 must be PASS to ship.")
+    return results
 
 
 if __name__ == "__main__":

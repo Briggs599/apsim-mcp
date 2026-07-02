@@ -19,16 +19,26 @@ Decisions made this pass, and why. Prioritised **simplicity** and **stability**.
   the first line; the agent prompt is the second. Both pinned by tests + E3.
 - **Assumptions are first-class**, including the proximity-chosen soil disclosure.
 
-## Open design questions — updated by research (see research_scope.md)
-- **apsimNGpy entry points: researched, VERIFY-ON-INSTALL.** Load `ApsimModel`;
-  edit `edit_model_by_path`; run `run()`; results `get_simulated_output()`/`.results`;
-  introspect `inspect_model()`. Confirm signatures against installed v1.5.5.
-- APSIM report variable + unit for yield — still `# VERIFY` (convert to t/ha).
-- Climate years for a stable decile distribution — still open; Australian practice
-  (Yield Prophet) uses a long historical run.
-- **SILO/APSoil is a GAP:** apsimNGpy `get_soil_from_web()` is US SSURGO, not
-  APSoil/ASRIS — the AU soil + SILO `.met` path is likely **custom** (ASRIS API +
-  SILO DataDrill). This is why `data_sources.py` is a separate boundary.
+## Open design questions — status against installed apsimNGpy 1.5.5
+- **apsimNGpy entry points: CONFIRMED on 1.5.5.** Load `ApsimModel('<Crop>')`;
+  run `.run()`; results via the `.results` property (pandas). Introspect with
+  `inspect_model('Models.Manager')` / `inspect_model_parameters(...)`. Edit with
+  `edit_model(model_type='Models.Manager', model_name=..., **params)` — note the
+  **fully-qualified** `Models.Manager` string (the short `'Manager'` form in the
+  docstring is rejected by `validate_model_obj`).
+- **Yield variable + unit: RESOLVED.** Each example reports grain differently
+  (sorghum `Sorghum.Grain.Wt`, wheat `Wheat.Grain.Total.Wt`, chickpea `GrainWt`),
+  all in g/m²; convert ×0.01 → t/ha. See `_YIELD_SOURCE` in `apsim_tools.py`.
+- **Overrides: WIRED.** fertiliser N / cultivar / population edit the example's
+  managers and are read back so assumptions == reality. Verified: sorghum N-
+  response 0→160 kg N lifts P50 ~0.6→~8.4 t/ha (Mitscherlich plateau).
+- Climate years for a stable decile distribution — **still open**; the example's
+  own multi-year run is used for now (sorghum 96 rows, wheat 77, chickpea 12).
+  Australian practice (Yield Prophet) uses a long historical SILO run.
+- **SILO/APSoil is still a GAP (not yet wired):** apsimNGpy `get_soil_from_web()`
+  is US SSURGO / ISRIC, not APSoil/ASRIS — the AU soil + SILO `.met` path is
+  **custom** (ASRIS API + SILO DataDrill). This is why `data_sources.py` is a
+  separate boundary; it currently returns honest "not localized" metadata.
 
 ## Prior-art scan — result: no duplication
 The deep-research job found **no existing APSIM MCP server and no APSIM Next Gen

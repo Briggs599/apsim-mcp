@@ -82,12 +82,11 @@ class RunContext:
 
     crop: str
     location: str
-    assumptions: Assumptions
+    assumptions: Optional[Assumptions]
     notes: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
-        d = asdict(self)
-        return d
+        return asdict(self)
 
 
 @dataclass
