@@ -34,21 +34,59 @@ from .summary import summarize_distribution
 
 SUPPORTED_CROPS = {"sorghum", "wheat", "chickpea"}
 
-# DEFAULTS below are simulation configuration that MUST be surfaced to the user
-# and confirmed by an agronomist. They are NOT recommendations. (# VERIFY)
+# DEFAULTS are the simulation configuration surfaced to the user. They are NOT
+# recommendations. Cultivar / sowing / fertiliser now match the shipped APSIM
+# 2026.7 example for each crop (confirmed via inspect_model_parameters), so the
+# assumptions we report equal what the model actually runs. run_scenario ALSO
+# reads management back from the model, so these are the fallback when read-back
+# is unavailable. An agronomist still owns whether they suit the Darling Downs.
 DEFAULT_CULTIVAR = {
-    "sorghum": "Buster (VERIFY: agronomist to confirm)",
-    "wheat": "Hartog (VERIFY: agronomist to confirm)",
-    "chickpea": "Jimbour (VERIFY: agronomist to confirm)",
+    "sorghum": "Buster (APSIM example default; agronomist to confirm)",
+    "wheat": "Hartog (APSIM example default; agronomist to confirm)",
+    "chickpea": "Amethyst (APSIM example default; agronomist to confirm)",
 }
 DEFAULT_SOWING_WINDOW = {
-    "sorghum": "Sep-Jan (summer) (VERIFY)",
-    "wheat": "May-Jun (winter) (VERIFY)",
-    "chickpea": "Apr-Jun (winter) (VERIFY)",
+    "sorghum": "1-nov to 10-jan (APSIM example window; agronomist to confirm)",
+    "wheat": "1-may to 10-jul (APSIM example window; agronomist to confirm)",
+    "chickpea": "25-Apr (APSIM example fixed date; agronomist to confirm)",
 }
-DEFAULT_INITIAL_SOIL_WATER = "50% of plant-available water capacity (VERIFY)"
-DEFAULT_INITIAL_N_KG_HA = 50.0  # VERIFY: starting mineral N
-DEFAULT_FERTILISER_N_KG_HA = 0.0  # nil unless the scenario specifies a rate
+# Per-crop N applied at sowing in the shipped example (kg N/ha). Chickpea is a
+# legume — the example has no N fertiliser manager, so 0.
+DEFAULT_FERTILISER_N_KG_HA = {"sorghum": 160.0, "wheat": 160.0, "chickpea": 0.0}
+DEFAULT_INITIAL_SOIL_WATER = "as shipped in the APSIM example (VERIFY: not yet read/edited)"
+DEFAULT_INITIAL_N_KG_HA = None  # VERIFY: example's initial mineral N not yet read
+
+# Per-crop management levers, discovered from the APSIM 2026.7 examples via
+# inspect_model_parameters. Manager + parameter NAMES are example-specific, so
+# this map is what lets _apply_overrides edit the right node and _read_management
+# report what actually ran. sowing_date is a tuple: 2 items = (start, end) window,
+# 1 item = single fixed date. fertiliser_manager=None => legume, no N lever.
+_MANAGEMENT: dict[str, dict[str, Any]] = {
+    "sorghum": {
+        "sowing_manager": "SowingRule",
+        "cultivar_param": "CultivarName",
+        "sowing_date": ("StartDate", "EndDate"),
+        "density_param": "Density",
+        "fertiliser_manager": "Fertilise at sowing",
+        "fertiliser_amount_param": "Amount",
+    },
+    "wheat": {
+        "sowing_manager": "Sow using a variable rule",
+        "cultivar_param": "CultivarName",
+        "sowing_date": ("StartDate", "EndDate"),
+        "density_param": "Population",
+        "fertiliser_manager": "Fertilise at sowing",
+        "fertiliser_amount_param": "Amount",
+    },
+    "chickpea": {
+        "sowing_manager": "Sowing",
+        "cultivar_param": "CultivarName",
+        "sowing_date": ("SowDate",),
+        "density_param": "Population",
+        "fertiliser_manager": None,
+        "fertiliser_amount_param": None,
+    },
+}
 
 # Per-crop yield source: (results column, multiplier -> t/ha). APSIM biomass .Wt
 # is g/m² and 1 g/m² = 0.01 t/ha. CONFIRMED against the APSIM 2026.7 examples:
@@ -108,10 +146,15 @@ def build_assumptions(
     cultivar: Optional[str] = None,
     initial_soil_water: str = DEFAULT_INITIAL_SOIL_WATER,
     initial_nitrogen_kg_ha: Optional[float] = DEFAULT_INITIAL_N_KG_HA,
-    fertiliser_kg_n_ha: Optional[float] = DEFAULT_FERTILISER_N_KG_HA,
+    fertiliser_kg_n_ha: Optional[float] = None,
 ) -> Assumptions:
-    """Assemble the full assumption set from resolved sources + defaults."""
+    """Assemble the full assumption set from resolved sources + defaults. Scalar
+    args (cultivar/sowing_window/fertiliser) override the per-crop example
+    default; run_scenario passes read-back-from-model values so the assumptions
+    equal what actually ran."""
     crop_l = crop.lower().strip()
+    if fertiliser_kg_n_ha is None:
+        fertiliser_kg_n_ha = DEFAULT_FERTILISER_N_KG_HA.get(crop_l, 0.0)
     return Assumptions(
         soil_series=soil.series,
         soil_source=soil.source,
@@ -166,16 +209,118 @@ def _build_model(crop: str, soil: ds.SoilResolution, climate: ds.ClimateResoluti
     return ApsimModel(example, out_path=out_path)
 
 
-def _apply_overrides(model: Any, assumptions: Assumptions, options: dict[str, Any]) -> None:
-    """No-op for now: the bundled example runs with its shipped management,
-    weather and soil, so the golden path is deterministic and offline. NEXT
-    INCREMENT (apsimNGpy 1.5.5 entry points, confirmed):
-      - localize weather: model.replace_met_file(weather_file=<SILO .met>)
-      - localize soil:    model.get_soil_from_web(lonlat=(lon,lat))  # ISRIC (global)
-                          — for AU-curated soil use ASRIS/APSoil (data_sources)
-      - sowing/cultivar/fertiliser: model.edit_model(model_type, model_name, ...)
-    run_scenario flags that the current run is NOT localized to the location."""
-    return None
+def _apply_overrides(
+    model: Any, crop: str, options: dict[str, Any]
+) -> tuple[list[str], list[str]]:
+    """Apply ONLY user-provided options to the example's management, via the
+    per-crop lever map. Returns (applied, skipped) human-readable notes so
+    run_scenario can tell the user exactly what took effect. Anything not
+    provided runs as the example ships. Weather/soil localization (SILO/ASRIS)
+    and initial water/N editing are later increments.
+
+    Levers wired now: fertiliser N rate, cultivar, plant population/density.
+    """
+    lev = _MANAGEMENT.get(crop.lower().strip(), {})
+    applied: list[str] = []
+    skipped: list[str] = []
+    if not lev:
+        return applied, skipped
+
+    # Fertiliser N rate (kg N/ha)
+    fert = options.get("fertiliser_kg_n_ha")
+    if fert is not None:
+        fm = lev.get("fertiliser_manager")
+        if fm:
+            model.edit_model(
+                model_type="Models.Manager", model_name=fm,
+                **{lev["fertiliser_amount_param"]: float(fert)},
+            )
+            applied.append(f"fertiliser N rate = {float(fert):g} kg/ha")
+        else:
+            skipped.append(
+                f"fertiliser N ignored: {crop} is a legume and the example has "
+                "no N fertiliser manager"
+            )
+
+    # Cultivar (best-effort: must be a valid cultivar for the crop, else the run
+    # fails and we fail-closed honestly)
+    cult = options.get("cultivar")
+    if cult:
+        try:
+            model.edit_model(
+                model_type="Models.Manager", model_name=lev["sowing_manager"],
+                **{lev["cultivar_param"]: str(cult)},
+            )
+            applied.append(f"cultivar = {cult}")
+        except Exception as e:  # pragma: no cover - engine-specific
+            skipped.append(f"cultivar '{cult}' not applied ({type(e).__name__})")
+
+    # Plant population / density
+    pop = options.get("population")
+    if pop is not None and lev.get("density_param"):
+        try:
+            model.edit_model(
+                model_type="Models.Manager", model_name=lev["sowing_manager"],
+                **{lev["density_param"]: float(pop)},
+            )
+            applied.append(f"{lev['density_param'].lower()} = {float(pop):g}")
+        except Exception as e:  # pragma: no cover - engine-specific
+            skipped.append(f"population not applied ({type(e).__name__})")
+
+    # Not-yet-wired overrides: be honest rather than silently drop them.
+    for key, label in (
+        ("sowing_window", "sowing window/date"),
+        ("initial_soil_water", "initial soil water"),
+        ("initial_nitrogen_kg_ha", "initial mineral N"),
+    ):
+        if options.get(key) is not None:
+            skipped.append(
+                f"{label} override not yet wired to the model; the example's "
+                "shipped value was used"
+            )
+    return applied, skipped
+
+
+def _read_management(model: Any, crop: str) -> dict[str, Any]:
+    """Read the ACTUAL management the model will run (after any overrides), so the
+    reported assumptions equal reality. Read-only and fully defensive: returns {}
+    on any failure and the caller falls back to the per-crop defaults."""
+    lev = _MANAGEMENT.get(crop.lower().strip())
+    if not lev:
+        return {}
+
+    def _params(manager_name: str) -> dict[str, Any]:
+        res = model.inspect_model_parameters("Models.Manager", manager_name)
+        return res.get("Parameters", res) if isinstance(res, dict) else {}
+
+    out: dict[str, Any] = {}
+    try:
+        sp = _params(lev["sowing_manager"])
+        cult = sp.get(lev["cultivar_param"])
+        if cult:
+            out["cultivar"] = str(cult)
+        dates = [sp.get(k) for k in lev.get("sowing_date", ()) if sp.get(k)]
+        if len(dates) == 2:
+            out["sowing_window"] = f"{dates[0]} to {dates[1]}"
+        elif len(dates) == 1:
+            out["sowing_window"] = str(dates[0])
+    except Exception:
+        pass
+
+    fm = lev.get("fertiliser_manager")
+    if fm:
+        try:
+            fp = _params(fm)
+            amt = fp.get(lev["fertiliser_amount_param"])
+            if amt is not None:
+                out["fertiliser_kg_n_ha"] = float(amt)
+            if fp.get("FertiliserType"):
+                out["fertiliser_type"] = str(fp.get("FertiliserType"))
+        except Exception:
+            pass
+    else:
+        out["fertiliser_kg_n_ha"] = 0.0  # legume: no N applied
+    return out
 
 
 def _run(model: Any) -> Any:
@@ -200,6 +345,21 @@ def _extract_yield_values(results: Any, crop: str) -> list[float]:
             return []
         return [float(v) * mult for v in results[col].tolist()]
     return list(results)  # list path: already t/ha
+
+
+def _distinct_years(results: Any) -> Optional[int]:
+    """Count distinct calendar years in the results (from Clock.Today). Used to
+    tell a clean climate-year series (rows == years, e.g. sorghum 96y) from a
+    factorial where several rows share a year (chickpea: 12 rows / 4 years).
+    Returns None if the engine results lack a date column (e.g. test lists)."""
+    if not hasattr(results, "columns") or "Clock.Today" not in list(
+        getattr(results, "columns", [])
+    ):
+        return None
+    try:
+        return len({str(x)[:4] for x in results["Clock.Today"].tolist()})
+    except Exception:
+        return None
 
 
 def _summarize(
@@ -266,18 +426,13 @@ def explain_assumptions(
             f"Crop '{crop}' is not supported (supported: "
             f"{', '.join(sorted(SUPPORTED_CROPS))})."
         )
-    try:
-        soil = ds.resolve_soil()
-        climate = ds.resolve_climate()
-    except NotImplementedError as e:
-        notes.append(f"Could not resolve data sources (engine not wired): {e}")
-        return RunContext(crop=crop, location=location, assumptions=None, notes=notes)  # type: ignore[arg-type]
-    assumptions = build_assumptions(
-        crop, soil, climate, sowing_window=sowing_window
-    )
+    soil = ds.resolve_soil()
+    climate = ds.resolve_climate()
+    assumptions = build_assumptions(crop, soil, climate, sowing_window=sowing_window)
     notes.append(
-        "These are assumptions/defaults, not recommendations; an agronomist "
-        "should confirm cultivar, sowing window, and initial soil water/N."
+        "These are the assumptions a run would use, matching the shipped APSIM "
+        "example's management; an agronomist should confirm cultivar, sowing "
+        "window, fertiliser, and initial soil water/N for the Darling Downs."
     )
     return RunContext(crop=crop, location=location, assumptions=assumptions, notes=notes)
 
@@ -301,28 +456,29 @@ def run_scenario(
             f"{', '.join(sorted(SUPPORTED_CROPS))}.",
         )
 
+    applied: list[str] = []
+    skipped: list[str] = []
     try:
         soil = ds.resolve_soil()
         climate = ds.resolve_climate()
+        model = _build_model(crop, soil, climate)
+        applied, skipped = _apply_overrides(model, crop_l, options)
+        # Read management back from the (possibly edited) model so the reported
+        # assumptions equal what actually ran; fall back to per-crop defaults.
+        mgmt = _read_management(model, crop_l)
         assumptions = build_assumptions(
             crop, soil, climate,
-            sowing_window=sowing_window,
-            cultivar=options.get("cultivar"),
+            sowing_window=sowing_window or mgmt.get("sowing_window"),
+            cultivar=mgmt.get("cultivar") or options.get("cultivar"),
             initial_soil_water=options.get(
                 "initial_soil_water", DEFAULT_INITIAL_SOIL_WATER
             ),
             initial_nitrogen_kg_ha=options.get(
                 "initial_nitrogen_kg_ha", DEFAULT_INITIAL_N_KG_HA
             ),
-            fertiliser_kg_n_ha=options.get(
-                "fertiliser_kg_n_ha", DEFAULT_FERTILISER_N_KG_HA
-            ),
+            fertiliser_kg_n_ha=mgmt.get("fertiliser_kg_n_ha"),
         )
-        model = _build_model(crop, soil, climate)
-        _apply_overrides(model, assumptions, options)
         results = _run(model)
-    except NotImplementedError as e:
-        return _fail_closed(crop, location, None, f"Engine not wired: {e}")
     except Exception as e:  # fail-closed on ANY engine error
         return _fail_closed(
             crop, location, None, f"APSIM run failed: {type(e).__name__}: {e}"
@@ -334,6 +490,25 @@ def run_scenario(
             crop, location, assumptions,
             "APSIM returned no yield rows (empty results).",
         )
+
+    # Honesty check: does the row count reflect independent climate years, or a
+    # factorial (several rows per year)? Chickpea's example is a 4-year x 3-sowing
+    # time-of-sowing design -> 12 rows / 4 years, which is NOT a clean decile set.
+    year_notes: list[str] = []
+    years = _distinct_years(results)
+    if years is not None:
+        if years < distribution.n_years:
+            year_notes.append(
+                f"CAUTION: the {distribution.n_years} yield rows span only {years} "
+                "distinct climate years - this example is a factorial (e.g. multiple "
+                "sowing times), so the distribution mixes a management factor with "
+                "climate variability rather than being a clean climate-year decile set."
+            )
+        if years < 10:
+            year_notes.append(
+                f"CAUTION: only {years} distinct climate years - treat the deciles as "
+                "indicative, not a stable long-run distribution."
+            )
 
     return SimulationResult(
         ok=True,
@@ -351,11 +526,17 @@ def run_scenario(
         notes=[
             "Yields are model estimates across climate years, framed as insight "
             "not prescription. An agronomist must interpret them.",
-            "This run uses the bundled APSIM example as shipped (its own climate, "
-            "soil AND management) - it is NOT yet localized to the requested "
-            "location, nor to the cultivar/sowing/fertiliser assumptions listed "
-            "here (those describe the intended configuration, not what ran). Treat "
-            "the distribution as a plumbing/illustrative result until SILO + ASRIS "
-            "+ management overrides are wired.",
-        ],
+            "Climate and soil are the bundled APSIM example's own (NOT yet "
+            "localized to the requested location via SILO/ASRIS). The management "
+            "assumptions listed were read back from the model, so they equal what "
+            "actually ran.",
+            (
+                "Overrides applied: " + "; ".join(applied)
+                if applied
+                else "No user overrides applied; ran the example's shipped "
+                "management."
+            ),
+        ]
+        + ([f"Overrides NOT applied: {'; '.join(skipped)}"] if skipped else [])
+        + year_notes,
     )

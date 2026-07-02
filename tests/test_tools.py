@@ -145,7 +145,8 @@ def wired(monkeypatch):
     monkeypatch.setattr(data_sources, "resolve_soil", lambda *a, **k: soil)
     monkeypatch.setattr(data_sources, "resolve_climate", lambda *a, **k: climate)
     monkeypatch.setattr(apsim_tools, "_build_model", lambda *a, **k: object())
-    monkeypatch.setattr(apsim_tools, "_apply_overrides", lambda *a, **k: None)
+    # _apply_overrides now returns (applied, skipped) note lists.
+    monkeypatch.setattr(apsim_tools, "_apply_overrides", lambda *a, **k: ([], []))
     return monkeypatch
 
 
@@ -198,13 +199,99 @@ def test_explain_assumptions_surfaces_required_fields(wired):
         a.initial_soil_water, a.cultivar, a.sowing_window,
     ):
         assert field  # non-empty
-    assert a.initial_nitrogen_kg_ha is not None
+    # Fertiliser N is a concrete per-crop example value; initial mineral N is
+    # honestly None until read back from the soil profile (a later increment).
+    assert a.fertiliser_kg_n_ha is not None
 
 
 def test_assumptions_flag_soil_proximity_chosen(wired):
     ctx = explain_assumptions("sorghum")
     assert "proximity-chosen" in ctx.assumptions.soil_proximity_note
     assert ctx.assumptions.soil_proximity_km == 8.4
+
+
+# --- override mechanism (pure, fake model) ---------------------------------
+class _FakeModel:
+    """Records edit_model calls and serves canned manager parameters, so the
+    override + read-back logic is testable without the engine. edit_model also
+    mutates the stored params, mirroring the real engine, so read-back sees edits.
+    """
+
+    def __init__(self, params: dict):
+        self._params = {k: dict(v) for k, v in params.items()}
+        self.edits: list = []
+
+    def edit_model(self, model_type, model_name, **kwargs):
+        self.edits.append((model_name, kwargs))
+        self._params.setdefault(model_name, {}).update(
+            {k: str(v) for k, v in kwargs.items()}
+        )
+
+    def inspect_model_parameters(self, model_type, model_name):
+        return {"Parameters": dict(self._params.get(model_name, {}))}
+
+
+def test_apply_overrides_fertiliser_edits_manager():
+    fm = _FakeModel({"Fertilise at sowing": {"Amount": "160", "FertiliserType": "UreaN"}})
+    applied, skipped = apsim_tools._apply_overrides(fm, "sorghum", {"fertiliser_kg_n_ha": 90})
+    assert ("Fertilise at sowing", {"Amount": 90.0}) in fm.edits
+    assert any("fertiliser" in a.lower() for a in applied)
+    assert skipped == []
+
+
+def test_apply_overrides_chickpea_fertiliser_skipped_legume():
+    fm = _FakeModel({"Sowing": {"CultivarName": "Amethyst"}})
+    applied, skipped = apsim_tools._apply_overrides(fm, "chickpea", {"fertiliser_kg_n_ha": 50})
+    assert applied == []
+    assert fm.edits == []  # nothing edited on a legume
+    assert any("legume" in s.lower() for s in skipped)
+
+
+def test_apply_overrides_flags_unwired_options():
+    fm = _FakeModel({"SowingRule": {"CultivarName": "Buster"}})
+    _, skipped = apsim_tools._apply_overrides(fm, "sorghum", {"initial_nitrogen_kg_ha": 40})
+    assert any("initial mineral N" in s for s in skipped)
+
+
+def test_read_management_reads_actual_values():
+    fm = _FakeModel({
+        "SowingRule": {"CultivarName": "Buster", "StartDate": "1-nov", "EndDate": "10-jan"},
+        "Fertilise at sowing": {"Amount": "160", "FertiliserType": "UreaN"},
+    })
+    mgmt = apsim_tools._read_management(fm, "sorghum")
+    assert mgmt["cultivar"] == "Buster"
+    assert mgmt["sowing_window"] == "1-nov to 10-jan"
+    assert mgmt["fertiliser_kg_n_ha"] == 160.0
+    assert mgmt["fertiliser_type"] == "UreaN"
+
+
+def test_read_management_chickpea_zero_nitrogen():
+    fm = _FakeModel({"Sowing": {"CultivarName": "Amethyst", "SowDate": "25-Apr"}})
+    mgmt = apsim_tools._read_management(fm, "chickpea")
+    assert mgmt["cultivar"] == "Amethyst"
+    assert mgmt["sowing_window"] == "25-Apr"
+    assert mgmt["fertiliser_kg_n_ha"] == 0.0  # legume, no N manager
+
+
+def test_run_scenario_applies_override_and_assumptions_match_reality(monkeypatch):
+    """End-to-end (fake engine): a fertiliser override is edited into the model,
+    and the reported assumptions are READ BACK, so they equal what ran."""
+    soil = data_sources.SoilResolution("S", "src", 1.0, "note", None)
+    climate = data_sources.ClimateResolution("c", "1990-2020", "m", "note")
+    monkeypatch.setattr(data_sources, "resolve_soil", lambda *a, **k: soil)
+    monkeypatch.setattr(data_sources, "resolve_climate", lambda *a, **k: climate)
+    fake = _FakeModel({
+        "SowingRule": {"CultivarName": "Buster", "StartDate": "1-nov", "EndDate": "10-jan"},
+        "Fertilise at sowing": {"Amount": "160", "FertiliserType": "UreaN"},
+    })
+    monkeypatch.setattr(apsim_tools, "_build_model", lambda *a, **k: fake)
+    monkeypatch.setattr(apsim_tools, "_run", lambda m: [3.0, 4.0, 5.0])
+    r = run_scenario("sorghum", options={"fertiliser_kg_n_ha": 90})
+    assert r.ok is True
+    assert ("Fertilise at sowing", {"Amount": 90.0}) in fake.edits  # applied
+    assert r.assumptions.fertiliser_kg_n_ha == 90.0  # read back == reality
+    assert r.assumptions.cultivar == "Buster"
+    assert any("90" in n for n in r.notes)  # applied override surfaced
 
 
 # --- 20: contract (thin surface) + secrets hygiene -------------------------
@@ -247,3 +334,24 @@ def test_engine_golden_sorghum_real():
     assert d.n_years >= 1 and d.unit == "t/ha"
     assert 0 < d.p50 < 30  # sane t/ha magnitude (plumbing check, not agronomy)
     assert r.assumptions is not None
+
+
+@pytest.mark.engine
+def test_engine_fertiliser_override_moves_yield():
+    """The fertiliser override must actually change the simulation: 0 kg N gives a
+    much lower sorghum P50 than 160 kg N, and the applied rate is read back into
+    the assumptions. This is the 'sims respond to inputs' guarantee (eval E16)."""
+    pytest.importorskip("apsimNGpy")
+    if not os.environ.get("APSIM_BIN_PATH"):
+        pytest.skip("set APSIM_BIN_PATH (+ APSIM_MCP_WORKDIR) to run the real engine")
+    cwd = os.getcwd()
+    try:
+        low = run_scenario("sorghum", options={"fertiliser_kg_n_ha": 0})
+        high = run_scenario("sorghum", options={"fertiliser_kg_n_ha": 160})
+    finally:
+        os.chdir(cwd)
+    assert low.ok and high.ok, (low.error, high.error)
+    assert low.assumptions.fertiliser_kg_n_ha == 0.0  # read back == what ran
+    assert high.assumptions.fertiliser_kg_n_ha == 160.0
+    # Adding N lifts the median substantially (gap is ~7 t/ha in practice).
+    assert high.distribution.p50 > low.distribution.p50 + 1.0

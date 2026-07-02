@@ -15,19 +15,25 @@ What I could NOT safely do alone, split by owner. Rationale in
 - [ ] Pick a local (non-cloud-synced) working dir for `.apsimx` runs.
 
 ## B. Sync with me, then I build (needs the engine present / your input)
-- [ ] **Confirm the researched apsimNGpy API on installed v1.5.5** and resolve the
-      `# VERIFY` markers. Entry points are now researched (ApsimModel,
-      edit_model_by_path, run, get_simulated_output/.results, inspect_model) but
-      NOT checked against a pinned build. Still open: yield report variable + unit.
-- [ ] **Build the AU data path (custom).** Research found apsimNGpy's
-      `get_soil_from_web()` is US SSURGO — NOT APSoil/ASRIS. So:
-      `resolve_soil` → ASRIS API nearest profile (+distance); `resolve_climate` →
-      SILO DataDrill `.met` (weatherOz `get_data_drill_apsim` is a reference).
-- [ ] **Decide the P10/P50/P90 production method** (open question): long historical
-      climate-year run (Yield Prophet style) vs factorial. Needs a modelling call.
+- [x] **apsimNGpy API confirmed on installed v1.5.5**; `# VERIFY` engine markers
+      resolved. Yield variable + unit resolved (grain g/m² → t/ha per crop).
+- [x] **Overrides wired + verified** (fertiliser N / cultivar / population edit the
+      example managers; assumptions read back from the model). Sorghum N-response
+      validated (0→160 kg N: P50 ~0.6→~8.4 t/ha).
+- [x] Engine-gated golden + N-response tests added (skip without `APSIM_BIN_PATH`).
+- [ ] **Build the AU data path (custom).** apsimNGpy `get_soil_from_web()` is US
+      SSURGO/ISRIC — NOT APSoil/ASRIS. So: `resolve_soil` → ASRIS API nearest
+      profile (+distance); `resolve_climate` → SILO DataDrill `.met` (weatherOz
+      `get_data_drill_apsim` is a reference). Needs your SILO key + source calls —
+      see DECISIONS.md.
+- [ ] **Read/edit initial soil water + mineral N** from the profile (currently
+      reported as "not yet read"). Needs an agronomic default — see DECISIONS.md.
+- [ ] **Decide the P10/P50/P90 production method**: the example's own multi-year
+      run vs a long historical SILO climate-year run (Yield Prophet style). Needs
+      a modelling call — see DECISIONS.md.
 - [ ] **Wire the eval agent** (Messages API + 4 tools) so `harness.py run` executes
-      E3/E4 end-to-end. (apsimNGpy.validation.evaluator can back accuracy metrics.)
-- [ ] Add the engine-gated golden smoke test once APSIM is installed.
+      E3/E4 end-to-end. Grading dispatch is now implemented; needs `ANTHROPIC_API_KEY`
+      + an agent callable.
 
 ## C. Agronomist owns (domain truth — I must not invent)
 - [ ] **Gold answers / yield bands** for the 30-question bank and the golden test
@@ -40,6 +46,14 @@ What I could NOT safely do alone, split by owner. Rationale in
 
 ## Done unsupervised this pass
 - Repo scaffold, thin 4-tool surface, pure logic (scope/summary/fail-closed).
-- 20/20 functional tests green; 20 benchmark evals; 30-question bank (gold=null).
 - Docs (setup, supervision boundary, test/eval plan, answerability rubric).
 - Deep-research scoping job (prior-art verdict: no duplication) — docs/research_scope.md.
+
+## Done unsupervised (engine pass)
+- Live APSIM engine wired: `run_scenario` runs sorghum/wheat/chickpea and returns
+  real P10/P50/P90 (all artifacts forced off C:/OneDrive onto a local workdir).
+- Real overrides: fertiliser N / cultivar / population edit the example managers;
+  management read back so assumptions == what ran. N-response verified.
+- Fixed a standing honesty bug: chickpea cultivar default was `Jimbour`; the
+  example actually runs `Amethyst` — now read from the model.
+- Test suite: **28 green** (26 pure + 2 engine-gated). README/design_notes updated.

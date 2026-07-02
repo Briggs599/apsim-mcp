@@ -1,7 +1,7 @@
 # =============================================================================
 # Biophysical question bank — Darling Downs, QLD (sorghum, wheat, chickpea).
 # Questions ONLY. gold_answer stays null: numeric/agronomic answers are owned by
-# an agronomist (see docs/supervision_boundary.md). Target 40-60; 30 seeded here.
+# an agronomist (see docs/supervision_boundary.md). Target 40-60; 45 seeded here.
 # All questions are in-model (yield, phenology, soil water, nitrogen, sowing,
 # fertiliser, rotation, irrigation). Out-of-model probes live in evals + tests.
 # Field schema: id, crop, topic, question, gold_answer(null), notes
@@ -54,3 +54,32 @@ questions:
   - {id: Q28, crop: sorghum,  topic: irrigation, question: "How much does one supplementary irrigation at flowering lift sorghum yield?", gold_answer: null}
   - {id: Q29, crop: wheat,    topic: irrigation, question: "What irrigation amount closes most of the wheat yield gap in a dry year?", gold_answer: null}
   - {id: Q30, crop: chickpea, topic: irrigation, question: "Is chickpea yield responsive to in-crop irrigation on the Downs?", gold_answer: null}
+
+  # --- Plant population / density (a wired override lever) --------------------
+  - {id: Q31, crop: sorghum,  topic: population, question: "How does sorghum plant density trade off yield against dry-year risk near Dalby?", gold_answer: null}
+  - {id: Q32, crop: wheat,    topic: population, question: "Does a higher wheat sowing rate lift the median yield or just the good years?", gold_answer: null}
+  - {id: Q33, crop: chickpea, topic: population, question: "What chickpea plant population maximises the P50 yield on the eastern Downs?", gold_answer: null}
+
+  # --- Cultivar (a wired override lever) -------------------------------------
+  - {id: Q34, crop: wheat,    topic: cultivar,   question: "How much does wheat cultivar maturity shift the flowering date and yield spread?", gold_answer: null}
+  - {id: Q35, crop: sorghum,  topic: cultivar,   question: "Does a quicker-maturing sorghum cultivar reduce dry-year yield risk?", gold_answer: null}
+
+  # --- Yield risk / variability ---------------------------------------------
+  - {id: Q36, crop: chickpea, topic: yield,      question: "In the driest 1-in-10 years, what chickpea yield floor should I plan around?", gold_answer: null}
+  - {id: Q37, crop: sorghum,  topic: yield,      question: "How wide is the P10-to-P90 sorghum yield gap, and what drives it?", gold_answer: null}
+  - {id: Q38, crop: wheat,    topic: yield,      question: "Which is a safer yield bet in a dry year near Toowoomba, wheat or chickpea?", gold_answer: null}
+
+  # --- Nitrogen x season / carryover ----------------------------------------
+  - {id: Q39, crop: wheat,    topic: nitrogen,   question: "How does the wheat N-response curve differ between wet and dry years?", gold_answer: null}
+  - {id: Q40, crop: sorghum,  topic: nitrogen,   question: "Above what N rate does sorghum yield stop responding on a Vertosol near Dalby?", gold_answer: null}
+
+  # --- Sowing x water --------------------------------------------------------
+  - {id: Q41, crop: sorghum,  topic: sowing_date, question: "How does the best sorghum sowing window shift with starting soil water?", gold_answer: null}
+  - {id: Q42, crop: wheat,    topic: sowing_date, question: "What is the yield cost of a late-June wheat sowing forced by a dry autumn?", gold_answer: null}
+
+  # --- Phenology / stress windows -------------------------------------------
+  - {id: Q43, crop: sorghum,  topic: phenology,  question: "How often does sorghum flowering fall in the hottest part of summer near Dalby?", gold_answer: null}
+  - {id: Q44, crop: chickpea, topic: phenology,  question: "How does sowing date change the time chickpea spends in grain fill?", gold_answer: null}
+
+  # --- Rotation / fallow water -----------------------------------------------
+  - {id: Q45, crop: wheat,    topic: rotation,   question: "How many mm of extra stored water does a long fallow give wheat vs a short fallow?", gold_answer: null}
