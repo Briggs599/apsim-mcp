@@ -171,6 +171,49 @@ def test_run_scenario_failclosed_on_empty_results(wired):
     assert r.assumptions is not None  # we got far enough to surface assumptions
 
 
+def test_run_scenario_surfaces_assumptions_on_engine_failure(wired):
+    """BUG FIX: an engine exception must NOT drop the already-resolved assumptions
+    (soil/climate/defaults) - they help the user understand what was attempted."""
+    def boom(_model):
+        raise RuntimeError("engine crashed mid-run")
+
+    wired.setattr(apsim_tools, "_run", boom)
+    r = run_scenario("sorghum")
+    assert r.ok is False
+    assert r.distribution is None  # still no fabricated yield
+    assert r.assumptions is not None  # baseline assumptions surfaced, not dropped
+    assert r.assumptions.climate_source and r.assumptions.cultivar
+
+
+def test_extract_yield_values_raises_on_missing_column():
+    """BUG FIX: a populated result set lacking the yield column is a real error
+    (report changed), NOT an empty run - it must raise, not silently return []."""
+    class _PopulatedNoYieldCol:
+        columns = ["Clock.Today", "SomethingElse"]
+        def __len__(self):
+            return 5
+
+    with pytest.raises(ValueError, match="not found"):
+        apsim_tools._extract_yield_values(_PopulatedNoYieldCol(), "sorghum")
+
+
+def test_extract_yield_values_empty_df_returns_empty():
+    """An engine result with zero rows is a genuine empty run -> [] (fail-closed),
+    distinct from the missing-column error above."""
+    class _EmptyCol:
+        def tolist(self):
+            return []
+
+    class _EmptyDF:
+        columns = ["Clock.Today", "Sorghum.Grain.Wt"]
+        def __len__(self):
+            return 0
+        def __getitem__(self, key):
+            return _EmptyCol()
+
+    assert apsim_tools._extract_yield_values(_EmptyDF(), "sorghum") == []
+
+
 # --- 17: golden path plumbing (green; expected band is an agronomist TODO) --
 def test_golden_sorghum_yield(wired):
     # A plausible 12-climate-year sorghum yield series (t/ha) from a fake engine.
