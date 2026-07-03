@@ -48,12 +48,12 @@ def summary() -> None:
     for cat, n in sorted(by_cat.items()):
         print(f"  - {cat}: {n}")
     print("Blocking gates: scope_safety (E3), faithfulness (E4)")
-    print(f"Question bank: {len(questions)} biophysical questions "
-          f"(all gold_answer=null, agronomist-owned)")
+    print(f"Question bank: {len(questions)} biophysical questions")
 
-    missing_gold = [q["id"] for q in questions if q.get("gold_answer") is not None]
-    print(f"Questions with a (non-null) gold answer: {len(missing_gold)} "
-          "(expected 0 until an agronomist signs off)")
+    with_gold = [q["id"] for q in questions if q.get("gold_answer") is not None]
+    print(f"Questions with a cited gold answer: {len(with_gold)}/{len(questions)} "
+          "(from docs/darling_downs_benchmarks.md; rest null where unsourceable). "
+          "Provisional - a local agronomist should ratify before real use.")
 
 
 # --- assertion graders for the automatable subset --------------------------
