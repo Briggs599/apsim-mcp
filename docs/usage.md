@@ -63,6 +63,13 @@ Desktop/Code. Without `SILO_USERNAME` it still runs, but on the example's own cl
   sources: [darling_downs_benchmarks.md](darling_downs_benchmarks.md).
 - **Soil is a real DD Vertosol from the example, not your exact paddock** (APSoil
   nearest-profile is a pending upgrade).
+- **Running elsewhere on Earth:** pass `lat`/`lon` to `run_scenario` /
+  `compare_scenarios` (e.g. *"run wheat at lat 42.06, lon -93.88"*). Climate comes from
+  NASA POWER and soil from SoilGrids for that point. BUT the management (sowing/cultivar/
+  N) + calibration are Darling-Downs-derived and flagged not-localized — you **must
+  override `sowing_window`** for the local hemisphere/season (the default is
+  southern-hemisphere May–Jul; using it in the northern hemisphere sows in the wrong
+  season and the yield is meaningless). `assess_frost_risk` is Darling-Downs-only.
 - **Chickpea** currently runs a 3-sowing-time factorial (flagged) — treat its
   distribution as mixing sowing times, not a clean single-sowing decile set.
 - **Frost / pests / disease / markets** are NOT APSIM — frost gives a climate-risk

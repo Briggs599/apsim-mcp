@@ -294,17 +294,30 @@ _FROST_DISCLAIMER = (
 
 
 def assess_frost_risk(
-    crop: str, location: str = "Darling Downs, QLD"
+    crop: str,
+    location: str = "Darling Downs, QLD",
+    lat: Optional[float] = None,
+    lon: Optional[float] = None,
 ) -> FrostRiskAdvisory:
     """CLIMATE-derived frost-risk advisory (NOT an APSIM simulation, NOT a damage
-    prediction). Reports how often, historically, a screen frost fell in the crop's
-    flowering/grain-set window at this point, from the SILO climate. APSIM cannot
-    model frost, so this is a separate, clearly-labelled climate statistic - use it to
-    compare sowing timing, not as a yield-loss forecast. Summer crops (sorghum) return
+    prediction) for the crop's flowering window, from the SILO climate. Curated ONLY
+    for the Darling Downs: the flowering windows are region-specific, so a lat/lon
+    outside it returns applicable=False. Summer crops (sorghum) also return
     applicable=False."""
     import os
 
     crop_l = crop.lower().strip()
+    if lat is not None or lon is not None:  # a specific point: frost windows are DD-only
+        return FrostRiskAdvisory(
+            ok=True, crop=crop, location=location, applicable=False, window=None,
+            n_years=None, p_frost_year=None, mean_frost_days_per_year=None,
+            threshold_c=None, climate_source="", notes=[
+                _FROST_DISCLAIMER,
+                "Frost-risk flowering windows are curated only for the Darling Downs; "
+                "they are latitude/hemisphere-specific, so this advisory is not "
+                "available for other locations yet.",
+            ],
+        )
     if crop_l not in SUPPORTED_CROPS:
         return FrostRiskAdvisory(
             ok=False, crop=crop, location=location, applicable=False, window=None,
@@ -415,6 +428,8 @@ def compare_scenarios(
     crop: str,
     variants: list[dict[str, Any]],
     location: str = "Darling Downs, QLD",
+    lat: Optional[float] = None,
+    lon: Optional[float] = None,
 ) -> ScenarioComparison:
     """Run several option-variants of the SAME crop and return their P10/P50/P90 side by
     side, so an agent can compare options (e.g. N rates or sowing windows) in ONE call
@@ -434,7 +449,7 @@ def compare_scenarios(
     for i, v in enumerate(variants):
         opts = (v or {}).get("options") or {}
         label = str((v or {}).get("label") or opts or f"variant {i + 1}")
-        r = run_scenario(crop, location, options=opts)
+        r = run_scenario(crop, location, lat=lat, lon=lon, options=opts)
         if r.ok and r.distribution:
             d = r.distribution
             applied = next(

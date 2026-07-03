@@ -70,10 +70,16 @@ def build_server() -> Any:
         ).to_dict()
 
     @mcp.tool()
-    def assess_frost_risk(crop: str, location: str = "Darling Downs, QLD") -> dict:
+    def assess_frost_risk(
+        crop: str,
+        location: str = "Darling Downs, QLD",
+        lat: Optional[float] = None,
+        lon: Optional[float] = None,
+    ) -> dict:
         """CLIMATE-based frost-risk advisory (NOT an APSIM simulation, NOT a damage
-        prediction): historical frost frequency in the crop's flowering window."""
-        return apsim_tools.assess_frost_risk(crop, location).to_dict()
+        prediction): historical frost frequency in the crop's flowering window. Curated
+        for the Darling Downs only; a lat/lon returns applicable=False."""
+        return apsim_tools.assess_frost_risk(crop, location, lat=lat, lon=lon).to_dict()
 
     @mcp.tool()
     def list_options(crop: str) -> dict:
@@ -86,10 +92,15 @@ def build_server() -> Any:
         crop: str,
         variants: list,
         location: str = "Darling Downs, QLD",
+        lat: Optional[float] = None,
+        lon: Optional[float] = None,
     ) -> dict:
         """Run several option-variants of one crop side-by-side (e.g. N rates or sowing
-        windows). variants = [{"label": str, "options": {...}}, ...] (max 6)."""
-        return apsim_tools.compare_scenarios(crop, variants, location).to_dict()
+        windows). variants = [{"label": str, "options": {...}}, ...] (max 6). Pass
+        lat/lon to compare at any point on Earth."""
+        return apsim_tools.compare_scenarios(
+            crop, variants, location, lat=lat, lon=lon
+        ).to_dict()
 
     return mcp
 

@@ -58,11 +58,24 @@ APSIM yields are well-managed water-limited POTENTIAL and run high vs commercial
 - [ ] **Release** — a short LICENSE/usage note (non-commercial APSIM dependency +
       "insight not advice") before promoting the repo.
 
+## Worldwide (location) — CORE DONE
+- [x] **Any point on Earth**: `run_scenario(crop, lat=, lon=)` uses SILO (AU) / NASA
+      POWER (global) climate + SoilGrids soil. Verified Darling Downs / Iowa / Punjab.
+- [ ] **Region profiles**: the Darling Downs is the one CURATED profile (tuned
+      management, calibration, benchmarks, frost). Other regions need their own
+      sowing windows / cultivars / calibration to be first-class rather than flagged
+      "not localized". A `RegionProfile` abstraction + a couple of seeded regions
+      (e.g. US Corn Belt, Indian rabi) would formalise this.
+- [ ] **Auto-localize management by latitude/hemisphere** (at least flip the sowing
+      window N/S) so a bare global run isn't wrong-season by default.
+- [ ] **Place-name geocoding** (free Nominatim/OSM) so "wheat near Lincoln, Nebraska"
+      resolves to lat/lon without the user looking it up.
+- [ ] **Frost worldwide**: latitude/hemisphere-aware flowering windows + a NASA .met
+      path so `assess_frost_risk` works beyond the Darling Downs.
+
 ## Nice-to-have (later)
 - [ ] More crops (barley, mungbean, canola) — each needs the same inspect-and-verify
       pass to add its entry to `crops.py`.
-- [ ] More locations (beyond the Darling Downs point) — the SILO fetch is already
-      lat/lon-parameterised; needs per-location soil.
 - [ ] Package + publish to PyPI so install is `pipx run apsim-mcp` / `uvx apsim-mcp`.
 
 ## Functionality ideas (from peer-MCP + APSIM-community research)
