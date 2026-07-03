@@ -11,23 +11,24 @@ tool-grounding improves agronomic answers.
 ## What it does
 APSIM is a **biophysical** model. This server answers only: yield, phenology,
 soil water, nitrogen, sowing date, fertiliser, rotation, irrigation — and
-**refuses** pests, disease, weeds, frost/storm, markets, and post-harvest.
-Yields are reported as a **P10/P50/P90** range across climate years, never a
-single number, always with assumptions surfaced. If the model can't run, it
-says so and fabricates nothing.
+**refuses** pests, disease, weeds, storm/hail, markets, and post-harvest (with
+pointers to the right specialist). Yields are reported as a **P10/P50/P90** range
+across climate years, never a single number, always with assumptions surfaced. If
+the model can't run, it says so and fabricates nothing.
 
 `run_scenario` runs the real APSIM engine and responds to inputs: a fertiliser-N
 override, for example, produces a proper N-response curve (sorghum P50 ≈ 0.6 t/ha
 at 0 kg N → ≈ 8.4 t/ha at 160 kg N). Management assumptions are **read back from
 the model**, so what the tool reports equals what actually ran.
 
-## Tool surface (the model sees 4)
+## Tool surface (5 tools)
 | Tool | Purpose |
 |---|---|
-| `check_answerability(question)` | Is this in APSIM's envelope? |
+| `check_answerability(question)` | Is this in APSIM's envelope? (points out-of-model asks to a specialist) |
 | `list_capabilities()` | What APSIM can / cannot simulate. |
 | `explain_assumptions(crop, location, sowing_window?)` | Assumptions a run would use. |
 | `run_scenario(crop, location, sowing_window?, options?)` | Run → P10/P50/P90 yield. |
+| `assess_frost_risk(crop, location?)` | **Climate** frost-risk advisory — explicitly NOT an APSIM sim. |
 
 ## Status
 **Live engine + real localized climate.** APSIM Next Gen (2026.7) via `apsimNGpy`
@@ -38,15 +39,22 @@ population) apply to the model, and soil + management are **read back** so the
 reported assumptions equal what ran (the examples ship real Darling Downs Vertosols —
 Hermitage, Bongeen). Scenario comparison is real: shifting sorghum sowing to early
 September drops establishment to 19 of 42 years — surfaced as a smaller `n_years`.
-**43 tests green** (40 pure + 3 engine-gated); 20 evals + a 45-question bank.
+A 5th tool, `assess_frost_risk`, reports the climate frost risk in a crop's
+flowering window (wheat ≈ 69% of years, Sep–Oct) — clearly labelled a climate
+statistic, not an APSIM simulation. **56 tests green** (50 pure + 6 engine-gated);
+20 evals + a 45-question bank with **19 cited gold answers**.
 
-**Not done yet (disclosed in every result):** soil is the example's Vertosol, not
-yet the **APSoil profile nearest your paddock**; initial soil water/N aren't read/
-edited yet; chickpea still runs a time-of-sowing factorial (flagged at runtime); and
-management defaults await agronomist sign-off. See [DECISIONS.md](DECISIONS.md) for
-the open calls, [docs/validation_datasets.md](docs/validation_datasets.md) for open
-data to validate against, and [docs/research_scope.md](docs/research_scope.md) (a
-research pass confirmed **no existing APSIM-MCP / APSIM LLM integration**).
+**⚠️ Calibration note (be critical):** the runs use the example's well-fertilised
+(160 kg N) management and model no biotic losses, so yields are **potential /
+trial-scale and run HIGH vs commercial paddocks** (sorghum sim P50 ≈ 8.4 vs a
+regional median ≈ 3.7 t/ha). See [docs/darling_downs_benchmarks.md](docs/darling_downs_benchmarks.md).
+Other not-done-yet items (disclosed in every result): soil is the example's Vertosol,
+not the **APSoil profile nearest your paddock**; initial soil water/N aren't edited;
+chickpea runs a time-of-sowing factorial (flagged); defaults await agronomist
+sign-off. See [DECISIONS.md](DECISIONS.md) and [TODO_OPERATIONAL.md](TODO_OPERATIONAL.md)
+for what's left, [docs/out_of_model_scope.md](docs/out_of_model_scope.md) for the
+refused topics, and [docs/research_scope.md](docs/research_scope.md) (no existing
+APSIM-MCP / APSIM LLM integration).
 
 ## Quickstart
 Pure logic + tests, no engine needed:
