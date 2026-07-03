@@ -18,18 +18,20 @@ See [DECISIONS.md](DECISIONS.md) for the decisions already made and their ration
 - Cited benchmarks ([docs/darling_downs_benchmarks.md](docs/darling_downs_benchmarks.md))
   and 19 gold-answer eval targets.
 
-## ⚠️ Do this before trusting the numbers (calibration — highest priority)
-The runs currently produce **potential / trial-scale yields that run HIGH vs
-commercial paddocks** (sorghum sim P50 ≈ 8.4 vs regional median ≈ 3.7 t/ha), because
-the example uses ~160 kg N and APSIM models no pest/disease/weed losses.
-- [ ] **Set a realistic default N** per the N-response evidence (wheat/sorghum plateau
-      ~80 kg N/ha; response depends on starting soil N) — I can wire it once you/an
-      agronomist pick the number (D4).
-- [ ] **Frame outputs as potential**, or add an explicit commercial "haircut"
-      (potential × ~0.7–0.8) with the assumption surfaced. *(I can do this unsupervised
-      once you approve the approach.)*
+## Calibration (potential vs commercial) — DONE (a) + (b)
+APSIM yields are well-managed water-limited POTENTIAL and run high vs commercial.
+- [x] **(a) Realistic default N** — `REALISTIC_N_KG_HA` (sorghum 100, wheat 80,
+      chickpea 0) applied by default instead of the example's ~160 kg (Lester 2010 /
+      DAF 2024). Lowered sorghum potential P50 8.4→6.0, wheat 4.3→2.6.
+- [x] **(b) Commercial estimate** — every result reports `commercial_estimate` =
+      potential × 0.7 (yield gap; Hochman & Horan 2018), ALONGSIDE the potential.
+      Calibrated to the DD benchmarks (wheat commercial P50 ≈ 2.1 ≈ regional; sorghum
+      ≈ 4.2 vs 3.7; chickpea ≈ 2.4 vs 2.2). Configurable via options["commercial_factor"].
+- [ ] **Per-crop yield-gap factors** (the gap varies by crop) — a refinement once an
+      agronomist ratifies; a single 0.7 is the current best all-round fit.
 - [ ] **Validate simulated vs observed** against NVT / CSIRO Pampas
-      ([docs/validation_datasets.md](docs/validation_datasets.md)) and record the bias.
+      ([docs/validation_datasets.md](docs/validation_datasets.md)) and record the bias
+      (the DSSAT-style `evaluate` tool would formalise this).
 
 ## I can do next, unsupervised (no new inputs needed)
 - [ ] **Initial soil water / N read + edit** — currently read (water) / not read (N);

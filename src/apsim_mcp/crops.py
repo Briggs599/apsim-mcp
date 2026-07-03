@@ -34,6 +34,25 @@ DEFAULT_SOWING_WINDOW = {
 # Per-crop N applied at sowing in the shipped example (kg N/ha). Chickpea is a
 # legume — the example has no N fertiliser manager, so 0.
 DEFAULT_FERTILISER_N_KG_HA = {"sorghum": 160.0, "wheat": 160.0, "chickpea": 0.0}
+
+# CALIBRATION (a): the shipped example applies ~160 kg N — high, which inflates
+# yields. These are realistic APPLIED-N defaults near the agronomic optimum for
+# Darling Downs Vertosols: wheat yield response plateaus ~80 kg N/ha and sorghum
+# responds to ~80 kg N/ha short-fallow (Lester, Birch & Dowling 2010, Crop & Pasture
+# Sci 61:24; DAF 2024 ~45 kg N/t wheat). run_scenario applies these by default unless
+# the user passes fertiliser_kg_n_ha. Chickpea is a legume (0). Agronomist to confirm.
+REALISTIC_N_KG_HA = {"sorghum": 100.0, "wheat": 80.0, "chickpea": 0.0}
+
+# CALIBRATION (b): APSIM yields are WATER-LIMITED POTENTIAL (well-managed, no pest/
+# disease/weed losses), which run ~20–50% above commercial paddocks (the yield gap;
+# Hochman & Horan 2018, Field Crops Research 228:20 — actual ≈ 50–80% of potential).
+# run_scenario reports a rough commercial-scale estimate = potential × this factor,
+# ALONGSIDE the potential (never instead of). 0.7 sits mid-range and best fits the DD
+# benchmarks across crops (calibrated: wheat commercial P50 ≈ regional 2.1; sorghum ≈
+# 4.2 vs median 3.7; chickpea ≈ 2.4 vs 2.2). The gap really varies BY crop — a per-crop
+# factor is a future refinement. A first-order adjustment, configurable via
+# options["commercial_factor"]; an agronomist should confirm.
+COMMERCIAL_FACTOR = 0.7
 # Fallback when the season-1 soil water can't be read back (run_scenario reads the
 # real value from the model via readback._read_initial_water).
 DEFAULT_INITIAL_SOIL_WATER = "as configured in the example (season-1 start read at run time)"

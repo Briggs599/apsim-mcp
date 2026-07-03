@@ -87,10 +87,13 @@ let an agent find valid inputs and compare option-variants (e.g. N rates) in one
 **64 tests** (58 pure + 6 engine-gated); 20 evals + a 45-question bank with **19 cited
 gold answers**.
 
-**⚠️ Calibration note (be critical):** the runs use the example's well-fertilised
-(160 kg N) management and model no biotic losses, so yields are **potential /
-trial-scale and run HIGH vs commercial paddocks** (sorghum sim P50 ≈ 8.4 vs a
-regional median ≈ 3.7 t/ha). See [docs/darling_downs_benchmarks.md](docs/darling_downs_benchmarks.md).
+**Calibration (potential vs commercial):** APSIM yields are well-managed, water-limited
+**potential** and run high vs commercial paddocks. So the default run now (a) applies a
+**realistic agronomic N rate** (not the example's 160 kg) and (b) reports **two
+figures** — the APSIM *potential* yield and a rough *commercial-scale estimate*
+(potential × 0.7, the published yield gap). Calibrated to the Darling Downs benchmarks
+(e.g. wheat commercial P50 ≈ 2.1 t/ha ≈ the regional average). Both are model insight,
+not a paddock forecast — see [docs/darling_downs_benchmarks.md](docs/darling_downs_benchmarks.md).
 Other not-done-yet items (disclosed in every result): soil is the example's Vertosol,
 not the **APSoil profile nearest your paddock**; initial soil water/N aren't edited;
 chickpea runs a time-of-sowing factorial (flagged); defaults await agronomist

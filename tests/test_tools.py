@@ -337,6 +337,44 @@ def test_run_scenario_applies_override_and_assumptions_match_reality(monkeypatch
     assert any("90" in n for n in r.notes)  # applied override surfaced
 
 
+def _wire_fake(monkeypatch, params, yields):
+    soil = data_sources.SoilResolution("S", "src", 1.0, "note", None)
+    climate = data_sources.ClimateResolution("SILO", "1980-2024", "m", "note")
+    monkeypatch.setattr(data_sources, "resolve_soil", lambda *a, **k: soil)
+    monkeypatch.setattr(data_sources, "resolve_climate", lambda *a, **k: climate)
+    fake = _FakeModel(params)
+    monkeypatch.setattr(apsim_tools, "_build_model", lambda *a, **k: fake)
+    monkeypatch.setattr(apsim_tools, "_run", lambda m: yields)
+    return fake
+
+
+def test_run_scenario_calibration_default_n_and_commercial(monkeypatch):
+    """CALIBRATION: with no fertiliser option, the realistic default N (100 for
+    sorghum, not the example's 160) is applied, and a commercial estimate is derived."""
+    fake = _wire_fake(monkeypatch, {"Fertilise at sowing": {"Amount": "160"}}, [8.0] * 10)
+    r = run_scenario("sorghum")  # no options -> realistic default N injected
+    assert ("Fertilise at sowing", {"Amount": 100.0}) in fake.edits  # 100, not 160
+    assert r.assumptions.fertiliser_kg_n_ha == 100.0
+    assert r.commercial_estimate["factor"] == 0.7
+    assert r.commercial_estimate["p50"] == round(r.distribution.p50 * 0.7, 3)
+    assert any("commercial" in n.lower() for n in r.notes)
+
+
+def test_run_scenario_commercial_factor_configurable(monkeypatch):
+    _wire_fake(monkeypatch, {}, [5.0] * 10)
+    r = run_scenario("sorghum", options={"commercial_factor": 0.5})
+    assert r.commercial_estimate["factor"] == 0.5
+    assert r.commercial_estimate["p50"] == round(r.distribution.p50 * 0.5, 3)  # 2.5
+
+
+def test_run_scenario_chickpea_no_default_n(monkeypatch):
+    """Chickpea is a legume — no default N is injected (no fertiliser manager)."""
+    fake = _wire_fake(monkeypatch, {"Sowing": {"CultivarName": "Amethyst"}}, [2.5] * 10)
+    r = run_scenario("chickpea")
+    assert fake.edits == []  # nothing fertilised
+    assert r.assumptions.fertiliser_kg_n_ha == 0.0
+
+
 # --- sowing-date override + initial-water read-back (pure) -----------------
 def test_apply_overrides_sowing_window_edits_manager():
     fm = _FakeModel({"SowingRule": {"CultivarName": "Buster",
@@ -559,8 +597,8 @@ def test_compare_scenarios_runs_each_variant(monkeypatch):
         {"label": "N=100", "options": {"fertiliser_kg_n_ha": 100}},
     ])
     assert r.ok is True and len(r.scenarios) == 2
-    assert r.scenarios[0]["label"] == "N=0" and r.scenarios[1]["p50"] == 2.0
-    assert "applied" in r.scenarios[1]
+    assert r.scenarios[0]["label"] == "N=0" and r.scenarios[1]["potential_p50"] == 2.0
+    assert "applied" in r.scenarios[1] and "commercial_p50" in r.scenarios[1]
 
 
 def test_compare_scenarios_guards():
