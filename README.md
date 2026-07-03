@@ -1,9 +1,12 @@
 # apsim-mcp
 
 An MCP server that lets an LLM operate the **APSIM Next Gen** crop simulator in
-natural language for Australian grain growers. Region: **Darling Downs, QLD**.
-Crops: **sorghum, wheat, chickpea**. Ships with an eval harness testing whether
-tool-grounding improves agronomic answers.
+natural language, **for any point on Earth** — climate from SILO (Australia) or
+**NASA POWER** (global) and soil from **SoilGrids** (global), all by lat/lon. The
+**Darling Downs, QLD** is the one fully-*curated* region (tuned management, cited
+calibration, benchmarks, frost); anywhere else runs the global core with honest
+"not-localized" flags. Crops: **sorghum, wheat, chickpea**. Ships with an eval
+harness testing whether tool-grounding improves agronomic answers.
 
 > Research/insight tool — **not** farming advice. Outputs are model estimates
 > that need an agronomist's interpretation.
@@ -28,9 +31,9 @@ the model**, so what the tool reports equals what actually ran.
 | `list_capabilities()` | What APSIM can / cannot simulate. |
 | `list_options(crop)` | Discover valid `options` (levers + defaults) and cultivar names for a crop. |
 | `explain_assumptions(crop, location, sowing_window?)` | Assumptions a run would use. |
-| `run_scenario(crop, location, sowing_window?, options?)` | Run → P10/P50/P90 yield. |
-| `compare_scenarios(crop, variants, location?)` | Run several option-variants side-by-side (e.g. N rates). |
-| `assess_frost_risk(crop, location?)` | **Climate** frost-risk advisory — explicitly NOT an APSIM sim. |
+| `run_scenario(crop, location, lat?, lon?, sowing_window?, options?)` | Run → P10/P50/P90 yield. Pass **lat/lon** for any point on Earth. |
+| `compare_scenarios(crop, variants, location?, lat?, lon?)` | Run several option-variants side-by-side (e.g. N rates). |
+| `assess_frost_risk(crop, location?, lat?, lon?)` | **Climate** frost-risk advisory (Darling Downs only) — NOT an APSIM sim. |
 
 ## System architecture
 A grower's natural-language question flows through the LLM agent to the MCP server,
@@ -61,9 +64,9 @@ model, so what's reported equals what actually ran.
  │    engine.py ──────────────┐         data_sources.py ────────┐     │
  └────────────────────────────┼──────────────────────────────── ┼─────┘
                               ▼                                  ▼
-                   apsimNGpy → APSIM Next Gen            SILO DataDrill API
-                   runs the .apsimx, returns             real .met climate for
-                   per-year yields (pandas)              the point, cached locally
+                   apsimNGpy → APSIM Next Gen      climate: SILO (AU) / NASA POWER
+                   runs the .apsimx, returns       (global) · soil: SoilGrids (global)
+                   per-year yields (pandas)        — all by lat/lon
 ```
 
 Design invariants: the pure core imports with **zero third-party deps** (so
@@ -80,12 +83,14 @@ population) apply to the model, and soil + management are **read back** so the
 reported assumptions equal what ran (the examples ship real Darling Downs Vertosols —
 Hermitage, Bongeen). Scenario comparison is real: shifting sorghum sowing to early
 September drops establishment to 19 of 42 years — surfaced as a smaller `n_years`.
-A 5th tool, `assess_frost_risk`, reports the climate frost risk in a crop's
-flowering window (wheat ≈ 69% of years, Sep–Oct) — clearly labelled a climate
-statistic, not an APSIM simulation. Discovery (`list_options`) and `compare_scenarios`
-let an agent find valid inputs and compare option-variants (e.g. N rates) in one call.
-**64 tests** (58 pure + 6 engine-gated); 20 evals + a 45-question bank with **19 cited
-gold answers**.
+`assess_frost_risk` reports the climate frost risk in a crop's flowering window
+(wheat ≈ 69% of years, Sep–Oct) — a climate statistic, not an APSIM simulation.
+Discovery (`list_options`) and `compare_scenarios` let an agent find valid inputs and
+compare option-variants in one call. **Worldwide:** pass lat/lon to run anywhere —
+verified at the Darling Downs (SILO), Iowa USA and Punjab India (NASA POWER + SoilGrids);
+off the Darling Downs the tool flags that management/calibration aren't localized (e.g.
+override the sowing window for the hemisphere). **71 tests** (65 pure + 6 engine-gated);
+20 evals + a 45-question bank with **19 cited gold answers**.
 
 **Calibration (potential vs commercial):** APSIM yields are well-managed, water-limited
 **potential** and run high vs commercial paddocks. So the default run now (a) applies a
@@ -133,6 +138,7 @@ Detail: [docs/setup.md](docs/setup.md) · [docs/usage.md](docs/usage.md) ·
 
 ## Data & licences
 Engine: APSIM Next Gen via `apsimNGpy` (Apache-2.0), **non-commercial** use (a free
-tool for growers). Climate: **SILO DataDrill** (CC BY 4.0) — wired, any email, no key.
-Soil: the example's characterised Australian Vertosols today; APSoil/ASRIS
-nearest-profile is a pending upgrade. Never commit `.env`/secrets (gitignored).
+tool for growers). Climate: **SILO DataDrill** (Australia, CC BY 4.0, any email) and
+**NASA POWER** (global, public, no key). Soil: **SoilGrids/ISRIC** (global, CC BY 4.0)
+for any point; the Darling Downs uses its curated Vertosol. Never commit `.env`/secrets
+(gitignored).

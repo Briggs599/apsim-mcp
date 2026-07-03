@@ -551,6 +551,12 @@ def test_assess_frost_risk_unsupported_crop():
     assert r.ok is False and "Unsupported" in (r.error or "")
 
 
+def test_assess_frost_risk_not_available_off_darling_downs():
+    r = apsim_tools.assess_frost_risk("wheat", lat=42.06, lon=-93.88)  # Iowa
+    assert r.ok is True and r.applicable is False
+    assert any("curated only for the Darling Downs" in n for n in r.notes)
+
+
 def test_scope_refusal_points_to_specialist():
     r = check_answerability("Should I spray for helicoverpa in my sorghum?")
     assert r.verdict == "out_of_model"
@@ -619,7 +625,8 @@ def test_list_options_unsupported():
 def test_compare_scenarios_runs_each_variant(monkeypatch):
     from apsim_mcp.models import SimulationResult, YieldDistribution
 
-    def fake_run(crop, location="Darling Downs, QLD", sowing_window=None, options=None):
+    def fake_run(crop, location="Darling Downs, QLD", lat=None, lon=None,
+                 sowing_window=None, options=None):
         n = float((options or {}).get("fertiliser_kg_n_ha", 0))
         d = YieldDistribution(p10=n / 100, p50=n / 50, p90=n / 40, unit="t/ha",
                               n_years=42, mean=n / 50, min=0.0, max=n / 40, decile_note="")
