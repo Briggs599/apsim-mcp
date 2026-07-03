@@ -21,13 +21,15 @@ override, for example, produces a proper N-response curve (sorghum P50 ≈ 0.6 t
 at 0 kg N → ≈ 8.4 t/ha at 160 kg N). Management assumptions are **read back from
 the model**, so what the tool reports equals what actually ran.
 
-## Tool surface (5 tools)
+## Tool surface (7 tools)
 | Tool | Purpose |
 |---|---|
 | `check_answerability(question)` | Is this in APSIM's envelope? (points out-of-model asks to a specialist) |
 | `list_capabilities()` | What APSIM can / cannot simulate. |
+| `list_options(crop)` | Discover valid `options` (levers + defaults) and cultivar names for a crop. |
 | `explain_assumptions(crop, location, sowing_window?)` | Assumptions a run would use. |
 | `run_scenario(crop, location, sowing_window?, options?)` | Run → P10/P50/P90 yield. |
+| `compare_scenarios(crop, variants, location?)` | Run several option-variants side-by-side (e.g. N rates). |
 | `assess_frost_risk(crop, location?)` | **Climate** frost-risk advisory — explicitly NOT an APSIM sim. |
 
 ## System architecture
@@ -44,7 +46,7 @@ model, so what's reported equals what actually ran.
               │  MCP protocol (JSON-RPC over stdio)
               ▼
  ┌──────────────────────────────────────────────────────────────────┐
- │  apsim-mcp server   (FastMCP · server.py)  → 5 tools               │
+ │  apsim-mcp server   (FastMCP · server.py)  → 7 tools               │
  │  apsim_tools.py  — orchestration + fail-closed (thin surface)      │
  │                                                                    │
  │  PURE CORE (stdlib only; the test suite runs without APSIM):       │
@@ -80,8 +82,10 @@ Hermitage, Bongeen). Scenario comparison is real: shifting sorghum sowing to ear
 September drops establishment to 19 of 42 years — surfaced as a smaller `n_years`.
 A 5th tool, `assess_frost_risk`, reports the climate frost risk in a crop's
 flowering window (wheat ≈ 69% of years, Sep–Oct) — clearly labelled a climate
-statistic, not an APSIM simulation. **56 tests green** (50 pure + 6 engine-gated);
-20 evals + a 45-question bank with **19 cited gold answers**.
+statistic, not an APSIM simulation. Discovery (`list_options`) and `compare_scenarios`
+let an agent find valid inputs and compare option-variants (e.g. N rates) in one call.
+**64 tests** (58 pure + 6 engine-gated); 20 evals + a 45-question bank with **19 cited
+gold answers**.
 
 **⚠️ Calibration note (be critical):** the runs use the example's well-fertilised
 (160 kg N) management and model no biotic losses, so yields are **potential /

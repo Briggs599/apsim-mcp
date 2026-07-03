@@ -69,6 +69,22 @@ def build_server() -> Any:
         prediction): historical frost frequency in the crop's flowering window."""
         return apsim_tools.assess_frost_risk(crop, location).to_dict()
 
+    @mcp.tool()
+    def list_options(crop: str) -> dict:
+        """List the valid run_scenario `options` for a crop (levers + defaults) and its
+        valid cultivar names. Call this to discover valid inputs before running."""
+        return apsim_tools.list_options(crop).to_dict()
+
+    @mcp.tool()
+    def compare_scenarios(
+        crop: str,
+        variants: list,
+        location: str = "Darling Downs, QLD",
+    ) -> dict:
+        """Run several option-variants of one crop side-by-side (e.g. N rates or sowing
+        windows). variants = [{"label": str, "options": {...}}, ...] (max 6)."""
+        return apsim_tools.compare_scenarios(crop, variants, location).to_dict()
+
     return mcp
 
 

@@ -66,13 +66,12 @@ the example uses ~160 kg N and APSIM models no pest/disease/weed losses.
 ## Functionality ideas (from peer-MCP + APSIM-community research)
 Studied **DSSAT-MCP** (a sibling crop-model MCP, same FastMCP/stdio stack) and the
 **APSIM GitHub Discussions**. Key gaps/opportunities:
-- [ ] **Discovery tools** (DSSAT-MCP has `list_cultivars`/`list_soils`/`list_stations`):
-      add `list_crops()` and `list_options(crop)` (valid cultivars + which levers apply)
-      so the agent can DISCOVER valid inputs before `run_scenario` — APSIM users
-      routinely struggle with "what parameters are valid". **High value, low risk.**
-- [ ] **Compare/batch tool** (DSSAT `run_batch`): `compare_scenarios(crop, variants)`
-      to run several N rates / sowing windows in one call and return them side-by-side —
-      matches how growers actually reason (comparing options), and avoids N serial calls.
+- [x] **Discovery tool** — DONE: `list_options(crop)` returns the valid levers +
+      defaults and the real cultivar names (read from the model, fail-safe). Lets the
+      agent discover valid inputs before `run_scenario`.
+- [x] **Compare/batch tool** — DONE: `compare_scenarios(crop, variants)` runs up to 6
+      option-variants (e.g. N rates / sowing windows) side-by-side in one call, with a
+      "compare relative, yields run high" note.
 - [ ] **Validate-vs-observed** (DSSAT `evaluate_simulation` returns RMSE/NSE/d-index/R²):
       a tool/report comparing simulated vs NVT / CSIRO-Pampas observed yields — builds
       trust and serves the technical audience (ties to the calibration work above).

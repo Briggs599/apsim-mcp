@@ -23,8 +23,10 @@ Desktop/Code. Without `SILO_USERNAME` it still runs, but on the example's own cl
 |---|---|---|
 | "Can APSIM answer this?" / anything off-topic | `check_answerability` | Returns in/out/mixed and points out-of-scope asks to a specialist. |
 | "What can this do?" | `list_capabilities` | The envelope + the insight-not-prescription posture. |
+| "What can I change for this crop?" | `list_options` | Valid `options` levers + defaults + cultivar names — discover before running. |
 | "What would a run assume?" | `explain_assumptions` | Soil, climate, cultivar, sowing, N — without running. |
 | yield / N / sowing / rotation / irrigation | `run_scenario` | The main tool → P10/P50/P90 + assumptions + notes. |
+| compare a few options (N rates, sowing dates) | `compare_scenarios` | Runs up to 6 variants side-by-side in one call. |
 | frost risk | `assess_frost_risk` | CLIMATE statistic only — NOT an APSIM sim. |
 
 ## 3. Good prompts (and what to expect)

@@ -28,8 +28,10 @@ from . import frost
 from .models import (
     Assumptions,
     Capabilities,
+    CropOptions,
     FrostRiskAdvisory,
     RunContext,
+    ScenarioComparison,
     ScopeResult,
     SimulationResult,
 )
@@ -37,9 +39,13 @@ from .scope import capabilities as _capabilities
 from .scope import classify_question
 
 from .crops import (
+    DEFAULT_CULTIVAR,
+    DEFAULT_FERTILISER_N_KG_HA,
     DEFAULT_INITIAL_N_KG_HA,
     DEFAULT_INITIAL_SOIL_WATER,
+    DEFAULT_SOWING_WINDOW,
     SUPPORTED_CROPS,
+    _MANAGEMENT,
     build_assumptions,
 )
 from .engine import (
@@ -47,6 +53,7 @@ from .engine import (
     distinct_years as _distinct_years,
     extract_phenology as _extract_phenology,
     extract_yield_values as _extract_yield_values,
+    list_cultivars as _list_cultivars,
     localize as _localize,
     run_model as _run,
     summarize as _summarize,
@@ -296,6 +303,97 @@ def assess_frost_risk(
             "window).",
             "Frost risk depends on cultivar, sowing date and paddock; use this to "
             "compare timing, not as a damage forecast.",
+        ],
+    )
+
+
+def list_options(crop: str) -> CropOptions:
+    """List the override levers valid for `crop` (to pass in run_scenario's `options`),
+    their example defaults, and the valid cultivar names (read from the engine; fail-
+    safe). Lets an agent DISCOVER valid inputs before running, instead of guessing."""
+    crop_l = crop.lower().strip()
+    if crop_l not in SUPPORTED_CROPS:
+        return CropOptions(
+            ok=False, crop=crop, levers=[], cultivars=None, notes=[],
+            error=f"Unsupported crop '{crop}'. Supported: "
+            f"{', '.join(sorted(SUPPORTED_CROPS))}.",
+        )
+    lev = _MANAGEMENT[crop_l]
+    has_fert = lev.get("fertiliser_manager") is not None
+    levers = [
+        {"option": "fertiliser_kg_n_ha", "applies": has_fert,
+         "default": DEFAULT_FERTILISER_N_KG_HA.get(crop_l), "unit": "kg N/ha",
+         "note": "N applied at sowing" if has_fert
+         else f"{crop} is a legume - no N fertiliser lever"},
+        {"option": "sowing_window", "applies": True,
+         "default": DEFAULT_SOWING_WINDOW.get(crop_l),
+         "unit": "a date '25-apr' or a window '1-sep to 30-sep'",
+         "note": "shifts every season; a too-dry window establishes in fewer years"},
+        {"option": "cultivar", "applies": True, "default": DEFAULT_CULTIVAR.get(crop_l),
+         "unit": "one of the listed cultivar names",
+         "note": "must be valid for the crop or the run fail-closes"},
+        {"option": "population", "applies": lev.get("density_param") is not None,
+         "default": None, "unit": f"maps to the '{lev.get('density_param')}' param",
+         "note": "plant density; example default varies (see explain_assumptions)"},
+    ]
+    cultivars = _list_cultivars(crop_l)
+    notes = [
+        "Pass any of these in run_scenario's `options`, e.g. "
+        '{"fertiliser_kg_n_ha": 80, "sowing_window": "1-sep to 30-sep"}.'
+    ]
+    notes.append(
+        f"{len(cultivars)} valid cultivars listed." if cultivars is not None
+        else "Cultivar list unavailable (engine not loaded); only the default is shown."
+    )
+    return CropOptions(ok=True, crop=crop, levers=levers, cultivars=cultivars, notes=notes)
+
+
+_MAX_VARIANTS = 6
+
+
+def compare_scenarios(
+    crop: str,
+    variants: list[dict[str, Any]],
+    location: str = "Darling Downs, QLD",
+) -> ScenarioComparison:
+    """Run several option-variants of the SAME crop and return their P10/P50/P90 side by
+    side, so an agent can compare options (e.g. N rates or sowing windows) in ONE call
+    instead of many. Each variant is {"label": str, "options": {...}}. Runs
+    run_scenario per variant (so allow ~15-20 s each)."""
+    if not isinstance(variants, list) or not variants:
+        return ScenarioComparison(
+            ok=False, crop=crop, location=location, scenarios=[], notes=[],
+            error='`variants` must be a non-empty list of {"label": ..., "options": {...}}.',
+        )
+    if len(variants) > _MAX_VARIANTS:
+        return ScenarioComparison(
+            ok=False, crop=crop, location=location, scenarios=[], notes=[],
+            error=f"too many variants ({len(variants)}); max {_MAX_VARIANTS} per call.",
+        )
+    scenarios: list[dict[str, Any]] = []
+    for i, v in enumerate(variants):
+        opts = (v or {}).get("options") or {}
+        label = str((v or {}).get("label") or opts or f"variant {i + 1}")
+        r = run_scenario(crop, location, options=opts)
+        if r.ok and r.distribution:
+            d = r.distribution
+            applied = next(
+                (n for n in r.notes if n.lower().startswith("overrides applied")), ""
+            )
+            scenarios.append({
+                "label": label, "ok": True, "p10": d.p10, "p50": d.p50, "p90": d.p90,
+                "n_years": d.n_years, "applied": applied,
+            })
+        else:
+            scenarios.append({"label": label, "ok": False, "error": r.error})
+    return ScenarioComparison(
+        ok=any(s["ok"] for s in scenarios), crop=crop, location=location,
+        scenarios=scenarios,
+        notes=[
+            "Same crop/location/climate; only the listed options differ. Compare P50 AND "
+            "n_years (fewer years established = an establishment-risk signal).",
+            "Yields are model potential and run high vs commercial; compare RELATIVE "
+            "differences, not absolute levels.",
         ],
     )
 
