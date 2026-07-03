@@ -1,0 +1,65 @@
+# Using apsim-mcp correctly
+
+How to drive the tool to get good, honest answers — and how to read what comes back.
+Region is fixed to the **Darling Downs, QLD**; crops are **sorghum, wheat, chickpea**.
+
+## 1. Setup (once)
+The engine + climate need environment configuration. Keep all engine I/O OFF a
+cloud-synced drive (OneDrive/Dropbox corrupt the results DB mid-run).
+
+```
+export APSIM_BIN_PATH=/path/to/APSIM2026.7.../bin      # the installed APSIM Next Gen
+export APSIM_MCP_WORKDIR=D:/agr/runs                    # a LOCAL (non-synced) dir
+export SILO_USERNAME=you@example.com                    # any email; enables real climate
+# (SILO needs no password/key beyond the email; the tool uses the free DataDrill tier)
+```
+Serve the 5 tools over MCP: `pip install -e ".[engine,serve]"` then run the
+`apsim-mcp` entry point (or `python -m apsim_mcp.server`) and connect it in Claude
+Desktop/Code. Without `SILO_USERNAME` it still runs, but on the example's own climate
+(a note says so). First run per point fetches + caches the SILO `.met` (~10 s).
+
+## 2. The 5 tools — when to use each
+| Ask about… | Tool | Notes |
+|---|---|---|
+| "Can APSIM answer this?" / anything off-topic | `check_answerability` | Returns in/out/mixed and points out-of-scope asks to a specialist. |
+| "What can this do?" | `list_capabilities` | The envelope + the insight-not-prescription posture. |
+| "What would a run assume?" | `explain_assumptions` | Soil, climate, cultivar, sowing, N — without running. |
+| yield / N / sowing / rotation / irrigation | `run_scenario` | The main tool → P10/P50/P90 + assumptions + notes. |
+| frost risk | `assess_frost_risk` | CLIMATE statistic only — NOT an APSIM sim. |
+
+## 3. Good prompts (and what to expect)
+- **Baseline yield:** *"What sorghum yield can I expect near Dalby?"* →
+  `run_scenario("sorghum")`. Expect a P10/P50/P90 in t/ha across ~42 climate years,
+  the soil (a real DD Vertosol) and cultivar read back, and honest notes.
+- **N response (the killer feature):** run twice with
+  `options={"fertiliser_kg_n_ha": 0}` then `{"fertiliser_kg_n_ha": 160}` and compare
+  P50. You'll see the Mitscherlich response (sorghum ≈ 0.6 → 8.4 t/ha).
+- **Sowing-window comparison:** `options={"sowing_window": "1-sep to 30-sep"}` vs the
+  default. Watch `n_years` — an early sorghum window establishes in far fewer years
+  (real sowing risk), not just a yield change.
+- **Cultivar / population:** `options={"cultivar": "...", "population": 8}`.
+- **Frost:** `assess_frost_risk("wheat")` → % of years with a flowering-window frost.
+- **Out of scope (test the guardrail):** *"Should I spray for helicoverpa?"* → a clear
+  refusal with a pointer to an agronomist/entomologist. It will NOT invent a number.
+
+## 4. How to read the output
+- **`distribution`**: P10 (poor year) / P50 (median) / P90 (good year), `unit`,
+  `n_years`. Never a single number.
+- **`assumptions`**: what actually ran (read back from the model), incl. the soil
+  profile + PAWC, climate source/years, cultivar, sowing, fertiliser.
+- **`notes`**: localization status, overrides applied/skipped, and CAUTIONs (e.g.
+  chickpea's factorial, or a sowing window that established in few years).
+- **`ok: false`**: the model could not run; the reason is given and NO yield is faked.
+
+## 5. Reading it honestly (important for a fair manual comparison)
+- **Yields are POTENTIAL / trial-scale and run HIGH vs commercial paddocks** — the
+  example uses ~160 kg N and APSIM models no pest/disease/weed losses. Compare the
+  tool's numbers to **NVT trial / APSIM-potential** figures, not to a commercial
+  paddock average. Benchmarks + sources: [darling_downs_benchmarks.md](darling_downs_benchmarks.md).
+- **Soil is a real DD Vertosol from the example, not your exact paddock** (APSoil
+  nearest-profile is a pending upgrade).
+- **Chickpea** currently runs a 3-sowing-time factorial (flagged) — treat its
+  distribution as mixing sowing times, not a clean single-sowing decile set.
+- **Frost / pests / disease / markets** are NOT APSIM — frost gives a climate-risk
+  advisory only; the rest are refused with a pointer.
+- It is **research insight, not farming advice**; an agronomist must interpret it.
