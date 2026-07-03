@@ -96,22 +96,36 @@ def read_initial_water(model: Any) -> Optional[str]:
         return None
 
 
-def soil_resolution_from_model(model: Any) -> Optional[ds.SoilResolution]:
+def soil_resolution_from_model(
+    model: Any, localized: bool = False
+) -> Optional[ds.SoilResolution]:
     """Build a SoilResolution from the model's ACTUAL soil (read-back). None if the
-    soil can't be read (caller keeps the resolve_soil() placeholder)."""
+    soil can't be read (caller keeps the resolve_soil() placeholder). ``localized``
+    True means a SoilGrids/ISRIC profile was attached for this point (a global run);
+    False means the run kept the bundled Darling Downs example Vertosol."""
     rb = read_soil(model)
     series = rb.get("series")
     if not series:
         return None
     pawc = rb.get("pawc_mm")
-    return ds.SoilResolution(
-        series=series + (f" (PAWC ~{pawc} mm)" if pawc else ""),
-        source="APSIM example profile (characterised Australian Vertosol)",
-        distance_km=None,
-        note=(
+    if localized:
+        source = "SoilGrids/ISRIC global soil model (this point)"
+        note = (
+            "Soil for this point from the SoilGrids global model (read back from the "
+            "model). A global gridded product: usable anywhere, but coarser than a "
+            "locally characterised profile - confirm against local soil data."
+        )
+    else:
+        source = "APSIM example profile (characterised Australian Vertosol)"
+        note = (
             "Real characterised profile shipped with the example (reasonable for the "
             "Darling Downs); NOT yet selected as the APSoil profile nearest to your "
             "paddock - that proximity selection is the upgrade."
-        ),
+        )
+    return ds.SoilResolution(
+        series=series + (f" (PAWC ~{pawc} mm)" if pawc else ""),
+        source=source,
+        distance_km=None,
+        note=note,
         handle=None,
     )

@@ -61,16 +61,17 @@ OUT_OF_MODEL: dict[str, list[str]] = {
 }
 
 # Where to point the user for each out-of-model topic. Refusals cite these so the
-# tool is HELPFUL about its limits, not just a wall. Frost is special-cased: its RISK
-# is a climate statistic (see the frost-risk advisory), though APSIM still can't model
-# frost damage.
+# tool is HELPFUL about its limits, not just a wall. REGION-NEUTRAL (works for a grower
+# anywhere) — the roles, not country-specific bodies. Frost is special-cased: its RISK
+# is a climate statistic (see the frost-risk advisory), though APSIM can't model frost
+# damage.
 SPECIALIST_POINTERS: dict[str, str] = {
-    "pest/insect": "an agronomist/entomologist scouting the crop (GRDC 'The Beatsheet', state DAF pest guides)",
-    "disease": "a plant pathologist, NVT variety disease ratings, and PREDICTA B soil-disease testing",
-    "weed": "integrated weed management + herbicide-resistance testing (GRDC weed management)",
-    "frost/storm": "a climate-based frost-risk advisory for frost timing, and BoM/crop insurance for storm & hail damage",
+    "pest/insect": "a local agronomist/entomologist scouting the crop + your regional extension service",
+    "disease": "a plant pathologist, local variety disease-resistance ratings, and soil-disease testing",
+    "weed": "a local agronomist for integrated weed management + herbicide-resistance testing",
+    "frost/storm": "the climate-based frost-risk advisory for frost timing; your met service + crop insurer for storm/hail damage",
     "market/economic": "a grain market analyst / marketing service (prices are outside a biophysical model)",
-    "post-harvest/storage": "GRDC Stored Grain extension and grain-storage specialists",
+    "post-harvest/storage": "grain-storage extension and storage specialists",
     "machinery/operations": "a machinery dealer / farm operations adviser",
     "livestock/grazing": "a livestock adviser (this tool covers grain crops only)",
 }

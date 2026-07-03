@@ -25,7 +25,7 @@ from apsim_mcp import (
     list_capabilities,
     run_scenario,
 )
-from apsim_mcp import apsim_tools, data_sources
+from apsim_mcp import apsim_tools, crops, data_sources
 from apsim_mcp.summary import summarize_distribution
 
 PKG_DIR = Path(apsim_tools.__file__).resolve().parent
@@ -400,6 +400,69 @@ def test_run_scenario_darling_downs_keeps_example_soil(monkeypatch):
     assert calls == []  # keeps the example's curated Vertosol
 
 
+# --- hemisphere-aware sowing (GLOBAL BY DESIGN) ----------------------------
+def _wire_wheat_sowing(monkeypatch):
+    """Fake wheat model carrying the SH example window + N manager, soil stubbed."""
+    fake = _wire_fake(
+        monkeypatch,
+        {"Sow using a variable rule": {"StartDate": "1-may", "EndDate": "10-jul"},
+         "Fertilise at sowing": {"Amount": "160"}},
+        [3.0] * 10,
+    )
+    monkeypatch.setattr(apsim_tools, "_localize_soil", lambda *a: "soil localized")
+    return fake
+
+
+def test_run_scenario_northern_point_auto_shifts_sowing(monkeypatch):
+    """A northern-hemisphere point auto-injects a hemisphere-shifted sowing window
+    (DD wheat May-Jul -> Nov-Jan) so the crop sows in the right season by default."""
+    fake = _wire_wheat_sowing(monkeypatch)
+    r = run_scenario("wheat", lat=33.6, lon=-7.6)  # Casablanca, Morocco
+    assert ("Sow using a variable rule",
+            {"StartDate": "1-nov", "EndDate": "10-jan"}) in fake.edits
+    assert any("AUTO-ADJUSTED for the northern hemisphere" in n for n in r.notes)
+
+
+def test_run_scenario_southern_point_keeps_sh_sowing(monkeypatch):
+    """A southern-hemisphere point keeps the (unshifted) southern window."""
+    fake = _wire_wheat_sowing(monkeypatch)
+    r = run_scenario("wheat", lat=-33.4, lon=-60.5)  # Argentine Pampas
+    assert ("Sow using a variable rule",
+            {"StartDate": "1-may", "EndDate": "10-jul"}) in fake.edits
+    assert any("southern hemisphere" in n for n in r.notes)
+
+
+def test_run_scenario_user_sowing_window_not_auto_shifted(monkeypatch):
+    """A user-supplied sowing window is respected, not overwritten by the hemisphere
+    default, even at a northern point."""
+    fake = _wire_wheat_sowing(monkeypatch)
+    r = run_scenario("wheat", lat=33.6, lon=-7.6,
+                     options={"sowing_window": "15-dec to 15-jan"})
+    assert ("Sow using a variable rule",
+            {"StartDate": "15-dec", "EndDate": "15-jan"}) in fake.edits
+    assert any("supplied sowing window" in n for n in r.notes)
+
+
+def test_sowing_window_for_shifts_north_by_six_months():
+    # southern hemisphere (and the lat=None curated default): unshifted DD window
+    assert crops.sowing_window_for("wheat", -27.5) == "1-may to 10-jul"
+    assert crops.sowing_window_for("sorghum", None) == "1-nov to 10-jan"
+    # northern hemisphere: +6 months so the season matches
+    assert crops.sowing_window_for("wheat", 33.6) == "1-nov to 10-jan"
+    assert crops.sowing_window_for("sorghum", 42.0) == "1-may to 10-jul"
+    # single-date crop shifts too; unknown crop -> None
+    assert crops.sowing_window_for("chickpea", -27.5) == "25-apr"
+    assert crops.sowing_window_for("chickpea", 33.6) == "25-oct"
+    assert crops.sowing_window_for("barley", 10.0) is None
+
+
+def test_shift_date_wraps_and_degrades():
+    assert crops._shift_date("1-nov", 6) == "1-may"   # wraps past december
+    assert crops._shift_date("10-jul", 6) == "10-jan"
+    assert crops._shift_date("25-apr", 0) == "25-apr"  # no shift
+    assert crops._shift_date("springtime", 6) == "springtime"  # unparseable -> unchanged
+
+
 # --- sowing-date override + initial-water read-back (pure) -----------------
 def test_apply_overrides_sowing_window_edits_manager():
     fm = _FakeModel({"SowingRule": {"CultivarName": "Buster",
@@ -487,6 +550,39 @@ def test_soil_resolution_read_from_model():
     assert sr is not None
     assert "Bongeen" in sr.series
     assert "PAWC ~120 mm" in sr.series  # computed from the profile, not fabricated
+
+
+class _FakeSoilGridsModel:
+    def inspect_model(self, mt, fullpath=True):
+        return ["SoilGrids-derived profile"]
+
+    def inspect_model_parameters(self, mt, name):
+        return {"Parameters": {"DUL": [0.35], "LL15": [0.15], "Thickness": [300]}}
+
+
+def test_soil_resolution_localized_marks_soilgrids_not_vertosol():
+    """A global run (localized=True) labels the soil SoilGrids, never an Australian
+    Vertosol - so the reported source is honest for a point off the Darling Downs."""
+    sr = apsim_tools._soil_resolution_from_model(_FakeSoilGridsModel(), localized=True)
+    assert sr is not None
+    assert "SoilGrids" in sr.source
+    assert "Australian Vertosol" not in sr.source and "Australian Vertosol" not in sr.note
+
+
+def test_localization_note_global_nasa_is_honest():
+    """Off the Darling Downs the localization note must reflect the REAL sources (NASA
+    climate + SoilGrids soil), not falsely claim example/Australian data."""
+    climate = data_sources.ClimateResolution("NASA POWER", "1990-2020", "m", "n", kind="nasa")
+    note = apsim_tools._localization_note(climate, curated=False, soil_localized=True)
+    assert "NASA POWER" in note and "SoilGrids" in note
+    assert "Australian Vertosol" not in note
+    assert "example's own" not in note  # climate WAS localized
+
+
+def test_localization_note_curated_dd_still_vertosol():
+    climate = data_sources.ClimateResolution("SILO", "1980-2024", "m", "n", kind="silo")
+    note = apsim_tools._localization_note(climate, curated=True, soil_localized=False)
+    assert "SILO" in note and "Vertosol" in note
 
 
 # --- defensive-path coverage (localization / read-back error handling) -----
