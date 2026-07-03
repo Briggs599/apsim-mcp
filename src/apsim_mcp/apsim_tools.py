@@ -1,10 +1,13 @@
-"""The thin APSIM tool surface (4 tools) + the run orchestration.
+"""The thin APSIM tool surface (7 tools) + the run orchestration.
 
-The model sees exactly four tools:
+The model sees exactly seven tools:
   1. check_answerability(question)          -- biophysical-scope gate
   2. list_capabilities()                    -- what APSIM can / cannot do
-  3. explain_assumptions(crop, location...) -- surface a run's assumptions
-  4. run_scenario(crop, location...)        -- run APSIM -> P10/P50/P90 yield
+  3. list_options(crop)                      -- discover valid levers + cultivars
+  4. explain_assumptions(crop, location...) -- surface a run's assumptions
+  5. run_scenario(crop, location...)        -- run APSIM -> P10/P50/P90 yield
+  6. compare_scenarios(crop, variants...)   -- several option-variants side by side
+  7. assess_frost_risk(crop, location...)   -- CLIMATE frost advisory (not a sim)
 
 It never exposes apsimNGpy. The implementation is split into focused modules that
 this file orchestrates:
@@ -85,8 +88,41 @@ def _fail_closed(
     )
 
 
+def _validate_latlon(lat: Optional[float], lon: Optional[float]) -> Optional[str]:
+    """Return an error string if lat/lon are unusable, else None. Both None is fine (the
+    curated Darling Downs default); one-without-the-other or out-of-range is rejected so
+    a typo fails cleanly instead of firing a cryptic network error."""
+    if (lat is None) != (lon is None):
+        return "provide BOTH lat and lon, or neither (neither = the curated Darling Downs)"
+    if lat is not None and not (-90.0 <= lat <= 90.0):
+        return f"latitude {lat} is out of range (must be -90 to 90)"
+    if lon is not None and not (-180.0 <= lon <= 180.0):
+        return f"longitude {lon} is out of range (must be -180 to 180)"
+    return None
+
+
+def _humanize_engine_error(raw: str) -> str:
+    """Map known APSIM/engine failure signatures to an actionable, non-cryptic message.
+    Falls back to the trimmed raw text for anything unrecognised (never hides the cause)."""
+    low = raw.lower()
+    if "soil physical node" in low or ("soiltemp" in low and "inconsistent" in low):
+        return (
+            "the SoilGrids soil profile for this exact point is not self-consistent for "
+            "APSIM's soil-temperature model (a known SoilGrids-to-APSIM data-quality issue "
+            "affecting a minority of points). No yield is reported. Try a nearby lat/lon - "
+            "even ~5-10 km away usually resolves to a clean profile."
+        )
+    if "timed out" in low or "timeout" in low:
+        return (
+            "a climate/soil data fetch (NASA POWER / SoilGrids) timed out. No yield is "
+            "reported. Retry - the services are occasionally slow - or raise "
+            "APSIM_MCP_NET_TIMEOUT."
+        )
+    return raw.strip()[:400]
+
+
 # ---------------------------------------------------------------------------
-# Public tools (the model sees only these four)
+# Public tools (the model sees only these seven)
 # ---------------------------------------------------------------------------
 def check_answerability(question: str) -> ScopeResult:
     """Decide whether APSIM can legitimately answer a question.
@@ -153,6 +189,9 @@ def run_scenario(
             f"Unsupported crop '{crop}'. Supported: "
             f"{', '.join(sorted(SUPPORTED_CROPS))}.",
         )
+    latlon_err = _validate_latlon(lat, lon)
+    if latlon_err:
+        return _fail_closed(crop, location, None, f"Invalid location: {latlon_err}.")
     # No lat/lon -> the curated Darling Downs profile (example soil, DD management).
     # A lat/lon -> a "global" run (SoilGrids soil, management flagged not-localized).
     curated = lat is None and lon is None
@@ -244,7 +283,8 @@ def run_scenario(
         distribution = _summarize(results, crop_l)  # raises if the yield col is absent
     except Exception as e:  # fail-closed on ANY engine error, surfacing assumptions
         return _fail_closed(
-            crop, location, assumptions, f"APSIM run failed: {type(e).__name__}: {e}"
+            crop, location, assumptions,
+            f"APSIM run failed: {_humanize_engine_error(f'{type(e).__name__}: {e}')}",
         )
 
     if distribution is None:
@@ -305,7 +345,7 @@ def run_scenario(
             ),
         ]
         + ([f"Overrides NOT applied: {'; '.join(skipped)}"] if skipped else [])
-        + _year_coverage_notes(results, distribution),
+        + _year_coverage_notes(results, distribution, climate),
     )
 
 
@@ -471,6 +511,12 @@ def compare_scenarios(
             ok=False, crop=crop, location=location, scenarios=[], notes=[],
             error=f"too many variants ({len(variants)}); max {_MAX_VARIANTS} per call.",
         )
+    latlon_err = _validate_latlon(lat, lon)
+    if latlon_err:
+        return ScenarioComparison(
+            ok=False, crop=crop, location=location, scenarios=[], notes=[],
+            error=f"Invalid location: {latlon_err}.",
+        )
     scenarios: list[dict[str, Any]] = []
     for i, v in enumerate(variants):
         opts = (v or {}).get("options") or {}
@@ -535,9 +581,23 @@ def _localization_note(climate: Any, curated: bool, soil_localized: bool) -> str
     return clim + soil
 
 
-def _year_coverage_notes(results: Any, distribution: Any) -> list[str]:
+def _available_climate_years(climate: Any) -> Optional[int]:
+    """Years in the climate record (e.g. 'years=1984-2024' -> 41), for an establishment-
+    rate check. None if it can't be parsed."""
+    try:
+        parts = [int(p) for p in (getattr(climate, "years", "") or "").replace("/", "-")
+                 .split("-") if p.strip().isdigit()]
+        if len(parts) >= 2 and parts[1] >= parts[0]:
+            return parts[1] - parts[0] + 1
+    except Exception:
+        pass
+    return None
+
+
+def _year_coverage_notes(results: Any, distribution: Any, climate: Any = None) -> list[str]:
     """Flag when the row count is NOT a clean set of independent climate years (a
-    factorial), or when the climate-year count can't be verified."""
+    factorial), when the climate-year count can't be verified, or when the crop reached
+    harvest in far fewer years than were available (an establishment/season problem)."""
     notes: list[str] = []
     years = _distinct_years(results)
     if years is not None:
@@ -557,5 +617,19 @@ def _year_coverage_notes(results: Any, distribution: Any) -> list[str]:
         notes.append(
             "Note: distinct climate years could not be verified (no date column in the "
             "results), so the factorial-vs-clean-series check was skipped."
+        )
+    # Low establishment: far fewer harvested years than were available usually means the
+    # crop failed to establish or mature in most years - the single most useful honesty
+    # signal for a bare global run (a wrong-season or water-limited default).
+    avail = _available_climate_years(climate)
+    n = distribution.n_years
+    if avail and n < 0.5 * avail and n < avail - 2 and (years is None or years >= n):
+        notes.append(
+            f"CAUTION: the crop reached harvest in only {n} of ~{avail} available climate "
+            "years - it failed to establish or mature in most. Likely causes: the SOWING "
+            "WINDOW does not suit this location (cold-winter regions grow SPRING-sown, not "
+            "autumn-sown, cereals), or the crop is badly water-limited here (APSIM runs "
+            "RAINFED - irrigated systems yield far more). Set options.sowing_window for the "
+            "local season and treat this yield as low-confidence."
         )
     return notes

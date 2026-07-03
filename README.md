@@ -72,7 +72,7 @@ model, so what's reported equals what actually ran.
 Design invariants: the pure core imports with **zero third-party deps** (so
 `pytest` runs green without the engine); `apsimNGpy`/`pandas` and the SILO fetch load
 **lazily** and **fail-safe** (a missing engine or climate degrades to an honest note,
-never a fabricated number); the model sees only the 5 tools.
+never a fabricated number); the model sees only the 7 tools.
 
 ## Status
 **Live engine + real localized climate.** APSIM Next Gen (2026.7) via `apsimNGpy`
