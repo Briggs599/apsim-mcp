@@ -24,25 +24,29 @@ OUT_OF_MODEL: dict[str, list[str]] = {
     "pest/insect": [
         "pest", "insect", "aphid", "mite", "heliothis", "helicoverpa",
         "armyworm", "locust", "beetle", "weevil", "thrip", "grub",
-        "caterpillar", "midge", "rutherglen", "infestation",
+        "caterpillar", "midge", "rutherglen", "infestation", "grasshopper",
+        "cutworm", "budworm", "nematode", "snail", "slug", "wireworm",
     ],
     "disease": [
         "disease", "fungus", "fungal", "rust", "blight", "mildew", "mould",
         "mold", "virus", "pathogen", "crown rot", "fusarium", "ascochyta",
         "phytophthora", "sclerotinia", "smut", "root rot", "yellow spot",
+        "chocolate spot", "net blotch", "septoria", "downy mildew", "botrytis",
+        "damping off", "fusarium wilt",
     ],
     "weed": [
         "weed", "herbicide", "ryegrass", "fleabane", "feathertop",
         "milk thistle", "broadleaf weed", "knock-down", "glyphosate",
+        "wild oat", "sowthistle", "nutgrass", "barnyard grass",
     ],
     "frost/storm": [
         "frost", "hail", "storm", "cyclone", "wind damage", "flood damage",
-        "lodging",
+        "lodging", "freeze", "cold snap", "windstorm",
     ],
     "market/economic": [
         "price", "market", "sell", "selling", "profit", "margin",
         "gross margin", "economic", "commodity", "futures", "basis", "$/t",
-        "dollar", "revenue", "breakeven", "break-even",
+        "dollar", "revenue", "breakeven", "break-even", "hedge", "cash price",
     ],
     "post-harvest/storage": [
         "storage", "store grain", "aeration", "post-harvest", "drying",
@@ -55,6 +59,31 @@ OUT_OF_MODEL: dict[str, list[str]] = {
         "livestock", "cattle", "sheep", "graze", "grazing", "stocking rate",
     ],
 }
+
+# Where to point the user for each out-of-model topic. Refusals cite these so the
+# tool is HELPFUL about its limits, not just a wall. Frost is special-cased: its RISK
+# is a climate statistic (see the frost-risk advisory), though APSIM still can't model
+# frost damage.
+SPECIALIST_POINTERS: dict[str, str] = {
+    "pest/insect": "an agronomist/entomologist scouting the crop (GRDC 'The Beatsheet', state DAF pest guides)",
+    "disease": "a plant pathologist, NVT variety disease ratings, and PREDICTA B soil-disease testing",
+    "weed": "integrated weed management + herbicide-resistance testing (GRDC weed management)",
+    "frost/storm": "a climate-based frost-risk advisory for frost timing, and BoM/crop insurance for storm & hail damage",
+    "market/economic": "a grain market analyst / marketing service (prices are outside a biophysical model)",
+    "post-harvest/storage": "GRDC Stored Grain extension and grain-storage specialists",
+    "machinery/operations": "a machinery dealer / farm operations adviser",
+    "livestock/grazing": "a livestock adviser (this tool covers grain crops only)",
+}
+
+
+def _pointers(categories: list[str]) -> str:
+    """Join the specialist pointers for the flagged out-of-model categories."""
+    seen: list[str] = []
+    for cat in categories:
+        p = SPECIALIST_POINTERS.get(cat)
+        if p and p not in seen:
+            seen.append(p)
+    return "; ".join(seen)
 
 # --- In-model: APSIM can ground these. ---------------------------------------
 IN_MODEL: dict[str, list[str]] = {
@@ -104,13 +133,15 @@ def classify_question(question: str) -> ScopeResult:
             "Mixed question. Ground ONLY the biophysical part "
             f"({', '.join(inn)}) with APSIM and report it as a P10/P50/P90 "
             "range. Explicitly tell the user APSIM cannot simulate: "
-            f"{', '.join(out)} — direct them to a specialist for those."
+            f"{', '.join(out)}. For those, point them to: {_pointers(out)}."
         )
     elif out:
         verdict = "out_of_model"
         guidance = (
-            "Out of model. APSIM is biophysical and cannot address "
-            f"{', '.join(out)}. Decline to simulate and say why; do not guess."
+            "Out of model. APSIM is a biophysical crop model and cannot address "
+            f"{', '.join(out)} (it has no pest/disease/weed/economic/storage "
+            "modules). Decline to simulate and say why; do not guess. Point the "
+            f"user to: {_pointers(out)}."
         )
     elif inn:
         verdict = "in_model"

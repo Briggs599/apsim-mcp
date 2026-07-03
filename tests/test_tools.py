@@ -416,6 +416,47 @@ def test_soil_resolution_read_from_model():
     assert "PAWC ~120 mm" in sr.series  # computed from the profile, not fabricated
 
 
+# --- frost-risk advisory (climate stat, non-APSIM) + scope pointers --------
+def test_frost_window_for_crop():
+    from apsim_mcp import frost
+    assert frost.window_for("sorghum") is None  # summer crop, frost N/A
+    assert frost.window_for("wheat") == (9, 10)
+
+
+def test_frost_compute_from_met(tmp_path):
+    from apsim_mcp import frost
+    met = tmp_path / "t.met"
+    met.write_text(
+        "[weather.met.weather]\ntav = 17\namp = 12\n"
+        "year day radn maxt mint rain evap vp code\n"
+        "1990 250 20 18 1.5 0 5 15 222222\n"  # ~7-Sep, frost (mint <= 2)
+        "1990 251 20 19 5.0 0 5 15 222222\n"
+        "1991 250 20 18 3.0 0 5 15 222222\n",  # ~7-Sep, no frost
+        encoding="utf-8",
+    )
+    r = frost.compute_frost_risk(str(met), (9, 10))
+    assert r["n_years"] == 2
+    assert r["p_frost_year"] == 0.5  # 1 of 2 years had an in-window frost
+
+
+def test_assess_frost_risk_summer_crop_not_applicable():
+    r = apsim_tools.assess_frost_risk("sorghum")
+    assert r.ok is True and r.applicable is False
+    assert any("summer crop" in n.lower() for n in r.notes)
+    assert any("not an apsim" in n.lower() for n in r.notes)  # disclaimer present
+
+
+def test_assess_frost_risk_unsupported_crop():
+    r = apsim_tools.assess_frost_risk("barley")
+    assert r.ok is False and "Unsupported" in (r.error or "")
+
+
+def test_scope_refusal_points_to_specialist():
+    r = check_answerability("Should I spray for helicoverpa in my sorghum?")
+    assert r.verdict == "out_of_model"
+    assert "Beatsheet" in r.guidance or "scouting" in r.guidance
+
+
 # --- 20: contract (thin surface) + secrets hygiene -------------------------
 def test_contract_thin_surface_and_no_hardcoded_secrets():
     import apsim_mcp
@@ -424,6 +465,7 @@ def test_contract_thin_surface_and_no_hardcoded_secrets():
     assert set(apsim_mcp.__all__) == {
         "check_answerability", "list_capabilities",
         "explain_assumptions", "run_scenario",
+        "assess_frost_risk",  # 5th tool: climate advisory, explicitly non-APSIM
     }
     caps = list_capabilities()
     assert caps.in_model and caps.out_of_model  # capabilities populated

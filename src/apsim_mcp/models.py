@@ -105,3 +105,27 @@ class SimulationResult:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+@dataclass
+class FrostRiskAdvisory:
+    """What assess_frost_risk returns. A CLIMATE STATISTIC (historical frost
+    frequency in the crop's flowering window) — NOT an APSIM simulation and NOT a
+    frost-damage prediction. ``applicable`` is False for summer crops where
+    flowering frost is not a risk."""
+
+    ok: bool
+    crop: str
+    location: str
+    applicable: bool
+    window: Optional[str]
+    n_years: Optional[int]
+    p_frost_year: Optional[float]
+    mean_frost_days_per_year: Optional[float]
+    threshold_c: Optional[float]
+    climate_source: str
+    notes: list[str] = field(default_factory=list)
+    error: Optional[str] = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
