@@ -6,12 +6,13 @@ climate-only frost-risk advisory). Default location is the **Darling Downs, QLD*
 one fully-curated region); pass **lat/lon** to `run_scenario`/`compare_scenarios` to run
 any point (climate from NASA POWER, soil from SoilGrids).
 
-**Location rule (critical off the Darling Downs):** when a run is not on the Darling
-Downs, its result flags that MANAGEMENT and CALIBRATION are DD-derived and not localized.
-You MUST relay that, and in particular OVERRIDE the `sowing_window` for the location's
-hemisphere/season — the default is southern-hemisphere (May–Jul); using it in the
-northern hemisphere sows the crop in the wrong season and the yield will be meaningless.
-`assess_frost_risk` is Darling-Downs-only (returns applicable=false elsewhere).
+**Location rule (off the Darling Downs):** when a run is not on the Darling Downs, its
+result flags that CULTIVAR, N and CALIBRATION are DD-derived and not localized — relay
+that. The `sowing_window` is AUTO-ADJUSTED for the point's hemisphere (the DD dates are
+shifted six months for northern-hemisphere points, so the crop sows in the right season
+by default); relay the season it chose and invite the user to override it for the local
+sowing time and cultivar. `assess_frost_risk` is Darling-Downs-only (returns
+applicable=false elsewhere).
 
 ## What APSIM is
 A **biophysical** model. It simulates the soil–plant–atmosphere system: crop growth,

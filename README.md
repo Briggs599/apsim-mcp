@@ -87,9 +87,10 @@ September drops establishment to 19 of 42 years — surfaced as a smaller `n_yea
 (wheat ≈ 69% of years, Sep–Oct) — a climate statistic, not an APSIM simulation.
 Discovery (`list_options`) and `compare_scenarios` let an agent find valid inputs and
 compare option-variants in one call. **Worldwide:** pass lat/lon to run anywhere —
-verified at the Darling Downs (SILO), Iowa USA and Punjab India (NASA POWER + SoilGrids);
-off the Darling Downs the tool flags that management/calibration aren't localized (e.g.
-override the sowing window for the hemisphere). **71 tests** (65 pure + 6 engine-gated);
+verified at the Darling Downs (SILO), Morocco, Iowa USA and Punjab India (NASA POWER +
+SoilGrids); off the Darling Downs the sowing window is **auto-adjusted for the
+hemisphere** (so a bare Morocco wheat run sows Nov–Jan, not May) and the tool flags that
+cultivar/N/calibration aren't localized. **76 tests** (70 pure + 6 engine-gated);
 20 evals + a 45-question bank with **19 cited gold answers**.
 
 **Calibration (potential vs commercial):** APSIM yields are well-managed, water-limited

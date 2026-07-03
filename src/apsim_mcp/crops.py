@@ -31,6 +31,48 @@ DEFAULT_SOWING_WINDOW = {
     "wheat": "1-may to 10-jul (APSIM example window; agronomist to confirm)",
     "chickpea": "25-Apr (APSIM example fixed date; agronomist to confirm)",
 }
+
+# Raw southern-hemisphere sowing dates (the Darling Downs / APSIM-example profile).
+# sowing_window_for() derives a hemisphere-appropriate default from these: for a
+# NORTHERN-hemisphere point it shifts them +6 months so a bare global run sows in the
+# right local season (S-hemisphere winter May → N-hemisphere winter Nov; S summer Nov →
+# N summer May). Values mirror DEFAULT_SOWING_WINDOW; second item None = single date.
+_SOUTHERN_SOWING = {
+    "sorghum": ("1-nov", "10-jan"),
+    "wheat": ("1-may", "10-jul"),
+    "chickpea": ("25-apr", None),
+}
+_MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+
+
+def _shift_date(date_str: str, months: int) -> str:
+    """Shift a 'D-mon' date by whole months, day preserved. Returns the input unchanged
+    if it doesn't parse or months == 0 (so a bad string degrades, never raises)."""
+    if not months:
+        return date_str
+    parts = date_str.strip().split("-")
+    if len(parts) != 2:
+        return date_str
+    day, mon = parts[0], parts[1].strip().lower()[:3]
+    if mon not in _MONTHS:
+        return date_str
+    return f"{day}-{_MONTHS[(_MONTHS.index(mon) + months) % 12]}"
+
+
+def sowing_window_for(crop: str, lat: Optional[float]) -> Optional[str]:
+    """Hemisphere-appropriate default sowing window as a 'start to end' (or single-date)
+    string. The stored dates are southern-hemisphere (the Darling Downs profile); for a
+    northern point (lat >= 0) they shift +6 months so the crop sows in the correct local
+    season. lat=None → southern (the curated default). Returns None for an unknown crop.
+    Still an example-derived default an agronomist must confirm for a specific region."""
+    raw = _SOUTHERN_SOWING.get(crop.lower().strip())
+    if raw is None:
+        return None
+    shift = 6 if (lat is not None and lat >= 0) else 0
+    start = _shift_date(raw[0], shift)
+    if raw[1] is None:
+        return start
+    return f"{start} to {_shift_date(raw[1], shift)}"
 # Per-crop N applied at sowing in the shipped example (kg N/ha). Chickpea is a
 # legume — the example has no N fertiliser manager, so 0.
 DEFAULT_FERTILISER_N_KG_HA = {"sorghum": 160.0, "wheat": 160.0, "chickpea": 0.0}

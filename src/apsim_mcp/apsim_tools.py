@@ -49,6 +49,7 @@ from .crops import (
     SUPPORTED_CROPS,
     _MANAGEMENT,
     build_assumptions,
+    sowing_window_for,
 )
 from .engine import (
     build_model as _build_model,
@@ -167,6 +168,17 @@ def run_scenario(
     ):
         options["fertiliser_kg_n_ha"] = REALISTIC_N_KG_HA[crop_l]
 
+    # GLOBAL-BY-DESIGN: off the curated Darling Downs, a point needs a sowing window
+    # suited to ITS hemisphere, or a bare run sows in the wrong season (the example's
+    # own window is southern-hemisphere). Auto-inject a hemisphere-shifted default
+    # (northern points get the DD window + 6 months) unless the user supplied one.
+    auto_sow: Optional[str] = None
+    if not curated and "sowing_window" not in options:
+        hemi_sow = sowing_window_for(crop_l, lat)
+        if hemi_sow:
+            options["sowing_window"] = hemi_sow
+            auto_sow = hemi_sow
+
     # Resolve data sources + a BASELINE assumption set BEFORE touching the engine, so
     # that even if the engine later fails we still surface what the run WOULD have used
     # (assumptions are never silently dropped on an engine error).
@@ -189,22 +201,36 @@ def run_scenario(
     try:
         model = _build_model(crop, soil, climate)
         loc_notes: list[str] = []
+        soil_localized = False
         if not curated:  # global point: SoilGrids soil FIRST (on the pristine model,
             # before weather/clock edits), then flag that management is DD-default.
-            loc_notes.append(_localize_soil(model, lat, lon))
+            soil_note = _localize_soil(model, lat, lon)
+            soil_localized = soil_note.startswith("soil localized")  # fetch succeeded
+            loc_notes.append(soil_note)
+            hemi = "northern" if lat >= 0 else "southern"
+            if auto_sow:
+                sow_line = (
+                    f"Sowing window was AUTO-ADJUSTED for the {hemi} hemisphere "
+                    f"(default '{auto_sow}') so the crop sows in the right season; "
+                    "confirm it suits the local sowing time, cultivar and agronomy."
+                )
+            else:
+                sow_line = (
+                    f"Using your supplied sowing window ({hemi} hemisphere); confirm "
+                    "it matches the local season."
+                )
             loc_notes.append(
-                "OUTSIDE the curated Darling Downs region: management (sowing window, "
-                "cultivar, N) AND the calibration (realistic-N default, commercial "
-                "factor) are Darling-Downs-derived and NOT localized here. Above all, "
-                "OVERRIDE sowing_window for the hemisphere/season (the DD default is "
-                "southern-hemisphere May-Jul) or the crop may sow in the wrong season."
+                "OUTSIDE the curated Darling Downs region: soil is SoilGrids for this "
+                "point, but cultivar, N and the calibration (realistic-N default, "
+                "commercial factor) remain Darling-Downs-derived and are NOT localized. "
+                + sow_line
             )
         loc_notes += _localize(model, climate)  # swap in real climate + align clock
         applied, skipped = _apply_overrides(model, crop_l, options)
         applied = loc_notes + applied
         # Read the ACTUAL soil + management + starting water back from the (possibly
         # edited) model so the reported assumptions equal what ran (refine baseline).
-        soil = _soil_resolution_from_model(model) or soil
+        soil = _soil_resolution_from_model(model, localized=soil_localized) or soil
         mgmt = _read_management(model, crop_l)
         assumptions = build_assumptions(
             crop, soil, climate,
@@ -271,7 +297,7 @@ def run_scenario(
             "Yields are model estimates across climate years, framed as insight not "
             "prescription. An agronomist must interpret them.",
             calibration_note,
-            _localization_note(assumptions),
+            _localization_note(climate, curated, soil_localized),
             (
                 "Overrides applied: " + "; ".join(applied)
                 if applied
@@ -478,20 +504,35 @@ def compare_scenarios(
 # ---------------------------------------------------------------------------
 # Honesty notes (small pure helpers used by run_scenario)
 # ---------------------------------------------------------------------------
-def _localization_note(assumptions: Assumptions) -> str:
-    """One-line honest status of how localized this run is (climate + soil)."""
-    if "SILO" in (assumptions.climate_source or ""):
-        return (
-            "Climate is REAL SILO data for the point. Soil + management were read back "
-            "from the model, so they equal what ran: the soil is a real characterised "
-            "Australian Vertosol shipped with the example (reasonable for the Darling "
-            "Downs) but NOT yet the APSoil profile nearest your specific paddock."
+def _localization_note(climate: Any, curated: bool, soil_localized: bool) -> str:
+    """One-line honest status of how localized this run is (climate + soil), correct for
+    the curated Darling Downs AND any global point. Driven by the ACTUAL climate source
+    and whether a SoilGrids soil was attached - never assumes Australian data."""
+    kind = getattr(climate, "kind", "") or ""
+    if kind == "silo":
+        clim = "Climate is REAL SILO data for the point."
+    elif kind == "nasa":
+        clim = "Climate is REAL NASA POWER data for the point."
+    else:
+        clim = "Climate is the example's own (NOT localized - see the climate note)."
+    if curated:
+        soil = (
+            " Soil + management were read back from the model so they equal what ran: a "
+            "real characterised Australian Vertosol shipped with the example (reasonable "
+            "for the Darling Downs) but NOT yet the APSoil profile nearest your paddock."
         )
-    return (
-        "Climate is the example's own (NOT localized - see the climate note). Soil + "
-        "management were read back from the model; the soil is a real characterised "
-        "Australian Vertosol but not paddock-specific."
-    )
+    elif soil_localized:
+        soil = (
+            " Soil is a SoilGrids/ISRIC profile for THIS point (read back from the "
+            "model); cultivar, N and calibration remain Darling-Downs-derived (flagged "
+            "above), not localized."
+        )
+    else:
+        soil = (
+            " SoilGrids fetch failed, so the run kept the example's Australian Vertosol "
+            "- NOT localized to this point; treat the soil as indicative only."
+        )
+    return clim + soil
 
 
 def _year_coverage_notes(results: Any, distribution: Any) -> list[str]:

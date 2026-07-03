@@ -66,8 +66,12 @@ APSIM yields are well-managed water-limited POTENTIAL and run high vs commercial
       sowing windows / cultivars / calibration to be first-class rather than flagged
       "not localized". A `RegionProfile` abstraction + a couple of seeded regions
       (e.g. US Corn Belt, Indian rabi) would formalise this.
-- [ ] **Auto-localize management by latitude/hemisphere** (at least flip the sowing
-      window N/S) so a bare global run isn't wrong-season by default.
+- [x] **Auto-localize sowing by hemisphere** — DONE: off the curated Darling Downs,
+      `run_scenario` injects a hemisphere-appropriate sowing window (the southern DD
+      dates shifted +6 months for a northern point) unless the user supplies one, so a
+      bare global run sows in the right season. Verified: Morocco wheat now sows Nov–Jan
+      (P50 3.78 t/ha over 36 yr) vs the old May window (established in only 10 yr).
+      Cultivar / N / calibration are still DD-derived and flagged. (`crops.sowing_window_for`.)
 - [ ] **Place-name geocoding** (free Nominatim/OSM) so "wheat near Lincoln, Nebraska"
       resolves to lat/lon without the user looking it up.
 - [ ] **Frost worldwide**: latitude/hemisphere-aware flowering windows + a NASA .met
