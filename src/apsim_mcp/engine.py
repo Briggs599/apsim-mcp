@@ -101,18 +101,8 @@ def list_cultivars(crop: str) -> Optional[list[str]]:
         return None
 
 
-def localize(model: Any, climate: ds.ClimateResolution) -> list[str]:
-    """Swap the example's weather for the real localized SILO .met and align the
-    Clock to its window, so every crop runs the SAME real climate years (DECISIONS
-    D3). No-op (returns []) when the climate wasn't localized (met_path is the example
-    default or missing). Returns human-readable 'applied' notes."""
-    import os
-
-    mp = getattr(climate, "met_path", "") or ""
-    if not mp or not os.path.exists(mp):
-        return []  # example default weather; nothing to swap
-    model.replace_met_file(weather_file=mp)
-    notes = [f"climate localized to SILO .met ({climate.years})"]
+def _align_clock(model: Any, climate: ds.ClimateResolution, notes: list[str]) -> None:
+    """Align the model Clock to the climate window so every run covers the same years."""
     try:
         start_y, end_y = climate.years.split("-")[:2]
         for clock in [str(c) for c in model.inspect_model("Models.Clock", fullpath=False)]:
@@ -120,14 +110,58 @@ def localize(model: Any, climate: ds.ClimateResolution) -> list[str]:
                 model_type="Models.Clock", model_name=clock,
                 Start=f"{start_y}-01-01", End=f"{end_y}-12-31",
             )
-    except Exception as e:  # met still attached; clock stays at the example's range
+    except Exception as e:
         notes.append(
-            f"CAUTION: real SILO weather was attached but the Clock could NOT be "
-            f"aligned to {climate.years} ({type(e).__name__}) - the run may use the "
-            "example's original year range, so the distribution's climate window is "
-            "uncertain."
+            f"CAUTION: real weather was attached but the Clock could NOT be aligned to "
+            f"{climate.years} ({type(e).__name__}) - the run may use the example's "
+            "original year range, so the climate window is uncertain."
         )
-    return notes
+
+
+def localize(model: Any, climate: ds.ClimateResolution) -> list[str]:
+    """Swap the example's weather for the real localized climate and align the Clock,
+    routing by climate.kind: 'silo' (attach a pre-fetched SILO .met), 'nasa' (fetch
+    NASA POWER for lat/lon at run time, apsimNGpy get_weather_from_web), or 'example'
+    (no-op). Returns human-readable 'applied' notes."""
+    import os
+
+    kind = getattr(climate, "kind", "example")
+    if kind == "silo":
+        mp = getattr(climate, "met_path", "") or ""
+        if not mp or not os.path.exists(mp):
+            return []
+        model.replace_met_file(weather_file=mp)
+        notes = [f"climate localized to SILO .met ({climate.years})"]
+        _align_clock(model, climate, notes)
+        return notes
+    if kind == "nasa":
+        notes = [f"climate localized to NASA POWER ({climate.years}, global)"]
+        _align_clock(model, climate, notes)  # match the clock BEFORE fetching
+        try:
+            model.get_weather_from_web(
+                lonlat=(climate.lon, climate.lat),
+                start=climate.start_year, end=climate.end_year, source="nasa",
+            )
+        except Exception as e:
+            notes.append(
+                f"CAUTION: NASA POWER weather fetch failed ({type(e).__name__}); the run "
+                "used the example's own climate - NOT localized to this point."
+            )
+        return notes
+    return []  # example / unknown -> no-op
+
+
+def localize_soil(model: Any, lat: float, lon: float) -> str:
+    """Attach a global SoilGrids (ISRIC) soil profile for the point (apsimNGpy
+    get_soil_from_web). Fail-safe: keeps the example soil with a CAUTION on error."""
+    try:
+        model.get_soil_from_web(lonlat=(lon, lat), source="isric")
+        return "soil localized to SoilGrids (ISRIC, global) for the point"
+    except Exception as e:
+        return (
+            f"CAUTION: SoilGrids soil fetch failed ({type(e).__name__}); kept the "
+            "example's soil - NOT localized to this point."
+        )
 
 
 def run_model(model: Any) -> Any:

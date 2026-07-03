@@ -21,6 +21,16 @@ from typing import Any, Optional
 # Darling Downs, QLD default coordinates (Toowoomba region). Callers may override.
 DARLING_DOWNS_LATLON = (-27.56, 151.95)
 
+# Rough Australia bounding box (lat_min, lat_max, lon_min, lon_max). Inside it we use
+# SILO (higher-quality patched-point); everywhere else, NASA POWER (global).
+AUSTRALIA_BBOX = (-44.0, -9.0, 112.0, 154.5)
+
+
+def in_australia(lat: float, lon: float) -> bool:
+    """True if the point is within the Australian mainland/Tasmania bounding box."""
+    la_min, la_max, lo_min, lo_max = AUSTRALIA_BBOX
+    return la_min <= lat <= la_max and lo_min <= lon <= lo_max
+
 # SILO DataDrill point API. The documented auth is username=<email> +
 # password="apirequest" (a fixed public string); the free 'apsim' format returns
 # a ready-to-use .met with tav/amp. (A registered SILO_API_KEY / JWT exists but is
@@ -75,12 +85,20 @@ def _fetch_silo_met(
 
 @dataclass
 class ClimateResolution:
-    """Metadata about the climate series a run would use (not the data itself)."""
+    """Metadata about the climate series a run would use (not the data itself).
+    ``kind`` tells engine.localize HOW to attach it: 'silo' (a pre-fetched .met at
+    met_path), 'nasa' (fetched at run time via apsimNGpy for lat/lon), or 'example'
+    (the bundled weather; no-op)."""
 
     source: str          # e.g. "SILO DataDrill (patched point)"
-    years: str           # e.g. "1990-2023"
-    met_path: str        # opaque path/handle to the generated .met
+    years: str           # e.g. "1980-2024"
+    met_path: str        # .met path for 'silo'; a placeholder for 'nasa'/'example'
     note: str
+    kind: str = "example"          # 'silo' | 'nasa' | 'example'
+    lat: Optional[float] = None
+    lon: Optional[float] = None
+    start_year: Optional[int] = None
+    end_year: Optional[int] = None
 
 
 @dataclass
@@ -95,18 +113,17 @@ class SoilResolution:
     handle: Any = None   # opaque soil object/path for the engine
 
 
-# VERIFY (researched): SILO support in apsimNGpy is UNCONFIRMED — build .met
-# ourselves. Use the SILO DataDrill API (longpaddock.qld.gov.au/silo) which emits
-# an APSIM format; the rOpenSci weatherOz get_data_drill_apsim() is a working
-# reference for the params. SILO now requires a registered key (SILO_API_KEY).
-# Confirm: endpoint, key/param names, date-range limits, .met column order/units.
-def _example_climate(note: str) -> ClimateResolution:
-    """Fail-safe fallback: run with the example's shipped weather, said honestly."""
+def _nasa_climate(lat: float, lon: float, sy: int, ey: int) -> ClimateResolution:
+    """NASA POWER climate resolution (GLOBAL, no key). The actual download happens at
+    run time via apsimNGpy's get_weather_from_web; here we just record the intent."""
+    sy = max(sy, 1984)  # NASA POWER satellite radiation reliable from 1984 (earlier
+    # years have gappy solar data that breaks APSIM's soil-temperature calculation)
     return ClimateResolution(
-        source="APSIM bundled example weather (.met as shipped)",
-        years="as shipped in the example",
-        met_path="(example default)",
-        note=note,
+        source="NASA POWER (global, daily)",
+        years=f"{sy}-{ey}",
+        met_path="(NASA POWER, fetched at run time)",
+        note=f"Real NASA POWER climate for ({lat}, {lon}), {sy}-{ey} (global source).",
+        kind="nasa", lat=lat, lon=lon, start_year=sy, end_year=ey,
     )
 
 
@@ -116,35 +133,27 @@ def resolve_climate(
     start: str = SILO_START,
     finish: str = SILO_FINISH,
 ) -> ClimateResolution:
-    """Fetch (and cache) a real SILO DataDrill .met for the point and return its
-    metadata + path. Fail-SAFE: if SILO_USERNAME is unset or the fetch fails, fall
-    back to the example's shipped weather with an honest note (never fabricates)."""
+    """Resolve real climate for ANY point on Earth. Inside Australia with a SILO email
+    set, use SILO (higher-quality patched-point .met, pre-fetched + cached); otherwise
+    use NASA POWER (global, no key, fetched at run time). Fail-SAFE: a SILO error falls
+    back to NASA. Never fabricates weather."""
+    sy, ey = int(start[:4]), int(finish[:4])
     username = silo_username()
-    if not username:
-        return _example_climate(
-            "NOT localized: set SILO_USERNAME (an email) to fetch real SILO "
-            "climate for the point; used the example's own weather instead."
-        )
-    met_path = os.path.join(
-        _cache_dir(), f"silo_{lat}_{lon}_{start}_{finish}.met"
-    )
-    try:
-        if not os.path.exists(met_path) or os.path.getsize(met_path) < 1000:
-            _fetch_silo_met(lat, lon, start, finish, username, met_path)
-        return ClimateResolution(
-            source="SILO DataDrill (patched point, BoM-only dataset)",
-            years=f"{start[:4]}-{finish[:4]}",
-            met_path=met_path,
-            note=(
-                f"Real SILO climate for ({lat}, {lon}), {start[:4]}-{finish[:4]}, "
-                "a patched-point series interpolated from BoM stations."
-            ),
-        )
-    except Exception as e:  # fail-safe: keep the tool working if SILO is down
-        return _example_climate(
-            f"SILO fetch failed ({type(e).__name__}); used the example's own "
-            "weather. Retry later or check SILO_USERNAME / connectivity."
-        )
+    if in_australia(lat, lon) and username:
+        met_path = os.path.join(_cache_dir(), f"silo_{lat}_{lon}_{start}_{finish}.met")
+        try:
+            if not os.path.exists(met_path) or os.path.getsize(met_path) < 1000:
+                _fetch_silo_met(lat, lon, start, finish, username, met_path)
+            return ClimateResolution(
+                source="SILO DataDrill (patched point, BoM-only dataset)",
+                years=f"{sy}-{ey}", met_path=met_path,
+                note=(f"Real SILO climate for ({lat}, {lon}), {sy}-{ey}, a patched-point "
+                      "series interpolated from BoM stations."),
+                kind="silo", lat=lat, lon=lon, start_year=sy, end_year=ey,
+            )
+        except Exception:  # fall back to the global source
+            return _nasa_climate(lat, lon, sy, ey)
+    return _nasa_climate(lat, lon, sy, ey)
 
 
 # NOTE (verified): apsimNGpy.get_soil_from_web() is US SSURGO-only (useless for AU),
