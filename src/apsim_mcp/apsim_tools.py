@@ -228,7 +228,12 @@ def _localize(model: Any, climate: ds.ClimateResolution) -> list[str]:
                 Start=f"{start_y}-01-01", End=f"{end_y}-12-31",
             )
     except Exception as e:  # met still attached; clock stays at the example's range
-        notes.append(f"(clock not aligned to the met window: {type(e).__name__})")
+        notes.append(
+            f"CAUTION: real SILO weather was attached but the Clock could NOT be "
+            f"aligned to {climate.years} ({type(e).__name__}) - the run may use the "
+            "example's original year range, so the distribution's climate window is "
+            "uncertain."
+        )
     return notes
 
 
@@ -471,7 +476,17 @@ def _extract_yield_values(results: Any, crop: str) -> list[float]:
         if src is None:
             return []
         col, mult = src
-        if col not in list(results.columns):
+        cols = list(results.columns)
+        if col not in cols:
+            # A populated result set that lacks the expected column is a real
+            # problem (e.g. the APSIM report changed), NOT an empty run -- raise so
+            # the caller fail-closes with a clear message instead of silently
+            # reporting "no yield rows".
+            if len(results) > 0:
+                raise ValueError(
+                    f"expected yield column '{col}' not found for {crop}; the "
+                    f"results have columns {cols}"
+                )
             return []
         return [float(v) * mult for v in results[col].tolist()]
     return list(results)  # list path: already t/ha
@@ -588,18 +603,32 @@ def run_scenario(
             f"{', '.join(sorted(SUPPORTED_CROPS))}.",
         )
 
-    applied: list[str] = []
-    skipped: list[str] = []
+    # Resolve data sources + a BASELINE assumption set BEFORE touching the engine,
+    # so that even if the engine later fails we still surface what the run WOULD
+    # have used (assumptions are never silently dropped on an engine error).
     try:
         soil = ds.resolve_soil()
         climate = ds.resolve_climate()
+    except Exception as e:
+        return _fail_closed(
+            crop, location, None,
+            f"Could not resolve data sources: {type(e).__name__}: {e}",
+        )
+    assumptions = build_assumptions(
+        crop, soil, climate,
+        sowing_window=options.get("sowing_window"),
+        cultivar=options.get("cultivar"),
+    )
+
+    applied: list[str] = []
+    skipped: list[str] = []
+    try:
         model = _build_model(crop, soil, climate)
         loc_notes = _localize(model, climate)  # swap in real SILO climate + clock
         applied, skipped = _apply_overrides(model, crop_l, options)
         applied = loc_notes + applied
         # Read the ACTUAL soil + management + starting water back from the (possibly
-        # edited) model so the reported assumptions equal what ran; fall back to
-        # placeholders/defaults.
+        # edited) model so the reported assumptions equal what ran (refine baseline).
         soil = _soil_resolution_from_model(model) or soil
         mgmt = _read_management(model, crop_l)
         assumptions = build_assumptions(
@@ -611,16 +640,16 @@ def run_scenario(
             fertiliser_kg_n_ha=mgmt.get("fertiliser_kg_n_ha"),
         )
         results = _run(model)
-    except Exception as e:  # fail-closed on ANY engine error
+        distribution = _summarize(results, crop_l)  # raises if the yield col is absent
+    except Exception as e:  # fail-closed on ANY engine error, surfacing assumptions
         return _fail_closed(
-            crop, location, None, f"APSIM run failed: {type(e).__name__}: {e}"
+            crop, location, assumptions, f"APSIM run failed: {type(e).__name__}: {e}"
         )
 
-    distribution = _summarize(results, crop_l)
     if distribution is None:
         return _fail_closed(
             crop, location, assumptions,
-            "APSIM returned no yield rows (empty results).",
+            "APSIM ran but produced no yield rows (empty results).",
         )
 
     # Honesty check: does the row count reflect independent climate years, or a
@@ -641,6 +670,12 @@ def run_scenario(
                 f"CAUTION: only {years} distinct climate years - treat the deciles as "
                 "indicative, not a stable long-run distribution."
             )
+    elif hasattr(results, "columns"):
+        # Engine results but no date column: the factorial-honesty check couldn't run.
+        year_notes.append(
+            "Note: distinct climate years could not be verified (no date column in "
+            "the results), so the factorial-vs-clean-series check was skipped."
+        )
 
     # Honest, current localization status (climate can now be real SILO; soil is
     # still the example's until ASRIS/APSoil is wired).
