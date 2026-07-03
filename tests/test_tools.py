@@ -375,6 +375,31 @@ def test_run_scenario_chickpea_no_default_n(monkeypatch):
     assert r.assumptions.fertiliser_kg_n_ha == 0.0
 
 
+def test_run_scenario_global_point_localizes_soil_and_flags(monkeypatch):
+    """A lat/lon (off the Darling Downs) attaches a SoilGrids soil and flags that
+    management + calibration are NOT localized to that region."""
+    _wire_fake(monkeypatch, {}, [3.0] * 10)
+    calls = []
+    monkeypatch.setattr(
+        apsim_tools, "_localize_soil",
+        lambda m, la, lo: calls.append((la, lo)) or "soil localized to SoilGrids (ISRIC)",
+    )
+    r = run_scenario("wheat", lat=42.06, lon=-93.88)  # Iowa
+    assert r.ok is True
+    assert calls == [(42.06, -93.88)]  # SoilGrids attached for the non-DD point
+    assert any("NOT localized" in n for n in r.notes)
+    assert any("SoilGrids" in n for n in r.notes)
+
+
+def test_run_scenario_darling_downs_keeps_example_soil(monkeypatch):
+    """No lat/lon -> the curated Darling Downs profile: no SoilGrids swap."""
+    _wire_fake(monkeypatch, {}, [3.0] * 10)
+    calls = []
+    monkeypatch.setattr(apsim_tools, "_localize_soil", lambda *a: calls.append(1) or "x")
+    run_scenario("wheat")  # curated default
+    assert calls == []  # keeps the example's curated Vertosol
+
+
 # --- sowing-date override + initial-water read-back (pure) -----------------
 def test_apply_overrides_sowing_window_edits_manager():
     fm = _FakeModel({"SowingRule": {"CultivarName": "Buster",
@@ -417,12 +442,22 @@ def test_read_initial_water_reports_percent_and_mm():
 
 
 # --- localization (pure: climate fallback, met swap no-op, soil read-back) --
-def test_resolve_climate_falls_back_without_username(monkeypatch):
+def test_resolve_climate_nasa_default_without_silo(monkeypatch):
+    """No SILO email -> real NASA POWER climate (global, no key), not a fabrication."""
     monkeypatch.delenv("SILO_USERNAME", raising=False)
     monkeypatch.delenv("SILO_EMAIL", raising=False)
-    c = data_sources.resolve_climate()
-    assert "example" in c.source.lower()  # honest fallback, no fabrication
-    assert "SILO_USERNAME" in c.note
+    c = data_sources.resolve_climate()  # Darling Downs default point
+    assert c.kind == "nasa" and "nasa" in c.source.lower()
+    assert c.lat is not None and c.lon is not None
+
+
+def test_resolve_climate_routes_by_location(monkeypatch):
+    """Australia detection routes SILO vs NASA; a non-AU point is always NASA."""
+    assert data_sources.in_australia(-27.56, 151.95) is True   # Darling Downs
+    assert data_sources.in_australia(42.06, -93.88) is False    # Iowa, USA
+    monkeypatch.setenv("SILO_USERNAME", "x@y.com")
+    c = data_sources.resolve_climate(42.06, -93.88)  # not AU -> NASA (no network)
+    assert c.kind == "nasa" and c.start_year is not None
 
 
 def test_localize_is_noop_when_met_missing():
@@ -467,7 +502,7 @@ def test_localize_notes_caution_when_clock_align_fails(tmp_path):
     met = tmp_path / "x.met"
     met.write_text("[weather.met.weather]\n", encoding="utf-8")
     climate = data_sources.ClimateResolution(
-        source="SILO", years="1980-2024", met_path=str(met), note=""
+        source="SILO", years="1980-2024", met_path=str(met), note="", kind="silo"
     )
 
     class ClockFails:

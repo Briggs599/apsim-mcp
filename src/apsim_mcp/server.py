@@ -57,11 +57,17 @@ def build_server() -> Any:
     def run_scenario(
         crop: str,
         location: str = "Darling Downs, QLD",
+        lat: Optional[float] = None,
+        lon: Optional[float] = None,
         sowing_window: Optional[str] = None,
         options: Optional[dict] = None,
     ) -> dict:
-        """Run APSIM across climate years -> P10/P50/P90 yield. Fail-closed."""
-        return apsim_tools.run_scenario(crop, location, sowing_window, options).to_dict()
+        """Run APSIM across climate years -> P10/P50/P90 yield. Fail-closed. Pass lat/lon
+        to run ANY point on Earth (default: the Darling Downs, QLD). Off the Darling
+        Downs, climate=NASA POWER + soil=SoilGrids and management is flagged not-localized."""
+        return apsim_tools.run_scenario(
+            crop, location, lat=lat, lon=lon, sowing_window=sowing_window, options=options
+        ).to_dict()
 
     @mcp.tool()
     def assess_frost_risk(crop: str, location: str = "Darling Downs, QLD") -> dict:

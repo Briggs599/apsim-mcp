@@ -57,6 +57,7 @@ from .engine import (
     extract_yield_values as _extract_yield_values,
     list_cultivars as _list_cultivars,
     localize as _localize,
+    localize_soil as _localize_soil,
     run_model as _run,
     summarize as _summarize,
 )
@@ -131,12 +132,16 @@ def explain_assumptions(
 def run_scenario(
     crop: str,
     location: str = "Darling Downs, QLD",
+    lat: Optional[float] = None,
+    lon: Optional[float] = None,
     sowing_window: Optional[str] = None,
     options: Optional[dict[str, Any]] = None,
 ) -> SimulationResult:
     """Run APSIM across historical climate years and return a P10/P50/P90 yield
-    distribution with all assumptions surfaced. Never returns a single deterministic
-    number. Fail-closed: any error or empty result -> ok=False, no fabricated yield."""
+    distribution with all assumptions surfaced. Works for ANY point: pass lat/lon (else
+    it defaults to the Darling Downs, the one fully-curated region). Off the Darling
+    Downs it uses global climate (NASA POWER) + soil (SoilGrids) and flags that the
+    management defaults are NOT localized. Fail-closed: any error/empty -> ok=False."""
     options = dict(options or {})
     if sowing_window is not None:  # the explicit param is an override too
         options.setdefault("sowing_window", sowing_window)
@@ -147,6 +152,11 @@ def run_scenario(
             f"Unsupported crop '{crop}'. Supported: "
             f"{', '.join(sorted(SUPPORTED_CROPS))}.",
         )
+    # No lat/lon -> the curated Darling Downs profile (example soil, DD management).
+    # A lat/lon -> a "global" run (SoilGrids soil, management flagged not-localized).
+    curated = lat is None and lon is None
+    if curated:
+        lat, lon = ds.DARLING_DOWNS_LATLON
 
     # CALIBRATION (a): default to a realistic agronomic N rate (not the example's high
     # ~160) unless the user set one, for crops that have an N fertiliser lever.
@@ -162,7 +172,7 @@ def run_scenario(
     # (assumptions are never silently dropped on an engine error).
     try:
         soil = ds.resolve_soil()
-        climate = ds.resolve_climate()
+        climate = ds.resolve_climate(lat, lon)
     except Exception as e:
         return _fail_closed(
             crop, location, None,
@@ -178,7 +188,18 @@ def run_scenario(
     skipped: list[str] = []
     try:
         model = _build_model(crop, soil, climate)
-        loc_notes = _localize(model, climate)  # swap in real SILO climate + clock
+        loc_notes: list[str] = []
+        if not curated:  # global point: SoilGrids soil FIRST (on the pristine model,
+            # before weather/clock edits), then flag that management is DD-default.
+            loc_notes.append(_localize_soil(model, lat, lon))
+            loc_notes.append(
+                "OUTSIDE the curated Darling Downs region: management (sowing window, "
+                "cultivar, N) AND the calibration (realistic-N default, commercial "
+                "factor) are Darling-Downs-derived and NOT localized here. Above all, "
+                "OVERRIDE sowing_window for the hemisphere/season (the DD default is "
+                "southern-hemisphere May-Jul) or the crop may sow in the wrong season."
+            )
+        loc_notes += _localize(model, climate)  # swap in real climate + align clock
         applied, skipped = _apply_overrides(model, crop_l, options)
         applied = loc_notes + applied
         # Read the ACTUAL soil + management + starting water back from the (possibly
