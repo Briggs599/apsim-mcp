@@ -86,12 +86,18 @@ September drops establishment to 19 of 42 years — surfaced as a smaller `n_yea
 `assess_frost_risk` reports the climate frost risk in a crop's flowering window
 (wheat ≈ 69% of years, Sep–Oct) — a climate statistic, not an APSIM simulation.
 Discovery (`list_options`) and `compare_scenarios` let an agent find valid inputs and
-compare option-variants in one call. **Worldwide:** pass lat/lon to run anywhere —
-verified at the Darling Downs (SILO), Morocco, Iowa USA and Punjab India (NASA POWER +
-SoilGrids); off the Darling Downs the sowing window is **auto-adjusted for the
-hemisphere** (so a bare Morocco wheat run sows Nov–Jan, not May) and the tool flags that
-cultivar/N/calibration aren't localized. **76 tests** (70 pure + 6 engine-gated);
-20 evals + a 45-question bank with **19 cited gold answers**.
+compare option-variants in one call. **Worldwide:** pass lat/lon to run anywhere — off
+the Darling Downs the sowing window is **auto-adjusted for the hemisphere** (so a bare
+Morocco wheat run sows Nov–Jan, not May) and the tool flags that cultivar/N/calibration
+aren't localized. A **20-region global validation sweep** (6 continents, both
+hemispheres) confirms the contract holds everywhere: 18/20 ran with sensible yields +
+honest NASA-POWER/SoilGrids provenance, 2 fail-closed honestly (a known SoilGrids→APSIM
+soil-consistency edge), **0 fabrications**. Readiness-hardened: network fetches are
+timeout-bounded (no hung calls), coordinates are validated, engine errors are made
+actionable, and a **low-establishment CAUTION** flags wrong-season/water-limited runs
+(e.g. Saskatchewan winter-wheat default → advises spring sowing). **107 tests** (81 pure
++ 26 engine-gated, incl. the 20-region sweep); 20 evals + a 45-question bank with **19
+cited gold answers**. To validate by hand: [docs/hand_validation.md](docs/hand_validation.md).
 
 **Calibration (potential vs commercial):** APSIM yields are well-managed, water-limited
 **potential** and run high vs commercial paddocks. So the default run now (a) applies a
@@ -135,6 +141,7 @@ python -m pytest -q                 # engine tests auto-skip without APSIM
 ```
 `APSIM_BIN_PATH` is optional (auto-detected); a local `.env` is auto-loaded too.
 Detail: [docs/setup.md](docs/setup.md) · [docs/usage.md](docs/usage.md) ·
+[docs/hand_validation.md](docs/hand_validation.md) (test it against real data) ·
 [docs/supervision_boundary.md](docs/supervision_boundary.md).
 
 ## Data & licences
