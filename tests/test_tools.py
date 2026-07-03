@@ -294,6 +294,47 @@ def test_run_scenario_applies_override_and_assumptions_match_reality(monkeypatch
     assert any("90" in n for n in r.notes)  # applied override surfaced
 
 
+# --- sowing-date override + initial-water read-back (pure) -----------------
+def test_apply_overrides_sowing_window_edits_manager():
+    fm = _FakeModel({"SowingRule": {"CultivarName": "Buster",
+                                    "StartDate": "1-nov", "EndDate": "10-jan"}})
+    applied, skipped = apsim_tools._apply_overrides(
+        fm, "sorghum", {"sowing_window": "1-sep to 30-sep"})
+    assert ("SowingRule", {"StartDate": "1-sep", "EndDate": "30-sep"}) in fm.edits
+    assert any("sowing window" in a.lower() for a in applied)
+    assert skipped == []
+
+
+def test_apply_overrides_sowing_single_date_for_chickpea():
+    fm = _FakeModel({"Sowing": {"CultivarName": "Amethyst", "SowDate": "25-Apr"}})
+    applied, skipped = apsim_tools._apply_overrides(
+        fm, "chickpea", {"sowing_window": "20-may"})
+    assert ("Sowing", {"SowDate": "20-may"}) in fm.edits
+    assert any("20-may" in a for a in applied)
+
+
+def test_apply_overrides_rejects_nondate_sowing_window():
+    fm = _FakeModel({"SowingRule": {"StartDate": "1-nov", "EndDate": "10-jan"}})
+    _, skipped = apsim_tools._apply_overrides(
+        fm, "sorghum", {"sowing_window": "springtime"})
+    assert fm.edits == []  # nothing edited on an unparseable window
+    assert any("not applied" in s for s in skipped)
+
+
+def test_apply_overrides_initial_water_flagged_not_applied():
+    fm = _FakeModel({"SowingRule": {"StartDate": "1-nov"}})
+    _, skipped = apsim_tools._apply_overrides(
+        fm, "sorghum", {"initial_soil_water": 0.8})
+    assert any("season 1" in s and "washes out" in s for s in skipped)
+
+
+def test_read_initial_water_reports_percent_and_mm():
+    fm = _FakeModel({"Water": {"FractionFull": 0.068, "InitialPAWmm": 11.9}})
+    s = apsim_tools._read_initial_water(fm)
+    assert s is not None
+    assert "7%" in s and "12 mm" in s  # rounded % of PAWC and mm
+
+
 # --- localization (pure: climate fallback, met swap no-op, soil read-back) --
 def test_resolve_climate_falls_back_without_username(monkeypatch):
     monkeypatch.delenv("SILO_USERNAME", raising=False)
@@ -393,3 +434,20 @@ def test_engine_fertiliser_override_moves_yield():
     assert high.assumptions.fertiliser_kg_n_ha == 160.0
     # Adding N lifts the median substantially (gap is ~7 t/ha in practice).
     assert high.distribution.p50 > low.distribution.p50 + 1.0
+
+
+@pytest.mark.engine
+def test_engine_sowing_window_override_applied():
+    """A sowing-window override edits the sowing manager and is read back into the
+    assumptions (so it equals what ran). Uses real climate if SILO is configured."""
+    pytest.importorskip("apsimNGpy")
+    if not os.environ.get("APSIM_BIN_PATH"):
+        pytest.skip("set APSIM_BIN_PATH (+ APSIM_MCP_WORKDIR) to run the real engine")
+    cwd = os.getcwd()
+    try:
+        r = run_scenario("sorghum", options={"sowing_window": "1-sep to 30-sep"})
+    finally:
+        os.chdir(cwd)
+    assert r.ok is True, r.error
+    assert "sep" in (r.assumptions.sowing_window or "").lower()  # applied + read back
+    assert any("sowing window" in n.lower() for n in r.notes)

@@ -290,16 +290,56 @@ def _apply_overrides(
         except Exception as e:  # pragma: no cover - engine-specific
             skipped.append(f"population not applied ({type(e).__name__})")
 
-    # Not-yet-wired overrides: be honest rather than silently drop them.
+    # Sowing window / date (affects EVERY season). Accept "1-sep to 30-sep" (a
+    # window) or a single "25-apr" (fixed-date crops), applied to the crop's sowing
+    # manager. If the window is often too dry/cold to meet the sowing criteria, the
+    # run establishes in fewer years -> a smaller n_years, which is itself a signal.
+    sw = options.get("sowing_window")
+    if sw:
+        import re as _re
+
+        parts = [p.strip() for p in _re.split(r"\s+to\s+|\.\.|,", str(sw)) if p.strip()]
+        looks_date = bool(parts) and all(
+            _re.match(r"^\d{1,2}[-/](?:[A-Za-z]{3,}|\d{1,2})$", p) for p in parts
+        )
+        keys = lev.get("sowing_date", ())
+        if not looks_date:
+            skipped.append(
+                f"sowing window '{sw}' not applied (use dates like '1-sep to 30-sep' "
+                "or a single '25-apr')"
+            )
+        elif len(keys) == 2 and len(parts) >= 2:
+            try:
+                model.edit_model(
+                    model_type="Models.Manager", model_name=lev["sowing_manager"],
+                    **{keys[0]: parts[0], keys[1]: parts[1]},
+                )
+                applied.append(f"sowing window = {parts[0]} to {parts[1]}")
+            except Exception as e:  # pragma: no cover - engine-specific
+                skipped.append(f"sowing window not applied ({type(e).__name__})")
+        elif len(keys) == 1:
+            try:
+                model.edit_model(
+                    model_type="Models.Manager", model_name=lev["sowing_manager"],
+                    **{keys[0]: parts[0]},
+                )
+                applied.append(f"sowing date = {parts[0]}")
+            except Exception as e:  # pragma: no cover - engine-specific
+                skipped.append(f"sowing date not applied ({type(e).__name__})")
+        else:
+            skipped.append(f"sowing window '{sw}' did not match this crop's sowing rule")
+
+    # Initial water / N: NOT applied. In a continuous multi-year run they only affect
+    # season 1 (the water + N balance carries over after that), so overriding them
+    # barely moves the distribution; run_scenario reports the actual season-1 start.
     for key, label in (
-        ("sowing_window", "sowing window/date"),
         ("initial_soil_water", "initial soil water"),
         ("initial_nitrogen_kg_ha", "initial mineral N"),
     ):
         if options.get(key) is not None:
             skipped.append(
-                f"{label} override not yet wired to the model; the example's "
-                "shipped value was used"
+                f"{label} override not applied: in a continuous run it only affects "
+                "season 1 and washes out; the season-1 start is reported instead"
             )
     return applied, skipped
 
@@ -371,6 +411,25 @@ def _read_soil(model: Any) -> dict[str, Any]:
     except Exception:
         pass
     return out
+
+
+def _read_initial_water(model: Any) -> Optional[str]:
+    """Read the model's starting soil water as a human string (% of PAWC + mm) so
+    the assumption is honest. This is the SEASON-1 start of a continuous run (it
+    carries over thereafter). Defensive: returns None on failure."""
+    try:
+        w = model.inspect_model_parameters("Models.Soils.Water", "Water")
+        wp = w.get("Parameters", w) if isinstance(w, dict) else {}
+        ff = wp.get("FractionFull")
+        if ff is None:
+            return None
+        s = f"{float(ff) * 100:.0f}% of plant-available water capacity (season-1 start)"
+        paw = wp.get("InitialPAWmm")
+        if paw is not None:
+            s += f", ~{float(paw):.0f} mm plant-available"
+        return s
+    except Exception:
+        return None
 
 
 def _soil_resolution_from_model(model: Any) -> Optional[ds.SoilResolution]:
@@ -519,6 +578,8 @@ def run_scenario(
     deterministic number. Fail-closed: any error or empty result -> ok=False,
     no fabricated yield."""
     options = dict(options or {})
+    if sowing_window is not None:  # the explicit param is an override too
+        options.setdefault("sowing_window", sowing_window)
     crop_l = crop.lower().strip()
     if crop_l not in SUPPORTED_CROPS:
         return _fail_closed(
@@ -536,20 +597,17 @@ def run_scenario(
         loc_notes = _localize(model, climate)  # swap in real SILO climate + clock
         applied, skipped = _apply_overrides(model, crop_l, options)
         applied = loc_notes + applied
-        # Read the ACTUAL soil + management back from the (possibly edited) model so
-        # the reported assumptions equal what ran; fall back to placeholders/defaults.
+        # Read the ACTUAL soil + management + starting water back from the (possibly
+        # edited) model so the reported assumptions equal what ran; fall back to
+        # placeholders/defaults.
         soil = _soil_resolution_from_model(model) or soil
         mgmt = _read_management(model, crop_l)
         assumptions = build_assumptions(
             crop, soil, climate,
-            sowing_window=sowing_window or mgmt.get("sowing_window"),
+            sowing_window=mgmt.get("sowing_window") or options.get("sowing_window"),
             cultivar=mgmt.get("cultivar") or options.get("cultivar"),
-            initial_soil_water=options.get(
-                "initial_soil_water", DEFAULT_INITIAL_SOIL_WATER
-            ),
-            initial_nitrogen_kg_ha=options.get(
-                "initial_nitrogen_kg_ha", DEFAULT_INITIAL_N_KG_HA
-            ),
+            initial_soil_water=_read_initial_water(model) or DEFAULT_INITIAL_SOIL_WATER,
+            initial_nitrogen_kg_ha=DEFAULT_INITIAL_N_KG_HA,
             fertiliser_kg_n_ha=mgmt.get("fertiliser_kg_n_ha"),
         )
         results = _run(model)
