@@ -93,12 +93,22 @@ defaults; until then the tool honestly labels these "example default, agronomist
 confirm." (The N-response mechanism is proven — see tonight's notes — so a better
 default N is a one-line change.)
 
-## D5. Read + apply initial soil water & mineral N  (pairs with D4)
-**Context.** These materially affect dryland yield and are currently neither read
-from nor written to the model (honestly flagged). Wiring them is straightforward
-once D4 gives a default convention.
-**My recommendation.** Approve a convention in D4 and I'll wire read-back + editing
-(soil Water node + NO3/NH4 solutes), same pattern as the fertiliser lever.
+## D5. Initial soil water & mineral N  ✅ water read-back DONE · override deferred (by design)
+**Built:** starting soil water is now **read back** and reported (e.g. sorghum starts
+at *7% of PAWC, ~12 mm* — the examples begin dry). **Deferred, on purpose:** an
+*override* of initial water/N is NOT wired because in a **continuous** run they only
+affect season 1 and wash out (verified: overriding barely moves the 42-year P50) — so
+it's low value and would mislead. Initial mineral N kg/ha isn't reported yet (the
+model exposes it as per-layer ppm and the kg/ha conversion isn't available pre-run);
+low priority for the same wash-out reason. If we ever add a **single-season** mode,
+initial water/N become first-class overrides then.
+
+## D5b. Sowing-date override  ✅ DONE (bonus this pass)
+Sowing window/date is now a real override (`options["sowing_window"]="1-sep to 30-sep"`
+or a single `"20-may"`), applied to the crop's sowing manager and read back. It's
+high-value because it shifts **every** season and exposes establishment risk: e.g.
+sorghum sown early-September on the Downs only establishes in **19 of 42 years**
+(reported as a smaller `n_years`). Enables the sowing-comparison evals (E06/E09/E17).
 
 ## D6. Question-bank gold answers  (agronomist owns)
 **Context.** 45 biophysical questions are drafted; all `gold_answer: null`. Numeric
@@ -131,6 +141,14 @@ any release (ties back to D1 OBA/approval).
 
 ---
 
+## What changed — sowing + initial-water pass (2026-07-03)
+- **Sowing-date override wired** (D5b): `sowing_window` now edits the sowing manager
+  and is read back. Surfaces establishment risk — early-Sep sorghum establishes in
+  only 19/42 years (`n_years` drops). Enables sowing-comparison evals.
+- **Initial soil water read-back** (D5): reported honestly (sorghum starts ~7% PAWC).
+  Initial water/N *override* deferred by design (washes out in a continuous run).
+- **Tests: 43 green** (40 pure + 3 engine).
+
 ## What changed — localization pass (2026-07-03, your D1/D2/D3 calls)
 - **Real SILO climate** wired end-to-end (`resolve_climate` → `_localize`): every
   run now uses actual Darling Downs weather (1980–2024, cached). Auth is the free
@@ -141,15 +159,15 @@ any release (ties back to D1 OBA/approval).
   factorial flagged (clean-series rebuild is the follow-up).
 - **Validation datasets** researched → `docs/validation_datasets.md` (top pick:
   CSIRO Northern Farming Systems / Pampas, on the Darling Downs).
-- **Tests: 37 green** (35 pure + 2 engine). N-override still verified under real climate.
 
 ## Earlier pass (engine + overrides)
 - Real overrides (fertiliser N / cultivar / population) with management read-back;
   sorghum N-response 0→160 kg N lifts P50 ≈ 0.6 → 8.4 t/ha. Distribution-honesty
   factorial flag. Eval harness grading dispatch. Question bank 30 → 45.
 
-## What I'll do next once you decide
-- **D4 values given** → set real management defaults + wire initial water/N (D5).
+## What I'll do next
 - **D2b** → APSoil nearest-paddock profile (with proximity distance) via ASRIS API.
+  *(unsupervised-doable; next on my list unless you redirect)*
 - **Chickpea** → rebuild as one continuous simulation for a clean decile series.
-- **D7 key given** → wire the live eval agent and run the E3/E4 trust gates.
+- **D4 values given** → set real management defaults (cultivar/sowing/N).
+- **D7 key given** (`ANTHROPIC_API_KEY`) → wire the live eval agent + run E3/E4 gates.

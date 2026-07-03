@@ -33,10 +33,12 @@ the model**, so what the tool reports equals what actually ran.
 **Live engine + real localized climate.** APSIM Next Gen (2026.7) via `apsimNGpy`
 runs sorghum, wheat and chickpea end-to-end against **real SILO climate for the
 Darling Downs** (1980–2024), returning P10/P50/P90 over a consistent window
-(sorghum 42 yr, wheat 37 yr). Overrides (fertiliser N, cultivar, population) apply
-to the model, and soil + management are **read back** so the reported assumptions
-equal what ran (the examples ship real Darling Downs Vertosols — Hermitage,
-Bongeen). **37 tests green** (35 pure + 2 engine-gated); 20 evals + a 45-question bank.
+(sorghum 42 yr, wheat 37 yr). Overrides (fertiliser N, **sowing date**, cultivar,
+population) apply to the model, and soil + management are **read back** so the
+reported assumptions equal what ran (the examples ship real Darling Downs Vertosols —
+Hermitage, Bongeen). Scenario comparison is real: shifting sorghum sowing to early
+September drops establishment to 19 of 42 years — surfaced as a smaller `n_years`.
+**43 tests green** (40 pure + 3 engine-gated); 20 evals + a 45-question bank.
 
 **Not done yet (disclosed in every result):** soil is the example's Vertosol, not
 yet the **APSoil profile nearest your paddock**; initial soil water/N aren't read/
