@@ -129,3 +129,35 @@ class FrostRiskAdvisory:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+@dataclass
+class CropOptions:
+    """What list_options returns: the override levers valid for a crop (to pass in
+    run_scenario's `options`), their example defaults, and the valid cultivar names."""
+
+    ok: bool
+    crop: str
+    levers: list[dict[str, Any]] = field(default_factory=list)
+    cultivars: Optional[list[str]] = None
+    notes: list[str] = field(default_factory=list)
+    error: Optional[str] = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class ScenarioComparison:
+    """What compare_scenarios returns: several option-variants of one crop run
+    side-by-side, so an agent compares (e.g. N rates or sowing windows) in one call."""
+
+    ok: bool
+    crop: str
+    location: str
+    scenarios: list[dict[str, Any]] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+    error: Optional[str] = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)

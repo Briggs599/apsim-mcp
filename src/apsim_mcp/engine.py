@@ -90,6 +90,17 @@ def build_model(crop: str, soil: ds.SoilResolution, climate: ds.ClimateResolutio
     return ApsimModel(example, out_path=out_path)
 
 
+def list_cultivars(crop: str) -> Optional[list[str]]:
+    """Valid cultivar names for the crop, read from the bundled example model. None on
+    any failure (engine unavailable etc.), so callers stay fail-safe."""
+    try:
+        model = build_model(crop, None, None)  # build doesn't use soil/climate
+        names = [str(x) for x in model.inspect_model("Models.PMF.Cultivar", fullpath=False)]
+        return sorted(set(names)) or None
+    except Exception:
+        return None
+
+
 def localize(model: Any, climate: ds.ClimateResolution) -> list[str]:
     """Swap the example's weather for the real localized SILO .met and align the
     Clock to its window, so every crop runs the SAME real climate years (DECISIONS

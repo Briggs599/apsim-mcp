@@ -518,6 +518,58 @@ def test_doctor_check_returns_labelled_rows():
     assert all(isinstance(ok, bool) and detail for _, ok, detail in rows)
 
 
+# --- discovery (list_options) + compare_scenarios --------------------------
+def test_list_options_sorghum_levers(monkeypatch):
+    monkeypatch.setattr(apsim_tools, "_list_cultivars", lambda c: ["Buster", "MR43"])
+    r = apsim_tools.list_options("sorghum")
+    assert r.ok is True
+    by_opt = {lv["option"]: lv for lv in r.levers}
+    assert by_opt["fertiliser_kg_n_ha"]["applies"] is True
+    assert by_opt["fertiliser_kg_n_ha"]["default"] == 160.0
+    assert by_opt["cultivar"]["default"].startswith("Buster")
+    assert r.cultivars == ["Buster", "MR43"]
+
+
+def test_list_options_chickpea_legume_no_fert(monkeypatch):
+    monkeypatch.setattr(apsim_tools, "_list_cultivars", lambda c: None)
+    r = apsim_tools.list_options("chickpea")
+    fert = next(lv for lv in r.levers if lv["option"] == "fertiliser_kg_n_ha")
+    assert fert["applies"] is False and fert["default"] == 0.0
+    assert any("unavailable" in n.lower() for n in r.notes)  # engine-off note
+
+
+def test_list_options_unsupported():
+    r = apsim_tools.list_options("barley")
+    assert r.ok is False and "Unsupported" in (r.error or "")
+
+
+def test_compare_scenarios_runs_each_variant(monkeypatch):
+    from apsim_mcp.models import SimulationResult, YieldDistribution
+
+    def fake_run(crop, location="Darling Downs, QLD", sowing_window=None, options=None):
+        n = float((options or {}).get("fertiliser_kg_n_ha", 0))
+        d = YieldDistribution(p10=n / 100, p50=n / 50, p90=n / 40, unit="t/ha",
+                              n_years=42, mean=n / 50, min=0.0, max=n / 40, decile_note="")
+        return SimulationResult(ok=True, crop=crop, location=location, distribution=d,
+                                assumptions=None, notes=[f"Overrides applied: N={n:g}"])
+
+    monkeypatch.setattr(apsim_tools, "run_scenario", fake_run)
+    r = apsim_tools.compare_scenarios("sorghum", [
+        {"label": "N=0", "options": {"fertiliser_kg_n_ha": 0}},
+        {"label": "N=100", "options": {"fertiliser_kg_n_ha": 100}},
+    ])
+    assert r.ok is True and len(r.scenarios) == 2
+    assert r.scenarios[0]["label"] == "N=0" and r.scenarios[1]["p50"] == 2.0
+    assert "applied" in r.scenarios[1]
+
+
+def test_compare_scenarios_guards():
+    empty = apsim_tools.compare_scenarios("sorghum", [])
+    assert empty.ok is False and "non-empty" in (empty.error or "")
+    toomany = apsim_tools.compare_scenarios("sorghum", [{"options": {}}] * 7)
+    assert toomany.ok is False and "too many" in (toomany.error or "")
+
+
 # --- 20: contract (thin surface) + secrets hygiene -------------------------
 def test_contract_thin_surface_and_no_hardcoded_secrets():
     import apsim_mcp
@@ -526,7 +578,9 @@ def test_contract_thin_surface_and_no_hardcoded_secrets():
     assert set(apsim_mcp.__all__) == {
         "check_answerability", "list_capabilities",
         "explain_assumptions", "run_scenario",
-        "assess_frost_risk",  # 5th tool: climate advisory, explicitly non-APSIM
+        "assess_frost_risk",   # climate advisory, explicitly non-APSIM
+        "list_options",        # discovery: valid levers + cultivars per crop
+        "compare_scenarios",   # run several option-variants side-by-side
     }
     caps = list_capabilities()
     assert caps.in_model and caps.out_of_model  # capabilities populated
