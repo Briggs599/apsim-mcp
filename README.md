@@ -30,6 +30,45 @@ the model**, so what the tool reports equals what actually ran.
 | `run_scenario(crop, location, sowing_window?, options?)` | Run → P10/P50/P90 yield. |
 | `assess_frost_risk(crop, location?)` | **Climate** frost-risk advisory — explicitly NOT an APSIM sim. |
 
+## System architecture
+A grower's natural-language question flows through the LLM agent to the MCP server,
+which orchestrates a **pure core** (no engine needed) plus a **lazily-loaded engine**
+and **data sources**. Every result is fail-closed with assumptions read back from the
+model, so what's reported equals what actually ran.
+
+```
+   Grower's question (natural language)
+              │
+              ▼
+     LLM agent (Claude)          ← agent_prompt.md: biophysical-only, insight-not-advice
+              │  MCP protocol (JSON-RPC over stdio)
+              ▼
+ ┌──────────────────────────────────────────────────────────────────┐
+ │  apsim-mcp server   (FastMCP · server.py)  → 5 tools               │
+ │  apsim_tools.py  — orchestration + fail-closed (thin surface)      │
+ │                                                                    │
+ │  PURE CORE (stdlib only; the test suite runs without APSIM):       │
+ │    scope.py     in/out-of-model gate + specialist pointers         │
+ │    crops.py     per-crop catalog + build_assumptions               │
+ │    summary.py   P10/P50/P90 percentile math                        │
+ │    frost.py     climate frost-risk from the SILO min-temp series   │
+ │                                                                    │
+ │  ENGINE-FACING (operate on the model / network, imported lazily):  │
+ │    overrides.py apply user levers (N, sowing, cultivar, density)   │
+ │    readback.py  read soil / management / water back from the model │
+ │    engine.py ──────────────┐         data_sources.py ────────┐     │
+ └────────────────────────────┼──────────────────────────────── ┼─────┘
+                              ▼                                  ▼
+                   apsimNGpy → APSIM Next Gen            SILO DataDrill API
+                   runs the .apsimx, returns             real .met climate for
+                   per-year yields (pandas)              the point, cached locally
+```
+
+Design invariants: the pure core imports with **zero third-party deps** (so
+`pytest` runs green without the engine); `apsimNGpy`/`pandas` and the SILO fetch load
+**lazily** and **fail-safe** (a missing engine or climate degrades to an honest note,
+never a fabricated number); the model sees only the 5 tools.
+
 ## Status
 **Live engine + real localized climate.** APSIM Next Gen (2026.7) via `apsimNGpy`
 runs sorghum, wheat and chickpea end-to-end against **real SILO climate for the
@@ -57,24 +96,36 @@ refused topics, and [docs/research_scope.md](docs/research_scope.md) (no existin
 APSIM-MCP / APSIM LLM integration).
 
 ## Quickstart
-Pure logic + tests, no engine needed:
+Pure logic + tests, **no engine needed**:
 ```
 python -m venv .venv && .venv/Scripts/pip install -e ".[dev]"
 python -m pytest -q                 # engine tests auto-skip without APSIM
-python eval/harness.py summary
 ```
-With the engine (see [docs/setup.md](docs/setup.md) for install + a non-synced
-working dir — the results DB must not sit on OneDrive/Dropbox):
+
+**Fastest path to first use of the MCP:**
+1. Install APSIM Next Gen ([registration.apsim.info](https://registration.apsim.info)) —
+   a standard install is **auto-detected**, so no path to configure.
+2. `pip install -e ".[engine,serve]"`
+3. `cp .env.example .env`, then set `SILO_USERNAME` (any email — enables real climate)
+   and `APSIM_MCP_WORKDIR` (a **local**, non-cloud-synced dir).
+4. Verify: **`apsim-mcp-doctor`** (checks APSIM, workdir, SILO, deps with fix hints).
+5. Register with Claude Desktop — add to `claude_desktop_config.json`:
+```json
+{
+  "mcpServers": {
+    "apsim-mcp": {
+      "command": "apsim-mcp",
+      "env": { "APSIM_MCP_WORKDIR": "C:/apsim_runs", "SILO_USERNAME": "you@example.com" }
+    }
+  }
+}
 ```
-pip install -e ".[engine,serve]"
-export APSIM_BIN_PATH=/path/to/APSIM/bin
-export APSIM_MCP_WORKDIR=/some/local/dir     # NOT cloud-synced
-python -m pytest -q                          # now runs the engine tests too
-```
-Who-owns-what: [docs/supervision_boundary.md](docs/supervision_boundary.md).
+`APSIM_BIN_PATH` is optional (auto-detected); a local `.env` is auto-loaded too.
+Detail: [docs/setup.md](docs/setup.md) · [docs/usage.md](docs/usage.md) ·
+[docs/supervision_boundary.md](docs/supervision_boundary.md).
 
 ## Data & licences
-Engine: APSIM Next Gen via the `apsimNGpy` package (Apache-2.0). Climate: SILO
-(CC BY 4.0, key in env) — not yet wired. Soil: APSoil/ASRIS — not yet wired.
-APSIM licence choice (non-commercial vs Special Use) is pending — do not
-distribute until resolved.
+Engine: APSIM Next Gen via `apsimNGpy` (Apache-2.0), **non-commercial** use (a free
+tool for growers). Climate: **SILO DataDrill** (CC BY 4.0) — wired, any email, no key.
+Soil: the example's characterised Australian Vertosols today; APSoil/ASRIS
+nearest-profile is a pending upgrade. Never commit `.env`/secrets (gitignored).

@@ -30,14 +30,47 @@ def workdir() -> str:
     return wd
 
 
+# Standard APSIM Next Gen install locations, searched when APSIM_BIN_PATH is unset so
+# a normal install needs NO configuration (time-to-first-use).
+_BIN_GLOBS = [
+    r"C:\Program Files\APSIM*\bin",
+    r"C:\Program Files (x86)\APSIM*\bin",
+    "~/APSIM*/bin",
+    "/Applications/APSIM*.app/Contents/Resources/bin",
+    "/usr/local/lib/apsim*/bin",
+    "/usr/local/APSIM*/bin",
+]
+
+
+def _newest(paths: list[str]) -> Optional[str]:
+    """Pick the last path by name (newest version for APSIM<ver> dirs). None if empty."""
+    return sorted(paths)[-1] if paths else None
+
+
+def find_apsim_bin() -> Optional[str]:
+    """The APSIM Next Gen bin directory: APSIM_BIN_PATH if set, else auto-detected from
+    a standard install. None if nothing is found (apsimNGpy may still locate it via its
+    own config / the APSIM env var / PATH)."""
+    import glob
+    import os
+
+    env = os.environ.get("APSIM_BIN_PATH")
+    if env:
+        return env
+    hits: list[str] = []
+    for pat in _BIN_GLOBS:
+        hits.extend(g for g in glob.glob(os.path.expanduser(pat)) if os.path.isdir(g))
+    return _newest(hits)
+
+
 def ensure_engine() -> None:
     """Configure the engine before apsimNGpy is imported. chdir to the workdir so
     apsimNGpy's SCRATCH (`<cwd>/.scratch`, resolved at import) lands there and not in
-    the repo/cloud; set the bin path from APSIM_BIN_PATH if provided."""
+    the repo/cloud; point apsimNGpy at the APSIM bin (auto-detected if not set)."""
     import os
 
     os.chdir(workdir())
-    bin_path = os.environ.get("APSIM_BIN_PATH")
+    bin_path = find_apsim_bin()
     if bin_path:
         from apsimNGpy.config import set_apsim_bin_path
 

@@ -61,4 +61,27 @@ the example uses ~160 kg N and APSIM models no pest/disease/weed losses.
       pass to add its entry to `crops.py`.
 - [ ] More locations (beyond the Darling Downs point) — the SILO fetch is already
       lat/lon-parameterised; needs per-location soil.
-- [ ] Package + publish the MCP server for easy install in Claude Desktop/Code.
+- [ ] Package + publish to PyPI so install is `pipx run apsim-mcp` / `uvx apsim-mcp`.
+
+## Functionality ideas (from peer-MCP + APSIM-community research)
+Studied **DSSAT-MCP** (a sibling crop-model MCP, same FastMCP/stdio stack) and the
+**APSIM GitHub Discussions**. Key gaps/opportunities:
+- [ ] **Discovery tools** (DSSAT-MCP has `list_cultivars`/`list_soils`/`list_stations`):
+      add `list_crops()` and `list_options(crop)` (valid cultivars + which levers apply)
+      so the agent can DISCOVER valid inputs before `run_scenario` — APSIM users
+      routinely struggle with "what parameters are valid". **High value, low risk.**
+- [ ] **Compare/batch tool** (DSSAT `run_batch`): `compare_scenarios(crop, variants)`
+      to run several N rates / sowing windows in one call and return them side-by-side —
+      matches how growers actually reason (comparing options), and avoids N serial calls.
+- [ ] **Validate-vs-observed** (DSSAT `evaluate_simulation` returns RMSE/NSE/d-index/R²):
+      a tool/report comparing simulated vs NVT / CSIRO-Pampas observed yields — builds
+      trust and serves the technical audience (ties to the calibration work above).
+- **Audience read:** the APSIM community is technical (researchers, PhD students,
+  agronomists, consultants) and their top pains are **weather/soil data acquisition and
+  installation** — we already solve data acquisition (auto SILO fetch + bundled DD soils)
+  and now setup (auto-detect + `apsim-mcp-doctor`). Our NL layer additionally opens APSIM
+  to **non-modeller growers/agronomists** — the honesty guardrails (fail-closed, scope
+  refusals, potential-not-commercial framing) matter most for that newer audience.
+- **Setup lesson from DSSAT-MCP:** it makes users manually copy weather/soil/cultivar
+  files into the engine dir — brittle. We avoid that entirely (SILO auto-fetch, bundled
+  examples, auto-detected bin path), which is our biggest onboarding advantage.
