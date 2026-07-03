@@ -1,0 +1,126 @@
+"""Per-crop catalog + assumption assembly (pure; stdlib only).
+
+Single source of truth for everything we know per supported crop — the bundled
+example name, the yield column, the management levers, and the surfaced defaults —
+plus ``build_assumptions`` which assembles the reported assumption set. Kept pure
+(no apsimNGpy) so it imports and tests without the engine. Adding a crop = add its
+entry to each map here (and nothing else needs per-crop data).
+"""
+
+from __future__ import annotations
+
+from typing import Any, Optional
+
+from . import data_sources as ds
+from .models import Assumptions
+
+SUPPORTED_CROPS = {"sorghum", "wheat", "chickpea"}
+
+# DEFAULTS are the simulation configuration surfaced to the user. They are NOT
+# recommendations. Cultivar / sowing / fertiliser match the shipped APSIM 2026.7
+# example for each crop (confirmed via inspect_model_parameters). run_scenario reads
+# these back from the model at run time, so these are the FALLBACK when read-back is
+# unavailable. An agronomist still owns whether they suit the Darling Downs.
+DEFAULT_CULTIVAR = {
+    "sorghum": "Buster (APSIM example default; agronomist to confirm)",
+    "wheat": "Hartog (APSIM example default; agronomist to confirm)",
+    "chickpea": "Amethyst (APSIM example default; agronomist to confirm)",
+}
+DEFAULT_SOWING_WINDOW = {
+    "sorghum": "1-nov to 10-jan (APSIM example window; agronomist to confirm)",
+    "wheat": "1-may to 10-jul (APSIM example window; agronomist to confirm)",
+    "chickpea": "25-Apr (APSIM example fixed date; agronomist to confirm)",
+}
+# Per-crop N applied at sowing in the shipped example (kg N/ha). Chickpea is a
+# legume — the example has no N fertiliser manager, so 0.
+DEFAULT_FERTILISER_N_KG_HA = {"sorghum": 160.0, "wheat": 160.0, "chickpea": 0.0}
+# Fallback when the season-1 soil water can't be read back (run_scenario reads the
+# real value from the model via readback._read_initial_water).
+DEFAULT_INITIAL_SOIL_WATER = "as configured in the example (season-1 start read at run time)"
+DEFAULT_INITIAL_N_KG_HA = None  # initial mineral N is not read back yet (see DECISIONS D5)
+
+# Per-crop management levers, discovered from the APSIM 2026.7 examples via
+# inspect_model_parameters. Manager + parameter NAMES are example-specific, so this
+# map is what lets overrides edit the right node and readback report what actually
+# ran. sowing_date is a tuple: 2 items = (start, end) window, 1 item = single fixed
+# date. fertiliser_manager=None => legume, no N lever.
+_MANAGEMENT: dict[str, dict[str, Any]] = {
+    "sorghum": {
+        "sowing_manager": "SowingRule",
+        "cultivar_param": "CultivarName",
+        "sowing_date": ("StartDate", "EndDate"),
+        "density_param": "Density",
+        "fertiliser_manager": "Fertilise at sowing",
+        "fertiliser_amount_param": "Amount",
+    },
+    "wheat": {
+        "sowing_manager": "Sow using a variable rule",
+        "cultivar_param": "CultivarName",
+        "sowing_date": ("StartDate", "EndDate"),
+        "density_param": "Population",
+        "fertiliser_manager": "Fertilise at sowing",
+        "fertiliser_amount_param": "Amount",
+    },
+    "chickpea": {
+        "sowing_manager": "Sowing",
+        "cultivar_param": "CultivarName",
+        "sowing_date": ("SowDate",),
+        "density_param": "Population",
+        "fertiliser_manager": None,
+        "fertiliser_amount_param": None,
+    },
+}
+
+# Per-crop yield source: (results column, multiplier -> t/ha). APSIM biomass .Wt is
+# g/m² and 1 g/m² = 0.01 t/ha. CONFIRMED against the APSIM 2026.7 examples:
+#   sorghum  -> Sorghum.Grain.Wt
+#   wheat    -> Wheat.Grain.Total.Wt (== the example's kg/ha 'Yield' column / 10)
+#   chickpea -> GrainWt (GrainWt/AboveGround.Wt gives HI≈0.38, so it is g/m² too)
+_G_M2_TO_T_HA = 0.01
+_YIELD_SOURCE = {
+    "sorghum": ("Sorghum.Grain.Wt", _G_M2_TO_T_HA),
+    "wheat": ("Wheat.Grain.Total.Wt", _G_M2_TO_T_HA),
+    "chickpea": ("GrainWt", _G_M2_TO_T_HA),
+}
+
+# Bundled APSIM example per supported crop (…/APSIM<ver>/Examples/<Name>.apsimx).
+_CROP_EXAMPLE = {"sorghum": "Sorghum", "wheat": "Wheat", "chickpea": "Chickpea"}
+
+
+def build_assumptions(
+    crop: str,
+    soil: ds.SoilResolution,
+    climate: ds.ClimateResolution,
+    *,
+    sowing_window: Optional[str] = None,
+    cultivar: Optional[str] = None,
+    initial_soil_water: str = DEFAULT_INITIAL_SOIL_WATER,
+    initial_nitrogen_kg_ha: Optional[float] = DEFAULT_INITIAL_N_KG_HA,
+    fertiliser_kg_n_ha: Optional[float] = None,
+) -> Assumptions:
+    """Assemble the full assumption set from resolved sources + defaults. Scalar
+    args (cultivar/sowing_window/fertiliser) override the per-crop example default;
+    run_scenario passes read-back-from-model values so the assumptions equal what
+    actually ran."""
+    crop_l = crop.lower().strip()
+    if fertiliser_kg_n_ha is None:
+        fertiliser_kg_n_ha = DEFAULT_FERTILISER_N_KG_HA.get(crop_l, 0.0)
+    return Assumptions(
+        soil_series=soil.series,
+        soil_source=soil.source,
+        soil_proximity_km=soil.distance_km,
+        soil_proximity_note=(
+            f"Soil was proximity-chosen: nearest APSoil profile "
+            f"({soil.distance_km} km away). {soil.note}"
+            if soil.distance_km is not None
+            else f"Soil source: {soil.note}"
+        ),
+        climate_source=climate.source,
+        climate_years=climate.years,
+        initial_soil_water=initial_soil_water,
+        initial_nitrogen_kg_ha=initial_nitrogen_kg_ha,
+        cultivar=cultivar or DEFAULT_CULTIVAR.get(crop_l, "unknown (VERIFY)"),
+        sowing_window=sowing_window
+        or DEFAULT_SOWING_WINDOW.get(crop_l, "unknown (VERIFY)"),
+        fertiliser_kg_n_ha=fertiliser_kg_n_ha,
+    )
