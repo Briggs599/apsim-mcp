@@ -484,6 +484,40 @@ def test_scope_refusal_points_to_specialist():
     assert "Beatsheet" in r.guidance or "scouting" in r.guidance
 
 
+# --- setup ergonomics: auto-detect bin, .env loading, doctor ---------------
+def test_engine_newest_and_env_wins(monkeypatch):
+    from apsim_mcp import engine
+    assert engine._newest(["a/APSIM2025", "a/APSIM2026", "a/APSIM2024"]) == "a/APSIM2026"
+    assert engine._newest([]) is None
+    monkeypatch.setenv("APSIM_BIN_PATH", "/custom/apsim/bin")
+    assert engine.find_apsim_bin() == "/custom/apsim/bin"  # env beats auto-detect
+
+
+def test_load_dotenv_sets_missing_only(tmp_path):
+    from apsim_mcp.server import load_dotenv
+    # Only unique test keys, so nothing leaks into other tests' env.
+    env = tmp_path / ".env"
+    env.write_text("# comment\nAPSIM_TEST_FOO=bar\n\nAPSIM_TEST_QUOTED='x y'\n", encoding="utf-8")
+    os.environ.pop("APSIM_TEST_FOO", None)
+    os.environ.pop("APSIM_TEST_QUOTED", None)
+    os.environ["APSIM_TEST_FOO"] = "already"  # existing value must win (setdefault)
+    try:
+        load_dotenv(str(env))
+        assert os.environ.get("APSIM_TEST_FOO") == "already"  # not overwritten
+        assert os.environ.get("APSIM_TEST_QUOTED") == "x y"    # quotes stripped
+    finally:
+        os.environ.pop("APSIM_TEST_FOO", None)
+        os.environ.pop("APSIM_TEST_QUOTED", None)
+
+
+def test_doctor_check_returns_labelled_rows():
+    from apsim_mcp import doctor
+    rows = doctor.check()
+    assert any("APSIM Next Gen bin" in label for label, _, _ in rows)
+    assert any("SILO" in label for label, _, _ in rows)
+    assert all(isinstance(ok, bool) and detail for _, ok, detail in rows)
+
+
 # --- 20: contract (thin surface) + secrets hygiene -------------------------
 def test_contract_thin_surface_and_no_hardcoded_secrets():
     import apsim_mcp

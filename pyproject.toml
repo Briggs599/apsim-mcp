@@ -24,6 +24,7 @@ all = ["fastmcp>=2.0", "apsimNGpy", "pandas", "pytest>=8.0"]
 
 [project.scripts]
 apsim-mcp = "apsim_mcp.server:main"
+apsim-mcp-doctor = "apsim_mcp.doctor:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/apsim_mcp"]

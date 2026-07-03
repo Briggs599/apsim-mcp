@@ -1,4 +1,4 @@
-"""FastMCP transport. Thin wrapper: registers the four tools, no logic here.
+"""FastMCP transport. Thin wrapper: registers the five tools, no logic here.
 
 The tool layer (apsim_tools) is plain typed Python so it also runs via the
 Messages API. fastmcp is imported lazily so the pure tools/tests need no
@@ -7,13 +7,29 @@ transport dependency.
 
 from __future__ import annotations
 
+import os
 from typing import Any, Optional
 
 from . import apsim_tools
 
 
+def load_dotenv(path: str = ".env") -> None:
+    """Best-effort: load KEY=VALUE lines from a .env file into os.environ (no
+    third-party dependency). Existing env vars win; missing file is a no-op. Lets a
+    local `.env` 'just work' without every launcher passing an env block."""
+    if not os.path.exists(path):
+        return
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            os.environ.setdefault(key.strip(), val.strip().strip('"').strip("'"))
+
+
 def build_server() -> Any:
-    """Construct the FastMCP server with the four tools registered."""
+    """Construct the FastMCP server with the five tools registered."""
     from fastmcp import FastMCP  # lazy: transport dep only needed to serve
 
     mcp = FastMCP("apsim-mcp")
@@ -57,6 +73,7 @@ def build_server() -> Any:
 
 
 def main() -> None:
+    load_dotenv()  # convenience: pick up a local .env if present
     build_server().run()
 
 
