@@ -24,9 +24,11 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from . import data_sources as ds
+from . import frost
 from .models import (
     Assumptions,
     Capabilities,
+    FrostRiskAdvisory,
     RunContext,
     ScopeResult,
     SimulationResult,
@@ -211,6 +213,90 @@ def run_scenario(
         ]
         + ([f"Overrides NOT applied: {'; '.join(skipped)}"] if skipped else [])
         + _year_coverage_notes(results, distribution),
+    )
+
+
+_MONTHS = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep",
+           "Oct", "Nov", "Dec"]
+
+_FROST_DISCLAIMER = (
+    "CLIMATE STATISTIC ONLY - this is NOT an APSIM simulation and NOT a frost-damage "
+    "prediction. APSIM does not model frost. It is the historical frequency of a "
+    "screen frost in the crop's flowering window; an agronomist must interpret it."
+)
+
+
+def assess_frost_risk(
+    crop: str, location: str = "Darling Downs, QLD"
+) -> FrostRiskAdvisory:
+    """CLIMATE-derived frost-risk advisory (NOT an APSIM simulation, NOT a damage
+    prediction). Reports how often, historically, a screen frost fell in the crop's
+    flowering/grain-set window at this point, from the SILO climate. APSIM cannot
+    model frost, so this is a separate, clearly-labelled climate statistic - use it to
+    compare sowing timing, not as a yield-loss forecast. Summer crops (sorghum) return
+    applicable=False."""
+    import os
+
+    crop_l = crop.lower().strip()
+    if crop_l not in SUPPORTED_CROPS:
+        return FrostRiskAdvisory(
+            ok=False, crop=crop, location=location, applicable=False, window=None,
+            n_years=None, p_frost_year=None, mean_frost_days_per_year=None,
+            threshold_c=None, climate_source="", notes=[_FROST_DISCLAIMER],
+            error=f"Unsupported crop '{crop}'. Supported: "
+            f"{', '.join(sorted(SUPPORTED_CROPS))}.",
+        )
+    window = frost.window_for(crop_l)
+    if window is None:
+        return FrostRiskAdvisory(
+            ok=True, crop=crop, location=location, applicable=False, window=None,
+            n_years=None, p_frost_year=None, mean_frost_days_per_year=None,
+            threshold_c=None, climate_source="", notes=[
+                _FROST_DISCLAIMER,
+                f"{crop} is a summer crop here; flowering frost is not a risk.",
+            ],
+        )
+    try:
+        climate = ds.resolve_climate()
+    except Exception as e:
+        return FrostRiskAdvisory(
+            ok=False, crop=crop, location=location, applicable=True, window=None,
+            n_years=None, p_frost_year=None, mean_frost_days_per_year=None,
+            threshold_c=None, climate_source="", notes=[_FROST_DISCLAIMER],
+            error=f"could not resolve climate: {type(e).__name__}: {e}",
+        )
+    mp = getattr(climate, "met_path", "") or ""
+    if not mp or not os.path.exists(mp):
+        return FrostRiskAdvisory(
+            ok=False, crop=crop, location=location, applicable=True, window=None,
+            n_years=None, p_frost_year=None, mean_frost_days_per_year=None,
+            threshold_c=None, climate_source=climate.source, notes=[_FROST_DISCLAIMER],
+            error="no localized SILO .met available - set SILO_USERNAME to fetch real "
+            "climate for a frost-risk read-out.",
+        )
+    r = frost.compute_frost_risk(mp, window)
+    if not r:
+        return FrostRiskAdvisory(
+            ok=False, crop=crop, location=location, applicable=True, window=None,
+            n_years=None, p_frost_year=None, mean_frost_days_per_year=None,
+            threshold_c=None, climate_source=climate.source, notes=[_FROST_DISCLAIMER],
+            error="no in-window climate rows found in the .met.",
+        )
+    win_str = f"{_MONTHS[window[0]]}-{_MONTHS[window[1]]}"
+    return FrostRiskAdvisory(
+        ok=True, crop=crop, location=location, applicable=True, window=win_str,
+        n_years=r["n_years"], p_frost_year=r["p_frost_year"],
+        mean_frost_days_per_year=r["mean_frost_days_per_year"],
+        threshold_c=r["threshold_c"], climate_source=climate.source,
+        notes=[
+            _FROST_DISCLAIMER,
+            f"In {r['n_years']} years of SILO climate, {r['p_frost_year'] * 100:.0f}% "
+            f"had at least one screen frost (<= {r['threshold_c']:g} C) during "
+            f"{win_str} (mean {r['mean_frost_days_per_year']:g} frost days/yr in the "
+            "window).",
+            "Frost risk depends on cultivar, sowing date and paddock; use this to "
+            "compare timing, not as a damage forecast.",
+        ],
     )
 
 

@@ -47,6 +47,12 @@ def build_server() -> Any:
         """Run APSIM across climate years -> P10/P50/P90 yield. Fail-closed."""
         return apsim_tools.run_scenario(crop, location, sowing_window, options).to_dict()
 
+    @mcp.tool()
+    def assess_frost_risk(crop: str, location: str = "Darling Downs, QLD") -> dict:
+        """CLIMATE-based frost-risk advisory (NOT an APSIM simulation, NOT a damage
+        prediction): historical frost frequency in the crop's flowering window."""
+        return apsim_tools.assess_frost_risk(crop, location).to_dict()
+
     return mcp
 
 

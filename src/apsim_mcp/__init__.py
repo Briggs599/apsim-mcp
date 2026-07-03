@@ -7,6 +7,7 @@ rotation, irrigation). Insight, not prescription. Fail-closed.
 from __future__ import annotations
 
 from .apsim_tools import (
+    assess_frost_risk,
     check_answerability,
     explain_assumptions,
     list_capabilities,
@@ -18,6 +19,7 @@ __all__ = [
     "list_capabilities",
     "explain_assumptions",
     "run_scenario",
+    "assess_frost_risk",
 ]
 
 __version__ = "0.0.1"
