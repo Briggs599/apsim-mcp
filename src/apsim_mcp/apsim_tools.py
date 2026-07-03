@@ -39,11 +39,13 @@ from .scope import capabilities as _capabilities
 from .scope import classify_question
 
 from .crops import (
+    COMMERCIAL_FACTOR,
     DEFAULT_CULTIVAR,
     DEFAULT_FERTILISER_N_KG_HA,
     DEFAULT_INITIAL_N_KG_HA,
     DEFAULT_INITIAL_SOIL_WATER,
     DEFAULT_SOWING_WINDOW,
+    REALISTIC_N_KG_HA,
     SUPPORTED_CROPS,
     _MANAGEMENT,
     build_assumptions,
@@ -146,6 +148,15 @@ def run_scenario(
             f"{', '.join(sorted(SUPPORTED_CROPS))}.",
         )
 
+    # CALIBRATION (a): default to a realistic agronomic N rate (not the example's high
+    # ~160) unless the user set one, for crops that have an N fertiliser lever.
+    if (
+        "fertiliser_kg_n_ha" not in options
+        and _MANAGEMENT.get(crop_l, {}).get("fertiliser_manager")
+        and crop_l in REALISTIC_N_KG_HA
+    ):
+        options["fertiliser_kg_n_ha"] = REALISTIC_N_KG_HA[crop_l]
+
     # Resolve data sources + a BASELINE assumption set BEFORE touching the engine, so
     # that even if the engine later fails we still surface what the run WOULD have used
     # (assumptions are never silently dropped on an engine error).
@@ -195,6 +206,32 @@ def run_scenario(
             "APSIM ran but produced no yield rows (empty results).",
         )
 
+    # CALIBRATION (b): the distribution is water-limited POTENTIAL; derive a rough
+    # commercial-paddock estimate (potential x yield-gap factor), reported alongside.
+    factor = float(options.get("commercial_factor", COMMERCIAL_FACTOR))
+    factor = min(max(factor, 0.1), 1.0)  # sanity clamp
+    commercial_estimate = {
+        "factor": factor,
+        "p10": round(distribution.p10 * factor, 3),
+        "p50": round(distribution.p50 * factor, 3),
+        "p90": round(distribution.p90 * factor, 3),
+        "unit": distribution.unit,
+        "basis": (
+            f"rough commercial-paddock estimate = APSIM potential x {factor}. APSIM "
+            "yields are well-managed, water-limited POTENTIAL with no pest/disease/weed "
+            "losses, which run ~20-50% above commercial paddocks (yield gap; Hochman & "
+            "Horan 2018). A first-order adjustment, NOT a paddock forecast."
+        ),
+    }
+    calibration_note = (
+        f"TWO figures: (1) APSIM 'potential' P50 {distribution.p50} {distribution.unit} "
+        f"(well-managed, no biotic losses); (2) a rough 'commercial' estimate P50 "
+        f"{commercial_estimate['p50']} {distribution.unit} (potential x {factor}). For a "
+        "grower, the commercial estimate is closer to a paddock; both are model insight, "
+        "not a forecast. Default N was set to a realistic agronomic rate (not the "
+        "example's ~160 kg); pass options.fertiliser_kg_n_ha / commercial_factor to change."
+    )
+
     return SimulationResult(
         ok=True,
         crop=crop,
@@ -208,9 +245,11 @@ def run_scenario(
             "climate_years": assumptions.climate_years,
             "engine": "APSIM Next Gen via apsimNGpy",
         },
+        commercial_estimate=commercial_estimate,
         notes=[
             "Yields are model estimates across climate years, framed as insight not "
             "prescription. An agronomist must interpret them.",
+            calibration_note,
             _localization_note(assumptions),
             (
                 "Overrides applied: " + "; ".join(applied)
@@ -381,7 +420,9 @@ def compare_scenarios(
                 (n for n in r.notes if n.lower().startswith("overrides applied")), ""
             )
             scenarios.append({
-                "label": label, "ok": True, "p10": d.p10, "p50": d.p50, "p90": d.p90,
+                "label": label, "ok": True,
+                "potential_p50": d.p50, "p10": d.p10, "p90": d.p90,
+                "commercial_p50": (r.commercial_estimate or {}).get("p50"),
                 "n_years": d.n_years, "applied": applied,
             })
         else:
@@ -390,10 +431,10 @@ def compare_scenarios(
         ok=any(s["ok"] for s in scenarios), crop=crop, location=location,
         scenarios=scenarios,
         notes=[
-            "Same crop/location/climate; only the listed options differ. Compare P50 AND "
-            "n_years (fewer years established = an establishment-risk signal).",
-            "Yields are model potential and run high vs commercial; compare RELATIVE "
-            "differences, not absolute levels.",
+            "Same crop/location/climate; only the listed options differ. Each row gives "
+            "potential_p50 (APSIM) and commercial_p50 (paddock-scale estimate); compare "
+            "those AND n_years (fewer years established = an establishment-risk signal).",
+            "Compare RELATIVE differences between variants, not absolute levels.",
         ],
     )
 

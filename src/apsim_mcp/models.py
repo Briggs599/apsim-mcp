@@ -102,6 +102,9 @@ class SimulationResult:
     provenance: dict[str, Any] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
     error: Optional[str] = None
+    # `distribution` is APSIM's water-limited POTENTIAL. commercial_estimate is a rough
+    # paddock-scale figure (potential × a yield-gap factor), reported alongside it.
+    commercial_estimate: Optional[dict[str, Any]] = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

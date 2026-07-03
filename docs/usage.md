@@ -54,10 +54,13 @@ Desktop/Code. Without `SILO_USERNAME` it still runs, but on the example's own cl
 - **`ok: false`**: the model could not run; the reason is given and NO yield is faked.
 
 ## 5. Reading it honestly (important for a fair manual comparison)
-- **Yields are POTENTIAL / trial-scale and run HIGH vs commercial paddocks** — the
-  example uses ~160 kg N and APSIM models no pest/disease/weed losses. Compare the
-  tool's numbers to **NVT trial / APSIM-potential** figures, not to a commercial
-  paddock average. Benchmarks + sources: [darling_downs_benchmarks.md](darling_downs_benchmarks.md).
+- **Two yield figures are reported.** `distribution` is APSIM's well-managed,
+  water-limited **potential**; `commercial_estimate` is a rough paddock-scale figure
+  (potential × 0.7, the published yield gap). For a grower, the **commercial estimate
+  is the closer one**; the potential is the ceiling. The default run applies a
+  realistic agronomic N rate (not the example's 160 kg) — override with
+  `options.fertiliser_kg_n_ha` or tune `options.commercial_factor`. Benchmarks +
+  sources: [darling_downs_benchmarks.md](darling_downs_benchmarks.md).
 - **Soil is a real DD Vertosol from the example, not your exact paddock** (APSoil
   nearest-profile is a pending upgrade).
 - **Chickpea** currently runs a 3-sowing-time factorial (flagged) — treat its
