@@ -416,6 +416,33 @@ def test_soil_resolution_read_from_model():
     assert "PAWC ~120 mm" in sr.series  # computed from the profile, not fabricated
 
 
+# --- defensive-path coverage (localization / read-back error handling) -----
+def test_read_initial_water_none_on_exception():
+    class Boom:
+        def inspect_model_parameters(self, *a, **k):
+            raise RuntimeError("engine unavailable")
+
+    assert apsim_tools._read_initial_water(Boom()) is None
+
+
+def test_localize_notes_caution_when_clock_align_fails(tmp_path):
+    met = tmp_path / "x.met"
+    met.write_text("[weather.met.weather]\n", encoding="utf-8")
+    climate = data_sources.ClimateResolution(
+        source="SILO", years="1980-2024", met_path=str(met), note=""
+    )
+
+    class ClockFails:
+        def replace_met_file(self, weather_file=None, **k):
+            pass  # met attaches fine
+
+        def inspect_model(self, *a, **k):
+            raise RuntimeError("no clock node")  # clock alignment fails
+
+    notes = apsim_tools._localize(ClockFails(), climate)
+    assert any("CAUTION" in n and "Clock" in n for n in notes)  # surfaced, not swallowed
+
+
 # --- frost-risk advisory (climate stat, non-APSIM) + scope pointers --------
 def test_frost_window_for_crop():
     from apsim_mcp import frost
@@ -536,3 +563,37 @@ def test_engine_sowing_window_override_applied():
     assert r.ok is True, r.error
     assert "sep" in (r.assumptions.sowing_window or "").lower()  # applied + read back
     assert any("sowing window" in n.lower() for n in r.notes)
+
+
+@pytest.mark.engine
+@pytest.mark.parametrize("crop", ["wheat", "chickpea"])
+def test_engine_golden_other_crops_real(crop):
+    """Wheat + chickpea run end-to-end against the real engine (sorghum is covered
+    by test_engine_golden_sorghum_real)."""
+    pytest.importorskip("apsimNGpy")
+    if not os.environ.get("APSIM_BIN_PATH"):
+        pytest.skip("set APSIM_BIN_PATH (+ APSIM_MCP_WORKDIR) to run the real engine")
+    cwd = os.getcwd()
+    try:
+        r = run_scenario(crop, "Darling Downs, QLD")
+    finally:
+        os.chdir(cwd)
+    assert r.ok is True, r.error
+    d = r.distribution
+    assert d is not None and d.p10 <= d.p50 <= d.p90
+    assert d.n_years >= 1 and d.unit == "t/ha"
+    assert 0 < d.p50 < 30  # sane t/ha magnitude (plumbing check, not agronomy)
+    assert r.assumptions is not None
+
+
+@pytest.mark.engine
+def test_engine_frost_risk_wheat_real():
+    """Frost advisory against real SILO climate (needs SILO_USERNAME + a .met fetch;
+    no APSIM engine required, but grouped as engine so it opts in explicitly)."""
+    if not os.environ.get("SILO_USERNAME"):
+        pytest.skip("set SILO_USERNAME (+ APSIM_MCP_WORKDIR) to fetch real climate")
+    r = apsim_tools.assess_frost_risk("wheat")
+    assert r.ok is True and r.applicable is True
+    assert r.n_years and r.n_years > 10
+    assert 0.0 <= r.p_frost_year <= 1.0
+    assert any("not an apsim" in n.lower() for n in r.notes)  # disclaimer always present
