@@ -66,8 +66,19 @@ def find_apsim_bin() -> Optional[str]:
 def ensure_engine() -> None:
     """Configure the engine before apsimNGpy is imported. chdir to the workdir so
     apsimNGpy's SCRATCH (`<cwd>/.scratch`, resolved at import) lands there and not in
-    the repo/cloud; point apsimNGpy at the APSIM bin (auto-detected if not set)."""
+    the repo/cloud; point apsimNGpy at the APSIM bin (auto-detected if not set); and
+    bound network reads so a stalled climate/soil fetch can't freeze a call forever."""
     import os
+    import socket
+
+    # Cap every socket read (NASA POWER climate + SoilGrids soil fetch inside apsimNGpy
+    # have no timeout of their own). Per-operation, so a slow-but-progressing download is
+    # fine; only a wedged read trips it -> the fetch raises -> we fail-closed with a note
+    # instead of hanging the user's tool call. Override via APSIM_MCP_NET_TIMEOUT (s).
+    try:
+        socket.setdefaulttimeout(float(os.environ.get("APSIM_MCP_NET_TIMEOUT", "90")))
+    except (TypeError, ValueError):
+        socket.setdefaulttimeout(90.0)
 
     os.chdir(workdir())
     bin_path = find_apsim_bin()

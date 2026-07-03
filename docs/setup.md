@@ -38,7 +38,7 @@ client — for Claude Desktop, add to `claude_desktop_config.json`:
   }
 }
 ```
-See [usage.md](usage.md) for how to drive the 5 tools and read the output honestly.
+See [usage.md](usage.md) for how to drive the 7 tools and read the output honestly.
 
 ## Secrets (env only — never commit)
 `.env` is gitignored. `SILO_USERNAME` is an email (not a secret). For the live eval

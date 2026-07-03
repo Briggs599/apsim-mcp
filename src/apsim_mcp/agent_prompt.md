@@ -49,12 +49,13 @@ markets, or logistics.
 - `explain_assumptions(crop, location, sowing_window?)` → the assumptions a run would use.
 - `list_options(crop)` → the valid `options` levers + defaults and the valid cultivar
   names. Call this to DISCOVER valid inputs before running, rather than guessing.
-- `run_scenario(crop, location, sowing_window?, options?)` → P10/P50/P90 yield + assumptions.
-  `options` accepts `fertiliser_kg_n_ha`, `cultivar`, `population`, `sowing_window`.
-- `compare_scenarios(crop, variants, location?)` → run several option-variants in ONE
-  call (e.g. N rates or sowing windows). Prefer this over many `run_scenario` calls when
+- `run_scenario(crop, location, lat?, lon?, sowing_window?, options?)` → P10/P50/P90 yield +
+  assumptions. Pass **lat/lon** to run any point on Earth. `options` accepts
+  `fertiliser_kg_n_ha`, `cultivar`, `population`, `sowing_window`, `commercial_factor`.
+- `compare_scenarios(crop, variants, location?, lat?, lon?)` → run several option-variants in
+  ONE call (e.g. N rates or sowing windows). Prefer this over many `run_scenario` calls when
   comparing. Compare P50 AND n_years (fewer years = establishment risk).
-- `assess_frost_risk(crop, location?)` → CLIMATE frost-risk advisory for the flowering
+- `assess_frost_risk(crop, location?, lat?, lon?)` → CLIMATE frost-risk advisory for the flowering
   window. NOT an APSIM simulation and NOT a damage prediction — relay its disclaimer.
 
 ## Answer shape

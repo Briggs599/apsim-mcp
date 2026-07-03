@@ -1,7 +1,8 @@
 # Using apsim-mcp correctly
 
 How to drive the tool to get good, honest answers — and how to read what comes back.
-Region is fixed to the **Darling Downs, QLD**; crops are **sorghum, wheat, chickpea**.
+Runs **any point on Earth** (pass `lat`/`lon`); the **Darling Downs, QLD** is the
+default + the one fully-curated region. Crops are **sorghum, wheat, chickpea**.
 
 ## 1. Setup (once)
 The engine + climate need environment configuration. Keep all engine I/O OFF a
@@ -13,12 +14,12 @@ export APSIM_MCP_WORKDIR=D:/agr/runs                    # a LOCAL (non-synced) d
 export SILO_USERNAME=you@example.com                    # any email; enables real climate
 # (SILO needs no password/key beyond the email; the tool uses the free DataDrill tier)
 ```
-Serve the 5 tools over MCP: `pip install -e ".[engine,serve]"` then run the
+Serve the 7 tools over MCP: `pip install -e ".[engine,serve]"` then run the
 `apsim-mcp` entry point (or `python -m apsim_mcp.server`) and connect it in Claude
 Desktop/Code. Without `SILO_USERNAME` it still runs, but on the example's own climate
 (a note says so). First run per point fetches + caches the SILO `.met` (~10 s).
 
-## 2. The 5 tools — when to use each
+## 2. The 7 tools — when to use each
 | Ask about… | Tool | Notes |
 |---|---|---|
 | "Can APSIM answer this?" / anything off-topic | `check_answerability` | Returns in/out/mixed and points out-of-scope asks to a specialist. |

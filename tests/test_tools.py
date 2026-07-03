@@ -391,6 +391,62 @@ def test_run_scenario_global_point_localizes_soil_and_flags(monkeypatch):
     assert any("SoilGrids" in n for n in r.notes)
 
 
+# --- readiness: input validation, humane errors, establishment honesty -----
+def test_run_scenario_rejects_out_of_range_latlon():
+    r = run_scenario("wheat", lat=999.0, lon=0.0)
+    assert r.ok is False and "latitude" in (r.error or "").lower()
+    assert r.distribution is None  # nothing fabricated
+
+
+def test_run_scenario_rejects_half_specified_latlon():
+    """lat without lon (or vice versa) is rejected, not silently sent to a NaN fetch."""
+    r = run_scenario("wheat", lat=33.6)  # lon missing
+    assert r.ok is False and "both" in (r.error or "").lower()
+
+
+def test_compare_scenarios_rejects_invalid_latlon():
+    r = apsim_tools.compare_scenarios("wheat", [{"options": {}}], lat=10.0, lon=999.0)
+    assert r.ok is False and "longitude" in (r.error or "").lower()
+
+
+def test_humanize_engine_error_soilgrids_inconsistency():
+    raw = ("SimulationException: Please check your soil physical node. The rock content, "
+           "bulk density and/or saturated water content are inconsistent")
+    msg = apsim_tools._humanize_engine_error(raw)
+    assert "SoilGrids" in msg and "nearby" in msg  # actionable, not the raw .NET dump
+    assert "SimulationException" not in msg
+
+
+def test_humanize_engine_error_passthrough():
+    assert "boom" in apsim_tools._humanize_engine_error("RuntimeError: boom")
+
+
+def test_available_climate_years_parses_span():
+    from apsim_mcp.data_sources import ClimateResolution
+    c = ClimateResolution("NASA POWER", "1984-2024", "m", "n", kind="nasa")
+    assert apsim_tools._available_climate_years(c) == 41
+    assert apsim_tools._available_climate_years(None) is None
+
+
+def test_low_establishment_caution_fires_and_is_actionable():
+    """A crop that harvests in far fewer years than available (e.g. wrong-season sowing at
+    a high latitude) is flagged with an actionable caution, not left as a silent near-zero."""
+    from apsim_mcp.data_sources import ClimateResolution
+    dist = summarize_distribution([0.03, 0.04, 0.05])  # n_years = 3
+    climate = ClimateResolution("NASA POWER", "1984-2024", "m", "n", kind="nasa")  # 41 yr
+    notes = apsim_tools._year_coverage_notes(None, dist, climate)
+    joined = " ".join(notes)
+    assert "only 3 of" in joined and "SOWING WINDOW" in joined
+
+
+def test_low_establishment_caution_silent_when_coverage_good():
+    from apsim_mcp.data_sources import ClimateResolution
+    dist = summarize_distribution([2.0] * 38)  # 38 of ~41 -> healthy establishment
+    climate = ClimateResolution("NASA POWER", "1984-2024", "m", "n", kind="nasa")
+    assert not any("failed to establish" in n for n in
+                   apsim_tools._year_coverage_notes(None, dist, climate))
+
+
 def test_run_scenario_darling_downs_keeps_example_soil(monkeypatch):
     """No lat/lon -> the curated Darling Downs profile: no SoilGrids swap."""
     _wire_fake(monkeypatch, {}, [3.0] * 10)
@@ -750,7 +806,7 @@ def test_compare_scenarios_guards():
 def test_contract_thin_surface_and_no_hardcoded_secrets():
     import apsim_mcp
 
-    # Thin surface: exactly the four intended tools, no engine internals leaked.
+    # Thin surface: exactly the seven intended tools, no engine internals leaked.
     assert set(apsim_mcp.__all__) == {
         "check_answerability", "list_capabilities",
         "explain_assumptions", "run_scenario",
