@@ -48,10 +48,15 @@ def build_server() -> Any:
     def explain_assumptions(
         crop: str,
         location: str = "Darling Downs, QLD",
+        lat: Optional[float] = None,
+        lon: Optional[float] = None,
         sowing_window: Optional[str] = None,
     ) -> dict:
-        """Surface the assumptions a run would use, without running."""
-        return apsim_tools.explain_assumptions(crop, location, sowing_window).to_dict()
+        """Surface the assumptions a run would use, without running. Pass lat/lon for a
+        specific point (a non-Darling-Downs location without lat/lon is flagged)."""
+        return apsim_tools.explain_assumptions(
+            crop, location, lat=lat, lon=lon, sowing_window=sowing_window
+        ).to_dict()
 
     @mcp.tool()
     def run_scenario(

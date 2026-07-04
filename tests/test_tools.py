@@ -391,6 +391,84 @@ def test_run_scenario_global_point_localizes_soil_and_flags(monkeypatch):
     assert any("SoilGrids" in n for n in r.notes)
 
 
+# --- panel fixes: scope keywords, crop-aware caution, soil label, explain ----
+def test_scope_refuses_fungicide_pesticide_insecticide():
+    """The documented safety example ('spray fungicide') and chemical-control words must
+    refuse, not return 'unclear' (panel: the hand_validation example didn't reproduce)."""
+    for q in ["Should I spray fungicide on my chickpea?",
+              "What pesticide should I use for pod borer?",
+              "which insecticide for my sorghum midge?"]:
+        assert check_answerability(q).verdict == "out_of_model", q
+
+
+def test_establishment_caution_is_crop_aware():
+    """A southern-hemisphere SUMMER crop must NOT get the wheat winter-kill/spring text
+    (panel P1: sorghum wrongly got 'cold-winter regions grow SPRING-sown cereals')."""
+    from apsim_mcp.data_sources import ClimateResolution
+    climate = ClimateResolution("NASA POWER", "1984-2024", "m", "n", kind="nasa")
+    dist = summarize_distribution([0.03, 0.04, 0.05])  # 3/41 -> severe band
+    wheat = " ".join(apsim_tools._year_coverage_notes(None, dist, climate, "wheat"))
+    sorg = " ".join(apsim_tools._year_coverage_notes(None, dist, climate, "sorghum"))
+    assert "SPRING" in wheat  # wheat keeps the winter-kill hint
+    assert "SPRING" not in sorg and "winter-kill" not in sorg  # summer crop does not
+    assert "only 3 of" in sorg  # but still flags the establishment failure
+
+
+def test_establishment_moderate_band_warns_survivorship():
+    """The 50-70% band (panel P2's gap) now warns that P10 covers only survivor years."""
+    from apsim_mcp.data_sources import ClimateResolution
+    climate = ClimateResolution("NASA POWER", "1984-2024", "m", "n", kind="nasa")  # 41 yr
+    notes = " ".join(apsim_tools._year_coverage_notes(
+        None, summarize_distribution([2.0] * 22), climate, "wheat"))  # 22/41 ~ 54%
+    assert "22 of ~41" in notes and "understate" in notes.lower()
+
+
+def test_soil_label_localized_ignores_stale_node_name():
+    """A localized (SoilGrids) run must NOT report the example's stale node name (panel
+    P1: 'HRS' shown 2,500 km away); it labels by true provenance."""
+    class M:
+        def inspect_model(self, mt, fullpath=True):
+            return ["HRS"]  # stale example node name, not renamed by get_soil_from_web
+
+        def inspect_model_parameters(self, mt, name):
+            return {"Parameters": {"DUL": [0.4], "LL15": [0.2], "Thickness": [300]}}
+
+    sr = apsim_tools._soil_resolution_from_model(M(), localized=True)
+    assert "HRS" not in sr.series and "SoilGrids" in sr.series
+
+
+def test_soil_label_generic_name_gets_descriptive_label():
+    """The bare generic 'Soil' node (panel P4: wheat example) gets a descriptive label."""
+    class M:
+        def inspect_model(self, mt, fullpath=True):
+            return ["Soil"]
+
+        def inspect_model_parameters(self, mt, name):
+            return {"Parameters": {"DUL": [0.4], "LL15": [0.2], "Thickness": [300]}}
+
+    sr = apsim_tools._soil_resolution_from_model(M(), localized=False)
+    assert sr.series.strip().lower() != "soil" and "example profile" in sr.series.lower()
+
+
+def _fake_nasa(*a, **k):
+    return data_sources.ClimateResolution("NASA POWER (global, daily)", "1984-2024", "", "n",
+                                          kind="nasa")
+
+
+def test_explain_assumptions_flags_non_dd_location_without_latlon(monkeypatch):
+    """panel P4: 'what would Iowa assume?' must NOT silently return Darling Downs data."""
+    monkeypatch.setattr(data_sources, "resolve_climate", _fake_nasa)
+    r = explain_assumptions("wheat", location="Iowa")
+    assert any("iowa" in n.lower() and "not" in n.lower() for n in r.notes)
+
+
+def test_explain_assumptions_with_latlon_notes_global_sources(monkeypatch):
+    monkeypatch.setattr(data_sources, "resolve_climate", _fake_nasa)
+    r = explain_assumptions("wheat", location="Iowa", lat=42.06, lon=-93.88)
+    j = " ".join(r.notes)
+    assert "NASA POWER" in j and "SoilGrids" in j and "localized" in j.lower()
+
+
 # --- readiness: input validation, humane errors, establishment honesty -----
 def test_run_scenario_rejects_out_of_range_latlon():
     r = run_scenario("wheat", lat=999.0, lon=0.0)
