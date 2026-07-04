@@ -108,7 +108,14 @@ def soil_resolution_from_model(
     if not series:
         return None
     pawc = rb.get("pawc_mm")
+    pawc_str = f" (PAWC ~{pawc} mm)" if pawc else ""
+    # The node NAME is unreliable: get_soil_from_web does not rename it, so a localized
+    # SoilGrids soil keeps the example's stale name (e.g. sorghum's "HRS"), and the wheat
+    # example's node is just the generic "Soil". Label by TRUE provenance instead of the
+    # stale/blank node name, so we never report "HRS" for a profile 2,500 km from it.
+    generic = str(series).strip().lower() in ("", "soil")
     if localized:
+        label = f"SoilGrids/ISRIC global profile{pawc_str}"
         source = "SoilGrids/ISRIC global soil model (this point)"
         note = (
             "Soil for this point from the SoilGrids global model (read back from the "
@@ -116,6 +123,8 @@ def soil_resolution_from_model(
             "locally characterised profile - confirm against local soil data."
         )
     else:
+        label = (f"characterised APSIM example profile{pawc_str}" if generic
+                 else f"{series}{pawc_str}")
         source = "APSIM example profile (characterised Australian Vertosol)"
         note = (
             "Real characterised profile shipped with the example (reasonable for the "
@@ -123,7 +132,7 @@ def soil_resolution_from_model(
             "paddock - that proximity selection is the upgrade."
         )
     return ds.SoilResolution(
-        series=series + (f" (PAWC ~{pawc} mm)" if pawc else ""),
+        series=label,
         source=source,
         distance_km=None,
         note=note,

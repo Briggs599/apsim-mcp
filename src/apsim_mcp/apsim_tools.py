@@ -143,11 +143,15 @@ def list_capabilities() -> Capabilities:
 def explain_assumptions(
     crop: str,
     location: str = "Darling Downs, QLD",
+    lat: Optional[float] = None,
+    lon: Optional[float] = None,
     sowing_window: Optional[str] = None,
 ) -> RunContext:
     """Surface the assumptions a run WOULD use (soil source & proximity, climate
     source & years, initial soil water & nitrogen, cultivar, sowing window) without
-    running the model."""
+    running the model. Pass lat/lon to describe a specific point (else the curated
+    Darling Downs); a non-Darling-Downs `location` WITHOUT lat/lon is flagged, not
+    silently answered with Darling Downs data."""
     crop_l = crop.lower().strip()
     notes: list[str] = []
     if crop_l not in SUPPORTED_CROPS:
@@ -155,14 +159,42 @@ def explain_assumptions(
             f"Crop '{crop}' is not supported (supported: "
             f"{', '.join(sorted(SUPPORTED_CROPS))})."
         )
+    latlon_err = _validate_latlon(lat, lon)
+    if latlon_err:
+        notes.append(f"Invalid location: {latlon_err}; describing the Darling Downs instead.")
+        lat = lon = None
+    curated = lat is None and lon is None
+    eff_lat, eff_lon = ds.DARLING_DOWNS_LATLON if curated else (lat, lon)
+    # Off the Darling Downs, the sowing window is auto-set for the hemisphere (as a run
+    # would); surface that here too instead of the southern-hemisphere default.
+    if sowing_window is None and not curated:
+        sowing_window = sowing_window_for(crop_l, eff_lat)
     soil = ds.resolve_soil()
-    climate = ds.resolve_climate()
+    try:
+        climate = ds.resolve_climate(eff_lat, eff_lon)
+    except Exception as e:  # metadata-only resolve; never block the explanation
+        climate = None
+        notes.append(f"(climate source could not be resolved: {type(e).__name__})")
     assumptions = build_assumptions(crop, soil, climate, sowing_window=sowing_window)
-    notes.append(
-        "These are the assumptions a run would use, matching the shipped APSIM "
-        "example's management; an agronomist should confirm cultivar, sowing window, "
-        "fertiliser, and initial soil water/N for the Darling Downs."
-    )
+    if curated:
+        if location and "darling downs" not in location.lower():
+            notes.append(
+                f"No lat/lon was given, so these assumptions describe the curated Darling "
+                f"Downs - NOT '{location}'. Pass lat/lon to describe that specific point."
+            )
+        notes.append(
+            "These are the assumptions a run would use, matching the shipped APSIM "
+            "example's management; an agronomist should confirm cultivar, sowing window, "
+            "fertiliser, and initial soil water/N for the Darling Downs."
+        )
+    else:
+        src = getattr(climate, "source", "NASA POWER") if climate else "NASA POWER"
+        notes.append(
+            f"For lat {eff_lat}, lon {eff_lon}: climate would be {src}; soil would be a "
+            f"SoilGrids/ISRIC profile fetched at run time (shown here as the placeholder); "
+            f"sowing auto-set to '{sowing_window}' for the hemisphere. Cultivar, N and the "
+            "calibration are Darling-Downs-derived and NOT localized to this point."
+        )
     return RunContext(crop=crop, location=location, assumptions=assumptions, notes=notes)
 
 
@@ -345,7 +377,7 @@ def run_scenario(
             ),
         ]
         + ([f"Overrides NOT applied: {'; '.join(skipped)}"] if skipped else [])
-        + _year_coverage_notes(results, distribution, climate),
+        + _year_coverage_notes(results, distribution, climate, crop_l),
     )
 
 
@@ -594,10 +626,13 @@ def _available_climate_years(climate: Any) -> Optional[int]:
     return None
 
 
-def _year_coverage_notes(results: Any, distribution: Any, climate: Any = None) -> list[str]:
+def _year_coverage_notes(
+    results: Any, distribution: Any, climate: Any = None, crop: str = ""
+) -> list[str]:
     """Flag when the row count is NOT a clean set of independent climate years (a
     factorial), when the climate-year count can't be verified, or when the crop reached
-    harvest in far fewer years than were available (an establishment/season problem)."""
+    harvest in fewer years than were available (an establishment/season problem, which
+    also means the reported deciles cover only the survivor years)."""
     notes: list[str] = []
     years = _distinct_years(results)
     if years is not None:
@@ -618,18 +653,34 @@ def _year_coverage_notes(results: Any, distribution: Any, climate: Any = None) -
             "Note: distinct climate years could not be verified (no date column in the "
             "results), so the factorial-vs-clean-series check was skipped."
         )
-    # Low establishment: far fewer harvested years than were available usually means the
-    # crop failed to establish or mature in most years - the single most useful honesty
-    # signal for a bare global run (a wrong-season or water-limited default).
+    # Establishment / survivorship. Harvested years below the available record means the
+    # crop failed to establish or mature in the rest - AND the reported deciles cover only
+    # the survivor years, so the low percentiles understate true downside. Two bands so we
+    # catch the middle (~50-70%) too, where a naive P10 looks safe but isn't. Crop-aware:
+    # the winter-kill/spring hint is wheat-specific, not applied to summer crops.
     avail = _available_climate_years(climate)
     n = distribution.n_years
-    if avail and n < 0.5 * avail and n < avail - 2 and (years is None or years >= n):
-        notes.append(
-            f"CAUTION: the crop reached harvest in only {n} of ~{avail} available climate "
-            "years - it failed to establish or mature in most. Likely causes: the SOWING "
-            "WINDOW does not suit this location (cold-winter regions grow SPRING-sown, not "
-            "autumn-sown, cereals), or the crop is badly water-limited here (APSIM runs "
-            "RAINFED - irrigated systems yield far more). Set options.sowing_window for the "
-            "local season and treat this yield as low-confidence."
-        )
+    if avail and (years is None or years >= n):
+        rate = n / avail
+        if rate < 0.5 and n < avail - 2:
+            hint = (
+                " In cold-winter regions autumn-sown wheat can winter-kill - try a SPRING "
+                "sowing_window." if crop.lower().strip() == "wheat" else ""
+            )
+            notes.append(
+                f"CAUTION: the crop reached harvest in only {n} of ~{avail} available "
+                "climate years - it failed to establish or mature in most. Likely causes: "
+                "the SOWING WINDOW does not suit this location/season, or the crop is badly "
+                "water-limited here (APSIM runs RAINFED - irrigated systems yield far "
+                f"more).{hint} The reported deciles cover ONLY the years that established, "
+                "so the low percentiles UNDERSTATE the true downside. Set "
+                "options.sowing_window for the local season; treat this yield as low-confidence."
+            )
+        elif rate < 0.7:
+            notes.append(
+                f"NOTE: the crop established in only {n} of ~{avail} climate years "
+                f"(~{round(rate * 100)}%); the distribution covers only harvested years, so "
+                "the low percentiles (P10) understate downside from establishment failures. "
+                "Check that the sowing window suits this location's season."
+            )
     return notes

@@ -16,8 +16,9 @@ export SILO_USERNAME=you@example.com                    # any email; enables rea
 ```
 Serve the 7 tools over MCP: `pip install -e ".[engine,serve]"` then run the
 `apsim-mcp` entry point (or `python -m apsim_mcp.server`) and connect it in Claude
-Desktop/Code. Without `SILO_USERNAME` it still runs, but on the example's own climate
-(a note says so). First run per point fetches + caches the SILO `.met` (~10 s).
+Desktop/Code. Without `SILO_USERNAME` a Darling Downs run falls back to **NASA POWER**
+climate for the point (not SILO) — the tails and year count shift slightly, and a note
+says which source was used. First SILO run per point fetches + caches the `.met` (~10 s).
 
 ## 2. The 7 tools — when to use each
 | Ask about… | Tool | Notes |
