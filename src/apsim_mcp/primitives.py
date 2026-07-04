@@ -1,0 +1,464 @@
+"""The general "APSIM over MCP" primitive tool layer.
+
+These tool bodies expose apsimNGpy's generic model operations over a stateful
+:mod:`session`, so an LLM can drive ANY model / node / output — the workflow
+``list_examples -> open_model -> describe_model -> inspect_node -> edit_node ->
+add_output -> run_model -> read_output -> close_model``. They are domain-neutral
+(no grain/yield assumptions) and carry the universal honesty features:
+
+* **fail-closed** — every path returns an ``ok=False`` shape with a reason and
+  fabricates nothing (a missing session, a bad edit, an engine error, an empty run);
+* **provenance** — every run/read reports the model source, engine, and the exact
+  edit log applied to the shipped file (the general form of "report what ran");
+* **bounded output** — ``run_model`` returns only a table *manifest*; ``read_output``
+  summarises by default and discloses everything it elides.
+
+Engine calls route through :mod:`engine` (monkeypatchable in the pure test suite);
+apsimNGpy is never imported here.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Optional
+
+from . import engine, summary
+from .models import (
+    EditResult,
+    ExampleList,
+    ModelSummary,
+    NodeInfo,
+    OutputPage,
+    Provenance,
+    RunManifest,
+)
+from .session import REGISTRY
+
+_ROW_CAP = 1000  # hard server-side ceiling on rows returned in one read_output page
+
+
+# ---------------------------------------------------------------------------
+# small helpers
+# ---------------------------------------------------------------------------
+def _json_safe(v: Any) -> Any:
+    """Coerce a pandas/numpy scalar to a JSON-safe value; NaN -> None."""
+    if v is None or isinstance(v, (str, bool, int)):
+        return v
+    if isinstance(v, float):
+        return None if v != v else v  # NaN
+    if hasattr(v, "item"):  # numpy / pandas scalar
+        try:
+            return _json_safe(v.item())
+        except Exception:
+            pass
+    return str(v)
+
+
+def _json_safe_deep(obj: Any) -> Any:
+    if isinstance(obj, dict):
+        return {str(k): _json_safe_deep(x) for k, x in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_json_safe_deep(x) for x in obj]
+    return _json_safe(obj)
+
+
+def _engine_label() -> str:
+    try:
+        from apsimNGpy.config import apsim_version  # lazy: only when serving
+
+        return f"APSIM Next Gen {apsim_version()} via apsimNGpy"
+    except Exception:
+        return "APSIM Next Gen via apsimNGpy"
+
+
+def _provenance(sess: Any) -> dict[str, Any]:
+    return Provenance(
+        model_source=sess.source,
+        engine=_engine_label(),
+        edits=list(sess.edits),
+        notes=[
+            "Provenance = the shipped model plus every edit listed; outputs are model "
+            "estimates to validate against local data."
+        ],
+    ).to_dict()
+
+
+def _get_session(session_id: str) -> tuple[Optional[Any], Optional[str]]:
+    if not session_id:
+        return None, "session_id is required — call open_model first."
+    sess = REGISTRY.get(session_id)
+    if sess is None:
+        return None, (
+            f"Unknown or expired session '{session_id}'. Sessions expire when idle; "
+            "call open_model again (and re-apply edits) to get a fresh session."
+        )
+    return sess, None
+
+
+def _validate_upload_path(path: str) -> tuple[bool, str]:
+    """Sandbox a user-supplied .apsimx path: must exist, be a .apsimx file, and — if
+    APSIM_MCP_UPLOAD_DIR is set — resolve INSIDE that directory (no path traversal)."""
+    import os
+
+    p = os.path.abspath(os.path.expanduser(path))
+    if not p.lower().endswith(".apsimx"):
+        return False, "source must be a path to a .apsimx file"
+    if not os.path.isfile(p):
+        return False, f"no such .apsimx file: {p}"
+    allowed = os.environ.get("APSIM_MCP_UPLOAD_DIR")
+    if allowed:
+        allowed_abs = os.path.abspath(os.path.expanduser(allowed))
+        try:
+            inside = os.path.commonpath([p, allowed_abs]) == allowed_abs
+        except ValueError:  # different drives on Windows
+            inside = False
+        if not inside:
+            return False, f"path is outside the allowed uploads dir ({allowed})"
+    return True, p
+
+
+def _model_summary(sess: Any, d: dict[str, Any], notes: Optional[list[str]] = None) -> ModelSummary:
+    return ModelSummary(
+        ok=True,
+        session_id=sess.id,
+        source=sess.source,
+        simulations=d.get("simulations", []),
+        node_paths=d.get("node_paths", []),
+        reports=_json_safe_deep(d.get("reports", [])),
+        plants=d.get("plants", []),
+        weather={"nodes": d["weather"]} if d.get("weather") else None,
+        soil={"nodes": d["soils"]} if d.get("soils") else None,
+        notes=notes or [],
+    )
+
+
+def _load_error(e: Exception) -> str:
+    # ensure_engine raises a RuntimeError whose message is already actionable; other
+    # exceptions (bad example name / corrupt file) surface with their type.
+    if isinstance(e, RuntimeError):
+        return str(e)
+    return f"{type(e).__name__}: {e}"[:400]
+
+
+# ---------------------------------------------------------------------------
+# primitive tools
+# ---------------------------------------------------------------------------
+def list_examples(filter: Optional[str] = None) -> ExampleList:
+    """Enumerate the bundled APSIM example models (starting points beyond grain crops:
+    pastures, trees, soil-only, other crops). Optional case-insensitive name filter."""
+    try:
+        ex = engine.list_examples()
+    except Exception as e:
+        return ExampleList(ok=False, error=f"could not list examples: {type(e).__name__}: {e}"[:200])
+    if filter:
+        fl = str(filter).lower()
+        ex = [e for e in ex if fl in e["name"].lower()]
+    return ExampleList(
+        ok=True, examples=ex,
+        notes=[f"{len(ex)} example model(s). open_model(source=<name>, source_type='example')."],
+    )
+
+
+def open_model(source: str, source_type: str = "example") -> ModelSummary:
+    """Load a model into a new session and return its structure. ``source_type`` is
+    'example' (a bundled short name like 'Maize') or 'path' (a .apsimx on disk)."""
+    if source_type not in ("example", "path"):
+        return ModelSummary(ok=False, session_id=None, source=source,
+                            error="source_type must be 'example' or 'path'")
+    if source_type == "path":
+        ok, resolved = _validate_upload_path(source)
+        if not ok:
+            return ModelSummary(ok=False, session_id=None, source=source, error=resolved)
+        source = resolved
+    try:
+        model, scratch = engine.load_model(source, source_type)
+    except Exception as e:
+        return ModelSummary(ok=False, session_id=None, source=source, error=_load_error(e))
+    sess = REGISTRY.open(model, source, scratch)
+    d = engine.describe_model(model)
+    return _model_summary(sess, d, notes=[
+        "Loaded. Inspect a node with inspect_node, change it with edit_node, add outputs "
+        "with add_output, then run_model and read_output. Session expires when idle."
+    ])
+
+
+def describe_model(session_id: str) -> ModelSummary:
+    """Re-describe an open session's model (node paths, simulations, plants, reports +
+    their current variables, weather/soil) — the LLM's map before editing."""
+    sess, err = _get_session(session_id)
+    if err:
+        return ModelSummary(ok=False, session_id=session_id, source="", error=err)
+    return _model_summary(sess, engine.describe_model(sess.model))
+
+
+def inspect_node(session_id: str, node_path: str) -> NodeInfo:
+    """Read one node's editable parameters + current values, addressed by its APSIM path
+    (from describe_model's node_paths). So the LLM edits real properties, never guesses."""
+    sess, err = _get_session(session_id)
+    if err:
+        return NodeInfo(ok=False, session_id=session_id, node_path=node_path, error=err)
+    params = engine.inspect_params_by_path(sess.model, node_path)
+    if not params:
+        return NodeInfo(
+            ok=False, session_id=session_id, node_path=node_path,
+            error="node not found or has no inspectable parameters; use describe_model "
+            "for the valid node_paths.",
+        )
+    p = params.get("Parameters", params) if isinstance(params, dict) else {"value": params}
+    return NodeInfo(
+        ok=True, session_id=session_id, node_path=node_path,
+        parameters=_json_safe_deep(p),
+    )
+
+
+def edit_node(session_id: str, node_path: str, changes: dict[str, Any]) -> EditResult:
+    """Set arbitrary properties on a node (any manager param, soil layer array, clock,
+    weather, report). Records old->new to the session edit log. APSIM validates physical
+    consistency at RUN time, so an inconsistent edit fails-closed later in run_model."""
+    sess, err = _get_session(session_id)
+    if err:
+        return EditResult(ok=False, session_id=session_id, error=err)
+    if not isinstance(changes, dict) or not changes:
+        return EditResult(ok=False, session_id=session_id,
+                          error="changes must be a non-empty object of {property: value}.")
+    before = engine.inspect_params_by_path(sess.model, node_path)
+    bparams = before.get("Parameters", before) if isinstance(before, dict) else {}
+    try:
+        engine.edit_by_path(sess.model, node_path, changes)
+    except Exception as e:
+        return EditResult(
+            ok=False, session_id=session_id,
+            error=f"edit failed ({type(e).__name__}: {e}); node type may not be editable "
+            "by path, or a property/value is invalid."[:300],
+            notes=["No change was applied."],
+        )
+    applied: list[dict[str, Any]] = []
+    for k, v in changes.items():
+        entry: dict[str, Any] = {"target": node_path, "property": k, "to": _json_safe(v)}
+        if isinstance(bparams, dict) and k in bparams:
+            entry["from"] = _json_safe(bparams[k])
+        applied.append(entry)
+        sess.log_edit(node_path, {"property": k, "from": entry.get("from"), "to": entry["to"]})
+    return EditResult(
+        ok=True, session_id=session_id, applied=applied,
+        notes=["Edit recorded. APSIM checks physical consistency at run time, not now — "
+               "run_model will fail-closed with the engine's reason if it's inconsistent."],
+    )
+
+
+def add_output(
+    session_id: str, variables: Any, report_name: str = "Report",
+    events: Optional[list[str]] = None,
+) -> EditResult:
+    """Add report variables (any APSIM reporting expression, e.g.
+    '[Soil].SoilWater.Drainage as drainage') so a run produces the outputs you want —
+    daily series, per-layer soil, anything — not just the model's shipped columns."""
+    sess, err = _get_session(session_id)
+    if err:
+        return EditResult(ok=False, session_id=session_id, error=err)
+    if isinstance(variables, str):
+        variables = [variables]
+    if not isinstance(variables, list) or not variables:
+        return EditResult(ok=False, session_id=session_id,
+                          error="variables must be a non-empty list of APSIM report expressions.")
+    try:
+        engine.add_report_vars(sess.model, variables, report_name=report_name, events=events)
+    except Exception as e:
+        return EditResult(ok=False, session_id=session_id,
+                          error=f"add_output failed ({type(e).__name__}: {e})."[:300])
+    sess.log_edit(report_name, {"added_variables": list(variables), "events": events})
+    return EditResult(
+        ok=True, session_id=session_id,
+        applied=[{"target": report_name, "added": v} for v in variables],
+        notes=["Added. run_model then read_output. A variable path that doesn't resolve "
+               "yields an empty/missing column rather than an error."],
+    )
+
+
+def _table_manifest(model: Any, fallback_frame: Any) -> list[dict[str, Any]]:
+    tables: list[dict[str, Any]] = []
+    for name in engine.result_tables(model):
+        try:
+            f = engine.results_frame(model, name)
+        except Exception:
+            f = None
+        if f is not None and hasattr(f, "columns"):
+            tables.append({"name": name, "n_rows": int(len(f)),
+                           "columns": [str(c) for c in f.columns]})
+    if not tables and fallback_frame is not None and hasattr(fallback_frame, "columns"):
+        tables.append({"name": "Report", "n_rows": int(len(fallback_frame)),
+                       "columns": [str(c) for c in fallback_frame.columns]})
+    return tables
+
+
+def run_model(session_id: str) -> RunManifest:
+    """Run the loaded model. Returns ONLY a manifest of the result tables (names, row
+    counts, columns) — never the data. Pull data deliberately with read_output. Runs are
+    serialised per session. Fail-closed: an engine error returns ok=False with the reason."""
+    sess, err = _get_session(session_id)
+    if err:
+        return RunManifest(ok=False, session_id=session_id, run_id=None, status="failed", error=err)
+    with sess.run_lock:
+        try:
+            frame = engine.run_model(sess.model)
+        except Exception as e:
+            return RunManifest(
+                ok=False, session_id=session_id, run_id=None, status="failed",
+                error=f"APSIM run failed: {type(e).__name__}: {e}"[:400],
+                provenance=_provenance(sess),
+                notes=["No results were produced; nothing is fabricated. If you just edited "
+                       "a soil/clock/manager value, the engine may have rejected it as "
+                       "physically inconsistent — see the error."],
+            )
+        sess.n_runs += 1
+        run_id = f"{sess.id}-run{sess.n_runs}"
+        sess.last_run_id = run_id
+    tables = _table_manifest(sess.model, frame)
+    return RunManifest(
+        ok=True, session_id=session_id, run_id=run_id, status="ok", tables=tables,
+        provenance=_provenance(sess),
+        notes=["Only the table manifest is returned. Read data with "
+               "read_output(session_id, table=..., mode='summary'|'rows'|'timeseries'|'aggregate')."],
+    )
+
+
+def read_output(
+    session_id: str,
+    table: str = "Report",
+    select: Optional[list[str]] = None,
+    mode: str = "summary",
+    group_by: Optional[list[str]] = None,
+    agg: Optional[dict[str, str]] = None,
+    resample: str = "none",
+    limit: int = 200,
+    offset: int = 0,
+    round_to: int = 4,
+) -> OutputPage:
+    """Read results from the last run — summarise-by-default + opt-in detail, bounded and
+    honest about anything elided. ``mode``: 'summary' (per-column stats over ALL rows,
+    the default), 'rows' (raw rows, paginated), 'timeseries' (resampled by a date column),
+    'aggregate' (group_by + agg). ``select`` chooses columns; None returns all."""
+    sess, err = _get_session(session_id)
+    if err:
+        return OutputPage(ok=False, table=table, mode=mode, error=err)
+    if sess.last_run_id is None:
+        return OutputPage(ok=False, table=table, mode=mode,
+                          error="no results yet — call run_model first.")
+    try:
+        frame = engine.results_frame(sess.model, table)
+    except Exception as e:
+        return OutputPage(ok=False, table=table, mode=mode,
+                          error=f"could not read table '{table}' ({type(e).__name__}: {e}).")
+    if frame is None or not hasattr(frame, "columns"):
+        return OutputPage(ok=False, table=table, mode=mode,
+                          error=f"table '{table}' has no data (check run_model's manifest for table names).")
+
+    all_cols = [str(c) for c in frame.columns]
+    if select:
+        sel = [c for c in select if c in all_cols]
+        missing = [c for c in select if c not in all_cols]
+    else:
+        sel, missing = all_cols, []
+    omitted_cols = [c for c in all_cols if c not in sel]
+    n_total = int(len(frame))
+    lim = max(1, min(int(limit), _ROW_CAP))
+    off = max(0, int(offset))
+    columns_meta = [{"name": c, "dtype": str(frame[c].dtype)} for c in sel]
+    notes: list[str] = []
+    if missing:
+        notes.append(f"requested columns not in the table (ignored): {missing}")
+
+    # --- summary (default): per-column stats over ALL rows, no truncation of data ---
+    if mode == "summary":
+        summ = [summary.column_stats(c, frame[c].tolist(), round_to=round_to).to_dict() for c in sel]
+        return OutputPage(
+            ok=True, table=table, mode="summary", columns=columns_meta, summary=summ,
+            n_total_rows=n_total, n_returned=n_total, offset=0, has_more=False,
+            elided={"columns_omitted": omitted_cols, "rows_omitted": 0,
+                    "reason": "none — summary covers every row" if not omitted_cols
+                    else "unselected columns omitted from the summary"},
+            provenance=_provenance(sess),
+            notes=notes + ["Per-column summary over all rows. Use mode='rows'/'timeseries' "
+                           "for the underlying values."],
+        )
+
+    # --- aggregate: server-side group_by + agg ---
+    if mode == "aggregate":
+        if not group_by or not agg:
+            return OutputPage(ok=False, table=table, mode=mode,
+                              error="aggregate mode needs group_by (list) and agg ({column: func}).")
+        gb = [c for c in group_by if c in all_cols]
+        aggd = {c: f for c, f in agg.items() if c in all_cols}
+        if not gb or not aggd:
+            return OutputPage(ok=False, table=table, mode=mode,
+                              error="group_by / agg reference columns not present in the table.")
+        try:
+            grouped = frame.groupby(gb).agg(aggd).reset_index()
+        except Exception as e:
+            return OutputPage(ok=False, table=table, mode=mode,
+                              error=f"aggregate failed ({type(e).__name__}: {e}).")
+        return _page_from_frame(grouped, "aggregate", off, lim, sess,
+                                notes + [f"grouped by {gb}; agg {aggd}"], omitted_cols=[])
+
+    # --- timeseries: resample by a date column (mean); raw rows if resample='none' ---
+    if mode == "timeseries" and resample and resample != "none":
+        rule = {"daily": "D", "monthly": "MS", "yearly": "YS", "seasonal": "QS"}.get(resample)
+        if rule is None:
+            return OutputPage(ok=False, table=table, mode=mode,
+                              error="resample must be one of: daily, monthly, yearly, seasonal, none.")
+        date_col = next((c for c in all_cols if c.lower().endswith("today") or "date" in c.lower()), None)
+        if date_col is None:
+            return OutputPage(ok=False, table=table, mode=mode,
+                              error="no date column found to resample on (need e.g. Clock.Today).")
+        try:
+            import pandas as pd
+
+            keep = [date_col] + [c for c in sel if c != date_col]
+            df = frame[keep].copy()
+            df[date_col] = pd.to_datetime(df[date_col], errors="coerce")
+            res = df.set_index(date_col).select_dtypes("number").resample(rule).mean().reset_index()
+        except Exception as e:
+            return OutputPage(ok=False, table=table, mode=mode,
+                              error=f"timeseries resample failed ({type(e).__name__}: {e}).")
+        return _page_from_frame(res, "timeseries", off, lim, sess,
+                                notes + [f"resampled to {resample} means on {date_col}"], omitted_cols)
+
+    # --- rows (default detail; also timeseries with resample='none') ---
+    return _page_from_frame(frame[sel], "rows", off, lim, sess, notes, omitted_cols)
+
+
+def _page_from_frame(
+    frame: Any, mode: str, off: int, lim: int, sess: Any,
+    notes: list[str], omitted_cols: list[str],
+) -> OutputPage:
+    """Paginate a (possibly derived) frame into an OutputPage with honest elision."""
+    n_total = int(len(frame))
+    page = frame.iloc[off:off + lim]
+    recs = page.to_dict(orient="records")
+    rows = [{str(k): _json_safe(v) for k, v in r.items()} for r in recs]
+    has_more = off + lim < n_total
+    rows_omitted = max(0, n_total - (off + len(rows)))
+    reason_bits = []
+    if has_more or rows_omitted:
+        reason_bits.append("row cap / pagination")
+    if omitted_cols:
+        reason_bits.append("unselected columns")
+    return OutputPage(
+        ok=True, table="", mode=mode,
+        columns=[{"name": str(c), "dtype": str(frame[c].dtype)} for c in frame.columns],
+        rows=rows, n_total_rows=n_total, n_returned=len(rows), offset=off, has_more=has_more,
+        elided={"columns_omitted": omitted_cols, "rows_omitted": rows_omitted,
+                "reason": "; ".join(reason_bits) or "none"},
+        provenance=_provenance(sess),
+        notes=notes + ([f"rows {off}-{off + len(rows)} of {n_total}; raise offset for more."]
+                       if has_more else []),
+    )
+
+
+def close_model(session_id: str) -> dict[str, Any]:
+    """Close a session and clean its scratch dir. Idempotent."""
+    closed = REGISTRY.close(session_id)
+    return {
+        "ok": True, "closed": closed, "session_id": session_id,
+        "note": "session closed and scratch cleaned" if closed
+        else "no such session (already closed or expired)",
+    }
