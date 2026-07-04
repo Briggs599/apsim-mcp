@@ -77,6 +77,26 @@ class YieldDistribution:
 
 
 @dataclass
+class Reliability:
+    """How much to trust a run, in STRUCTURED form (not buried in prose notes), so the
+    calling agent can steer the grower. ``level`` is the overall verdict; ``assumptions``
+    lists each thing the tool assumed with its confidence and — crucially — a ``steer``
+    hint telling the agent what to confirm with the grower. This tool is a thin connector:
+    it does NOT bake in local agronomy; it exposes its assumptions so the agent + grower
+    supply it."""
+
+    level: str  # "high" | "medium" | "low"
+    summary: str
+    distribution_kind: str  # "clean_series" | "factorial" | "survivor_subset"
+    established_years: Optional[int]
+    available_years: Optional[int]
+    assumptions: list[dict[str, Any]] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
 class RunContext:
     """What explain_assumptions returns: the assumption set a run WOULD use."""
 
@@ -105,6 +125,12 @@ class SimulationResult:
     # `distribution` is APSIM's water-limited POTENTIAL. commercial_estimate is a rough
     # paddock-scale figure (potential × a yield-gap factor), reported alongside it.
     commercial_estimate: Optional[dict[str, Any]] = None
+    # Structured trust signal (level + per-assumption confidence + steer hints), so the
+    # agent can see what to confirm with the grower rather than parsing prose notes.
+    reliability: Optional[Reliability] = None
+    # Extra APSIM outputs beyond grain yield (above-ground biomass, harvest index),
+    # medians across the same climate years. {} if the columns weren't produced.
+    growth: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

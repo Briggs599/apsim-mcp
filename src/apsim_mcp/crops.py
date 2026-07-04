@@ -144,6 +144,16 @@ _YIELD_SOURCE = {
     "chickpea": ("GrainWt", _G_M2_TO_T_HA),
 }
 
+# Above-ground biomass column per crop (g/m², ×_G_M2_TO_T_HA -> t/ha), for the biomass +
+# Harvest-Index outputs. Confirmed present in every example's HarvestReport. NOTE: LAI at
+# harvest is post-senescence (~0), so peak LAI / flowering date are NOT derivable from the
+# harvest rows - they need a daily report variable added to the .apsimx (future work).
+_BIOMASS_SOURCE = {
+    "sorghum": "Sorghum.AboveGround.Wt",
+    "wheat": "Wheat.AboveGround.Wt",
+    "chickpea": "Chickpea.AboveGround.Wt",
+}
+
 # Bundled APSIM example per supported crop (…/APSIM<ver>/Examples/<Name>.apsimx).
 _CROP_EXAMPLE = {"sorghum": "Sorghum", "wheat": "Wheat", "chickpea": "Chickpea"}
 

@@ -391,6 +391,83 @@ def test_run_scenario_global_point_localizes_soil_and_flags(monkeypatch):
     assert any("SoilGrids" in n for n in r.notes)
 
 
+# --- reliability layer (#1) + growth outputs (#3) ---------------------------
+def _mk_assumptions(**over):
+    from apsim_mcp.models import Assumptions
+    base = dict(soil_series="S", soil_source="SoilGrids/ISRIC global soil model",
+                soil_proximity_km=None, soil_proximity_note="", climate_source="NASA POWER",
+                climate_years="1984-2024", initial_soil_water="x",
+                initial_nitrogen_kg_ha=None, cultivar="Hartog",
+                sowing_window="1-nov to 10-jan", fertiliser_kg_n_ha=80.0)
+    base.update(over)
+    return Assumptions(**base)
+
+
+def _rel(**over):
+    from apsim_mcp.data_sources import ClimateResolution
+    kw = dict(curated=False,
+              climate=ClimateResolution("NASA POWER", "1984-2024", "m", "n", kind="nasa"),
+              soil_localized=True, distribution=summarize_distribution([3.0] * 36),
+              results=None, sow_source="hemisphere_guess",
+              assumptions=_mk_assumptions(), commercial_factor=0.7)
+    kw.update(over)
+    return apsim_tools._assess_reliability(**kw)
+
+
+def test_reliability_curated_is_high_with_steer_hints():
+    from apsim_mcp.data_sources import ClimateResolution
+    rel = _rel(curated=True,
+               climate=ClimateResolution("SILO", "1980-2024", "m", "n", kind="silo"),
+               soil_localized=False, distribution=summarize_distribution([2.0] * 40),
+               sow_source="example_default",
+               assumptions=_mk_assumptions(climate_source="SILO"))
+    assert rel.level == "high" and rel.distribution_kind == "clean_series"
+    assert {a["factor"] for a in rel.assumptions} >= {"climate", "soil", "sowing_window",
+                                                      "cultivar", "commercial_factor"}
+    assert all("steer" in a and "confidence" in a for a in rel.assumptions)
+
+
+def test_reliability_global_medium_flags_sowing_as_low_confidence():
+    """The thin-connector move: a hemisphere-guessed sowing window is surfaced as LOW
+    confidence with a steer hint telling the agent to ask the grower."""
+    rel = _rel()  # global, nasa, localized soil, hemisphere guess -> medium
+    assert rel.level == "medium"
+    sow = next(a for a in rel.assumptions if a["factor"] == "sowing_window")
+    assert sow["confidence"] == "low" and "plant" in sow["steer"].lower()
+    cul = next(a for a in rel.assumptions if a["factor"] == "cultivar")
+    assert cul["confidence"] == "low"  # DD-derived, not localized
+
+
+def test_reliability_soil_fetch_failure_is_low():
+    assert _rel(soil_localized=False).level == "low"
+
+
+def test_reliability_low_establishment_is_low():
+    rel = _rel(distribution=summarize_distribution([3.0] * 5))  # 5/41 ~ 12%
+    assert rel.level == "low" and rel.established_years == 5
+
+
+def test_extract_growth_computes_biomass_and_harvest_index():
+    pd = pytest.importorskip("pandas")
+    df = pd.DataFrame({"Sorghum.Grain.Wt": [600.0, 800.0],
+                       "Sorghum.AboveGround.Wt": [1500.0, 2000.0]})
+    g = apsim_tools._extract_growth(df, "sorghum")
+    assert g["biomass_p50_t_ha"] == 17.5  # median of 15.0, 20.0 t/ha
+    assert g["harvest_index"] == 0.4  # 600/1500 = 800/2000 = 0.4
+
+
+def test_extract_growth_failsafe_on_missing_columns():
+    assert apsim_tools._extract_growth([1.0, 2.0], "sorghum") == {}  # list -> no columns
+
+
+def test_run_scenario_result_carries_reliability_and_growth(monkeypatch):
+    _wire_fake(monkeypatch, {}, [3.0] * 10)
+    r = run_scenario("wheat")
+    assert r.reliability is not None and r.reliability.level in ("high", "medium", "low")
+    assert isinstance(r.growth, dict)  # {} here (fake list results have no columns)
+    assert r.to_dict()["reliability"]["assumptions"]  # serializes for the MCP surface
+
+
 # --- panel fixes: scope keywords, crop-aware caution, soil label, explain ----
 def test_scope_refuses_fungicide_pesticide_insecticide():
     """The documented safety example ('spray fungicide') and chemical-control words must

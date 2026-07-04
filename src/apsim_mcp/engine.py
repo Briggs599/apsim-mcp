@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from . import data_sources as ds
-from .crops import _CROP_EXAMPLE, _YIELD_SOURCE
+from .crops import _BIOMASS_SOURCE, _CROP_EXAMPLE, _YIELD_SOURCE
 from .summary import summarize_distribution
 
 
@@ -223,6 +223,39 @@ def distinct_years(results: Any) -> Optional[int]:
 def summarize(results: Any, crop: str, unit: str = "t/ha"):
     """Extract yields and summarize to P10/P50/P90 (None if nothing valid)."""
     return summarize_distribution(extract_yield_values(results, crop), unit=unit)
+
+
+def extract_growth(results: Any, crop: str) -> dict[str, Any]:
+    """Above-ground biomass (t/ha) and harvest index (grain / above-ground biomass), as
+    medians across the harvested years - real APSIM outputs beyond grain yield, useful to
+    a physiologist/agronomist. Fully fail-safe: {} if the columns aren't present (e.g. a
+    fake/list result, or a crop whose example lacks the biomass column)."""
+    crop_l = crop.lower().strip()
+    src = _YIELD_SOURCE.get(crop_l)
+    bcol = _BIOMASS_SOURCE.get(crop_l)
+    if not hasattr(results, "columns") or src is None or not bcol:
+        return {}
+    cols = list(results.columns)
+    gcol, mult = src
+    if gcol not in cols or bcol not in cols:
+        return {}
+    try:
+        import statistics
+
+        grain = [float(v) for v in results[gcol].tolist()]
+        bio = [float(v) for v in results[bcol].tolist()]
+        if not bio:
+            return {}
+        out: dict[str, Any] = {
+            "biomass_p50_t_ha": round(statistics.median(b * mult for b in bio), 3),
+            "biomass_note": "above-ground biomass at harvest (median across climate years)",
+        }
+        hi = [g / b for g, b in zip(grain, bio) if b > 0]
+        if hi:
+            out["harvest_index"] = round(statistics.median(hi), 3)
+        return out
+    except Exception:
+        return {}
 
 
 def extract_phenology(results: Any) -> dict[str, Any]:

@@ -24,6 +24,16 @@ override, for example, produces a proper N-response curve (sorghum P50 ≈ 0.6 t
 at 0 kg N → ≈ 8.4 t/ha at 160 kg N). Management assumptions are **read back from
 the model**, so what the tool reports equals what actually ran.
 
+**Design posture — a thin connector, not an agronomist.** The server bakes in *no*
+local agronomy (no regional planting calendars, no "smart" regional defaults — that
+would be hardcoding the very knowledge that varies most). Instead every run returns a
+structured **`reliability`** signal: an overall level, and for each assumption
+(sowing window, cultivar, soil, N…) a `confidence` and a **`steer`** hint. Off the
+curated Darling Downs the sowing window is flagged *low confidence* with a hint like
+*"ask the grower when they normally plant"* — so **Claude and the grower** supply the
+agronomy and do the steering; the tool just runs APSIM faithfully and says how much to
+trust what it assumed.
+
 ## Tool surface (7 tools)
 | Tool | Purpose |
 |---|---|
@@ -31,7 +41,7 @@ the model**, so what the tool reports equals what actually ran.
 | `list_capabilities()` | What APSIM can / cannot simulate. |
 | `list_options(crop)` | Discover valid `options` (levers + defaults) and cultivar names for a crop. |
 | `explain_assumptions(crop, location, sowing_window?)` | Assumptions a run would use. |
-| `run_scenario(crop, location, lat?, lon?, sowing_window?, options?)` | Run → P10/P50/P90 yield. Pass **lat/lon** for any point on Earth. |
+| `run_scenario(crop, location, lat?, lon?, sowing_window?, options?)` | Run → P10/P50/P90 yield + a **`reliability`** signal (level + per-assumption confidence + `steer` hints) + `growth` (biomass, harvest index). Pass **lat/lon** for any point on Earth. |
 | `compare_scenarios(crop, variants, location?, lat?, lon?)` | Run several option-variants side-by-side (e.g. N rates). |
 | `assess_frost_risk(crop, location?, lat?, lon?)` | **Climate** frost-risk advisory (Darling Downs only) — NOT an APSIM sim. |
 

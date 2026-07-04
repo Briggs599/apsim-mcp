@@ -33,6 +33,7 @@ from .models import (
     Capabilities,
     CropOptions,
     FrostRiskAdvisory,
+    Reliability,
     RunContext,
     ScenarioComparison,
     ScopeResult,
@@ -57,6 +58,7 @@ from .crops import (
 from .engine import (
     build_model as _build_model,
     distinct_years as _distinct_years,
+    extract_growth as _extract_growth,
     extract_phenology as _extract_phenology,
     extract_yield_values as _extract_yield_values,
     list_cultivars as _list_cultivars,
@@ -249,6 +251,10 @@ def run_scenario(
         if hemi_sow:
             options["sowing_window"] = hemi_sow
             auto_sow = hemi_sow
+    # Where the sowing window came from, for the reliability signal: a tool-side hemisphere
+    # GUESS (least trustworthy), the user (most), or the shipped example default.
+    sow_source = ("hemisphere_guess" if auto_sow
+                  else "user" if options.get("sowing_window") else "example_default")
 
     # Resolve data sources + a BASELINE assumption set BEFORE touching the engine, so
     # that even if the engine later fails we still surface what the run WOULD have used
@@ -351,6 +357,11 @@ def run_scenario(
         "example's ~160 kg); pass options.fertiliser_kg_n_ha / commercial_factor to change."
     )
 
+    reliability = _assess_reliability(
+        curated=curated, climate=climate, soil_localized=soil_localized,
+        distribution=distribution, results=results, sow_source=sow_source,
+        assumptions=assumptions, commercial_factor=factor,
+    )
     return SimulationResult(
         ok=True,
         crop=crop,
@@ -365,6 +376,8 @@ def run_scenario(
             "engine": "APSIM Next Gen via apsimNGpy",
         },
         commercial_estimate=commercial_estimate,
+        reliability=reliability,
+        growth=_extract_growth(results, crop_l),
         notes=[
             "Yields are model estimates across climate years, framed as insight not "
             "prescription. An agronomist must interpret them.",
@@ -582,6 +595,118 @@ def compare_scenarios(
 # ---------------------------------------------------------------------------
 # Honesty notes (small pure helpers used by run_scenario)
 # ---------------------------------------------------------------------------
+def _assess_reliability(
+    *, curated: bool, climate: Any, soil_localized: bool, distribution: Any, results: Any,
+    sow_source: str, assumptions: Assumptions, commercial_factor: float,
+) -> Reliability:
+    """Structured trust signal: an overall level plus every assumption with a confidence
+    and a STEER hint (what the agent should confirm with the grower). Starts at 'high' and
+    downgrades on each weak assumption. This is the thin-connector posture made explicit -
+    the tool bakes in NO local agronomy; it reports how much to trust what it assumed so
+    the agent + grower supply the rest."""
+    kind = getattr(climate, "kind", "") or ""
+    avail = _available_climate_years(climate)
+    n = distribution.n_years
+    est = (n / avail) if avail else None
+    distinct = _distinct_years(results)
+    factorial = distinct is not None and distinct < n
+    dkind = ("factorial" if factorial
+             else "survivor_subset" if (est is not None and est < 0.7)
+             else "clean_series")
+
+    _rank = {"high": 2, "medium": 1, "low": 0}
+    level = "high"
+    reasons: list[str] = []
+
+    def down(to: str, why: str) -> None:
+        nonlocal level
+        if _rank[to] < _rank[level]:
+            level = to
+        reasons.append(why)
+
+    if kind == "silo":
+        clim = ("high", "real SILO climate for the point", "")
+    elif kind == "nasa":
+        clim = ("medium", "real NASA POWER reanalysis for the point (global, from 1984)", "")
+    else:
+        clim = ("low", "the example's own climate - NOT localized",
+                "set SILO_USERNAME, or pass lat/lon for NASA POWER")
+        down("low", "climate is not localized")
+
+    if curated:
+        soil = ("medium", "a real characterised Darling Downs Vertosol from the example "
+                "(not your paddock)", "supply local soil for a specific paddock")
+    elif soil_localized:
+        soil = ("medium", "a SoilGrids global-grid profile for this point (coarse; not "
+                "your paddock)", "confirm against local soil data if available")
+    else:
+        soil = ("low", "SoilGrids fetch FAILED - ran on the example's Australian soil, NOT "
+                "this location", "re-run (often transient) or try a lat/lon a few km away")
+        down("low", "soil is not localized (SoilGrids fetch failed)")
+
+    if sow_source == "user":
+        sow = ("high", "set explicitly for this run", "")
+    elif sow_source == "example_default":
+        sow = ("medium", "the shipped Darling Downs example window",
+               "confirm the local planting window with the grower")
+    else:  # hemisphere_guess
+        sow = ("low", "a generic +6-month hemisphere shift off the example - NOT validated "
+               "against this location's real planting calendar",
+               "ask the grower when they normally plant and pass options.sowing_window")
+        down("medium", "sowing window is an unvalidated hemisphere guess")
+
+    if curated:
+        mgmt_conf = "medium"
+        mgmt_basis = "the example's Darling Downs management (an agronomist should confirm)"
+        mgmt_steer = "confirm cultivar and N rate with a local agronomist"
+    else:
+        mgmt_conf = "low"
+        mgmt_basis = "Darling-Downs-derived, NOT localized to this region"
+        mgmt_steer = ("ask the grower their variety and fertiliser practice; pass "
+                      "options.cultivar / options.fertiliser_kg_n_ha")
+        down("medium", "cultivar/N are Darling-Downs-derived, not localized")
+
+    if est is not None and est < 0.5:
+        down("low", f"crop established in only {n} of ~{avail} years - management likely "
+             "doesn't suit this location/season")
+    elif est is not None and est < 0.7:
+        down("medium", f"crop established in only {n} of ~{avail} years - the low "
+             "percentiles understate downside")
+    if factorial:
+        down("medium", "the distribution is a time-of-sowing factorial, not a clean "
+             "climate-year series")
+
+    assumptions_list = [
+        {"factor": "climate", "assumed": assumptions.climate_source,
+         "confidence": clim[0], "basis": clim[1], "steer": clim[2]},
+        {"factor": "soil", "assumed": assumptions.soil_source,
+         "confidence": soil[0], "basis": soil[1], "steer": soil[2]},
+        {"factor": "sowing_window", "assumed": assumptions.sowing_window,
+         "confidence": sow[0], "basis": sow[1], "steer": sow[2]},
+        {"factor": "cultivar", "assumed": assumptions.cultivar,
+         "confidence": mgmt_conf, "basis": mgmt_basis, "steer": mgmt_steer},
+        {"factor": "fertiliser_kg_n_ha", "assumed": assumptions.fertiliser_kg_n_ha,
+         "confidence": mgmt_conf, "basis": mgmt_basis, "steer": mgmt_steer},
+        {"factor": "commercial_factor", "assumed": commercial_factor, "confidence": "medium",
+         "basis": "a single global yield-gap factor (Darling-Downs-calibrated); the real "
+         "gap varies a lot by production system",
+         "steer": "tune options.commercial_factor for the local system"},
+    ]
+    summary = {
+        "high": "Curated run on real climate; management is the validated example. Model "
+                "insight, not advice.",
+        "medium": "Real localized climate + soil, but MANAGEMENT (sowing/cultivar/N) is "
+                  "Darling-Downs-derived - have the grower confirm the local planting "
+                  "window and variety.",
+        "low": "Low confidence: " + "; ".join(reasons[:2]) + ". Indicative only - steer the "
+               "grower to supply local inputs.",
+    }[level]
+    return Reliability(
+        level=level, summary=summary, distribution_kind=dkind,
+        established_years=n, available_years=avail, assumptions=assumptions_list,
+    )
+
+
 def _localization_note(climate: Any, curated: bool, soil_localized: bool) -> str:
     """One-line honest status of how localized this run is (climate + soil), correct for
     the curated Darling Downs AND any global point. Driven by the ACTUAL climate source
