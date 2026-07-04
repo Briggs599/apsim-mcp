@@ -1,0 +1,17 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "apsim-mcp",
+  "description": "Single-plugin marketplace for the apsim-mcp APSIM Next Gen MCP server.",
+  "owner": { "name": "Briggs599" },
+  "plugins": [
+    {
+      "name": "apsim-mcp",
+      "source": "./",
+      "description": "Operate APSIM Next Gen in natural language: scenario runs, frost-risk advisories, and honest scope gating.",
+      "version": "0.0.1",
+      "author": { "name": "Briggs599" },
+      "category": "development",
+      "homepage": "https://github.com/Briggs599/apsim-mcp"
+    }
+  ]
+}

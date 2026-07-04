@@ -107,6 +107,11 @@ def _humanize_engine_error(raw: str) -> str:
     """Map known APSIM/engine failure signatures to an actionable, non-cryptic message.
     Falls back to the trimmed raw text for anything unrecognised (never hides the cause)."""
     low = raw.lower()
+    # Engine not set up on this device: ensure_engine raised an already-actionable,
+    # cross-platform setup message — surface it cleanly (strip the "ExcType: " prefix).
+    if "registration.apsim.info" in low or "engine binding (apsimngpy)" in low:
+        head, sep, tail = raw.partition(": ")
+        return (tail if sep and head.endswith("Error") else raw).strip()
     if "soil physical node" in low or ("soiltemp" in low and "inconsistent" in low):
         return (
             "the SoilGrids soil profile for this exact point is not self-consistent for "

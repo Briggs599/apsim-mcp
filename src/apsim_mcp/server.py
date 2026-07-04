@@ -34,17 +34,25 @@ def build_server() -> Any:
 
     mcp = FastMCP("apsim-mcp")
 
-    @mcp.tool()
+    # Tool safety hints (MCP annotations). Every apsim-mcp tool is READ-ONLY: it runs a
+    # simulation or reads data and returns numbers, never mutating any external system
+    # (only a local scratch dir). `openWorldHint` flags the ones that may reach the network
+    # (NASA POWER climate, SoilGrids soil, SILO), so a client can auto-allow reads while
+    # still surfacing which tools touch the internet.
+    READ = {"readOnlyHint": True, "openWorldHint": False}
+    READ_NET = {"readOnlyHint": True, "openWorldHint": True}
+
+    @mcp.tool(annotations=READ)
     def check_answerability(question: str) -> dict:
         """Decide whether APSIM can answer a question (in/out/mixed/unclear)."""
         return apsim_tools.check_answerability(question).to_dict()
 
-    @mcp.tool()
+    @mcp.tool(annotations=READ)
     def list_capabilities() -> dict:
         """List what APSIM can and cannot simulate, and the posture."""
         return apsim_tools.list_capabilities().to_dict()
 
-    @mcp.tool()
+    @mcp.tool(annotations=READ_NET)
     def explain_assumptions(
         crop: str,
         location: str = "Darling Downs, QLD",
@@ -58,7 +66,7 @@ def build_server() -> Any:
             crop, location, lat=lat, lon=lon, sowing_window=sowing_window
         ).to_dict()
 
-    @mcp.tool()
+    @mcp.tool(annotations=READ_NET)
     def run_scenario(
         crop: str,
         location: str = "Darling Downs, QLD",
@@ -74,7 +82,7 @@ def build_server() -> Any:
             crop, location, lat=lat, lon=lon, sowing_window=sowing_window, options=options
         ).to_dict()
 
-    @mcp.tool()
+    @mcp.tool(annotations=READ_NET)
     def assess_frost_risk(
         crop: str,
         location: str = "Darling Downs, QLD",
@@ -86,13 +94,13 @@ def build_server() -> Any:
         for the Darling Downs only; a lat/lon returns applicable=False."""
         return apsim_tools.assess_frost_risk(crop, location, lat=lat, lon=lon).to_dict()
 
-    @mcp.tool()
+    @mcp.tool(annotations=READ)
     def list_options(crop: str) -> dict:
         """List the valid run_scenario `options` for a crop (levers + defaults) and its
         valid cultivar names. Call this to discover valid inputs before running."""
         return apsim_tools.list_options(crop).to_dict()
 
-    @mcp.tool()
+    @mcp.tool(annotations=READ_NET)
     def compare_scenarios(
         crop: str,
         variants: list,

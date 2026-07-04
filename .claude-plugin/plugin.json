@@ -1,0 +1,11 @@
+{
+  "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
+  "name": "apsim-mcp",
+  "description": "Operate the APSIM Next Gen crop simulator in natural language: scenario runs, frost-risk advisories, and honest scope gating for grain growers worldwide.",
+  "version": "0.0.1",
+  "author": { "name": "Briggs599" },
+  "homepage": "https://github.com/Briggs599/apsim-mcp",
+  "repository": "https://github.com/Briggs599/apsim-mcp",
+  "license": "Apache-2.0",
+  "keywords": ["apsim", "mcp", "crop-model", "agronomy", "simulation"]
+}

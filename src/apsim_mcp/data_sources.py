@@ -75,7 +75,13 @@ def _fetch_silo_met(
         "format": "apsim", "username": username, "password": SILO_PASSWORD,
     }
     url = SILO_ENDPOINT + "?" + urllib.parse.urlencode(params)
-    with urllib.request.urlopen(url, timeout=120) as resp:  # noqa: S310 (fixed host)
+    # Defense-in-depth on this network boundary: the host is a hardcoded https endpoint and
+    # every dynamic part is a url-encoded query value (lat/lon are validated floats), so the
+    # scheme is never attacker-controlled — but enforce https explicitly so a future endpoint
+    # change can't silently let urllib open a local file:// / ftp:// URL (CWE-939).
+    if not url.lower().startswith("https://"):
+        raise ValueError("SILO endpoint must use https")
+    with urllib.request.urlopen(url, timeout=120) as resp:  # noqa: S310  # nosemgrep: dynamic-urllib-use-detected
         body = resp.read().decode("utf-8", "replace")
     if "[weather" not in body.lower() or "tav" not in body.lower():
         raise ValueError("SILO did not return a valid APSIM .met for this point")
