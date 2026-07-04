@@ -1,0 +1,128 @@
+"""In-process session registry for the general (primitive) APSIM interface.
+
+The general workflow is stateful: ``open_model -> describe -> edit -> add_output -> run ->
+read``. A :class:`Session` holds a live apsimNGpy model object plus its isolated scratch
+dir, an append-only **edit log** (the provenance backbone — the general form of "report
+what actually ran"), and last-run bookkeeping. The :class:`SessionRegistry` keys sessions
+by an opaque id, evicts idle ones (TTL) and the least-recently-used when over capacity, and
+cleans each evicted session's scratch dir.
+
+Deliberately dependency-free: it holds NO apsimNGpy import (the model object is created by
+``engine.py`` and handed in as an opaque value), so this module imports in the pure test
+suite. The clock and id generator are injectable for deterministic tests.
+"""
+
+from __future__ import annotations
+
+import shutil
+import threading
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable, Optional
+
+
+@dataclass
+class Session:
+    """One loaded model and everything a general run needs to stay honest about it."""
+
+    id: str
+    model: Any                       # apsimNGpy model object (opaque to this module)
+    source: str                      # example name / uploaded path / server path
+    scratch_dir: str                 # isolated, non-cloud-synced working dir
+    created_at: float
+    last_used: float
+    edits: list[dict[str, Any]] = field(default_factory=list)   # append-only edit log
+    last_run_id: Optional[str] = None
+    n_runs: int = 0
+
+    def __post_init__(self) -> None:
+        # Serialise runs per session (apsimNGpy writes a per-session SQLite DataStore;
+        # one active run per session avoids corrupting it). Not a dataclass field so it
+        # never leaks into asdict/serialisation.
+        self.run_lock = threading.Lock()
+
+    def log_edit(self, target: str, change: dict[str, Any]) -> None:
+        """Append an edit to the provenance log."""
+        entry = {"target": target}
+        entry.update(change)
+        self.edits.append(entry)
+
+
+class SessionRegistry:
+    """Thread-safe registry of open sessions with TTL + LRU eviction."""
+
+    def __init__(
+        self,
+        *,
+        max_sessions: int = 8,
+        ttl_seconds: float = 1800.0,
+        clock: Callable[[], float] = time.time,
+        id_gen: Optional[Callable[[], str]] = None,
+    ) -> None:
+        self._sessions: dict[str, Session] = {}
+        self._lock = threading.Lock()
+        self._max = max_sessions
+        self._ttl = ttl_seconds
+        self._clock = clock
+        self._id_gen = id_gen
+        self._counter = 0
+
+    def _new_id(self) -> str:
+        self._counter += 1
+        return self._id_gen() if self._id_gen else f"sess_{self._counter:04d}"
+
+    def open(self, model: Any, source: str, scratch_dir: str) -> Session:
+        """Register a freshly-loaded model and return its Session handle."""
+        now = self._clock()
+        with self._lock:
+            sess = Session(
+                id=self._new_id(), model=model, source=source,
+                scratch_dir=scratch_dir, created_at=now, last_used=now,
+            )
+            self._sessions[sess.id] = sess
+            self._evict_locked(now)  # enforce TTL + capacity (never evicts the MRU we just added)
+            return sess
+
+    def get(self, session_id: str) -> Optional[Session]:
+        """Return a live session and mark it used, or None if unknown/expired."""
+        now = self._clock()
+        with self._lock:
+            self._evict_locked(now)
+            sess = self._sessions.get(session_id)
+            if sess is not None:
+                sess.last_used = now
+            return sess
+
+    def close(self, session_id: str) -> bool:
+        """Close a session and clean its scratch dir. True if it existed."""
+        with self._lock:
+            sess = self._sessions.pop(session_id, None)
+        if sess is None:
+            return False
+        _cleanup(sess)
+        return True
+
+    def count(self) -> int:
+        with self._lock:
+            return len(self._sessions)
+
+    def _evict_locked(self, now: float) -> None:
+        """Caller must hold self._lock. Drop TTL-expired sessions, then LRU over cap."""
+        for sid in [s.id for s in self._sessions.values() if now - s.last_used > self._ttl]:
+            _cleanup(self._sessions.pop(sid))
+        while len(self._sessions) > self._max:
+            lru = min(self._sessions.values(), key=lambda s: s.last_used)
+            _cleanup(self._sessions.pop(lru.id))
+
+
+def _cleanup(sess: Session) -> None:
+    """Best-effort removal of a session's scratch dir; never raises."""
+    try:
+        shutil.rmtree(sess.scratch_dir, ignore_errors=True)
+    except Exception:
+        pass
+
+
+# Module-level default registry the primitive tools use. Tests may construct their own
+# SessionRegistry with an injected clock/id_gen for determinism.
+REGISTRY = SessionRegistry()
