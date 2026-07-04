@@ -190,3 +190,167 @@ class ScenarioComparison:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+# ---------------------------------------------------------------------------
+# GENERAL (domain-neutral) surface — the "APSIM over MCP" primitive tier.
+#
+# These return shapes carry NO grain-agronomy assumptions (no deciles, no
+# "commercial paddock", no cultivar/fertiliser fields). They describe, edit and
+# read back ANY APSIM model and ANY output variable, so a soil scientist,
+# hydrologist, pasture/forestry modeller or BYO-.apsimx user is served the same
+# way a grain grower is. The grain-specific shapes above become one domain pack
+# built on top of these.
+# ---------------------------------------------------------------------------
+@dataclass
+class Provenance:
+    """Domain-neutral provenance for ANY run: where the model, weather, soil and
+    engine came from, plus the exact list of edits applied to the shipped file
+    (the session edit-log). This is the general form of the grain ``Assumptions``
+    honesty — 'report what actually ran' without a grain worldview."""
+
+    model_source: str                       # example name / uploaded path / server path
+    engine: str                             # "APSIM Next Gen <ver> via apsimNGpy"
+    weather_source: Optional[str] = None
+    weather_years: Optional[str] = None
+    soil_source: Optional[str] = None
+    edits: list[dict[str, Any]] = field(default_factory=list)   # append-only edit log
+    notes: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class ColumnStat:
+    """Per-column summary statistics for ONE output variable. Domain-neutral:
+    identical machinery for grain yield, deep drainage, N leached, LAI, ET — any
+    numeric APSIM output. ``percentile`` fields are None for non-numeric columns."""
+
+    column: str
+    n: int
+    n_missing: int
+    min: Optional[float] = None
+    p10: Optional[float] = None
+    p50: Optional[float] = None
+    mean: Optional[float] = None
+    p90: Optional[float] = None
+    max: Optional[float] = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class OutputPage:
+    """One page of results from ``read_output``: summarize-by-default + opt-in
+    detail, with HONEST disclosure of anything elided so truncation can never
+    masquerade as the whole answer (the output-side analogue of fail-closed)."""
+
+    ok: bool
+    table: str
+    mode: str                               # "summary" | "rows" | "timeseries" | "aggregate"
+    columns: list[dict[str, Any]] = field(default_factory=list)   # [{name, dtype}]
+    summary: Optional[list[dict[str, Any]]] = None                # ColumnStat dicts (mode=summary)
+    rows: Optional[list[dict[str, Any]]] = None                   # rows/timeseries/aggregate
+    n_total_rows: int = 0
+    n_returned: int = 0
+    offset: int = 0
+    has_more: bool = False
+    # {columns_omitted: [...], rows_omitted: int, reason: str} — NEVER hide truncation.
+    elided: dict[str, Any] = field(default_factory=dict)
+    provenance: Optional[dict[str, Any]] = None
+    notes: list[str] = field(default_factory=list)
+    error: Optional[str] = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class ModelSummary:
+    """What ``open_model`` / ``describe_model`` return: the structure of a loaded
+    model so an LLM can navigate it (node paths, simulations, reports + their
+    variables, plants, weather/soil) before editing anything."""
+
+    ok: bool
+    session_id: Optional[str]
+    source: str
+    simulations: list[str] = field(default_factory=list)
+    node_paths: list[str] = field(default_factory=list)
+    reports: list[dict[str, Any]] = field(default_factory=list)   # [{path, variables, events}]
+    plants: list[str] = field(default_factory=list)
+    weather: Optional[dict[str, Any]] = None
+    soil: Optional[dict[str, Any]] = None
+    notes: list[str] = field(default_factory=list)
+    error: Optional[str] = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class NodeInfo:
+    """What ``inspect_node`` returns: one node's editable parameters + current
+    values (so the LLM edits real properties, never guesses)."""
+
+    ok: bool
+    session_id: Optional[str]
+    node_path: str
+    model_type: str = ""
+    name: str = ""
+    parameters: dict[str, Any] = field(default_factory=dict)
+    notes: list[str] = field(default_factory=list)
+    error: Optional[str] = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class EditResult:
+    """What ``edit_node`` / ``set_weather`` / ``set_soil`` / ``add_output`` return:
+    what changed (old->new for provenance) and what was skipped, fail-closed."""
+
+    ok: bool
+    session_id: Optional[str]
+    applied: list[dict[str, Any]] = field(default_factory=list)   # [{target, from, to}]
+    skipped: list[dict[str, Any]] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+    error: Optional[str] = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class RunManifest:
+    """What ``run_model`` returns: ONLY a manifest of the result tables (names, row
+    counts, columns) — never the data itself. The caller then pulls deliberately
+    with ``read_output``, so no single call can return an unbounded blob."""
+
+    ok: bool
+    session_id: Optional[str]
+    run_id: Optional[str]
+    status: str = ""                        # "ok" | "failed"
+    tables: list[dict[str, Any]] = field(default_factory=list)    # [{name, n_rows, columns}]
+    provenance: Optional[dict[str, Any]] = None
+    notes: list[str] = field(default_factory=list)
+    error: Optional[str] = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class ExampleList:
+    """What ``list_examples`` returns: the bundled APSIM example library (starting
+    points beyond the three grain crops — pastures, trees, soil-only, other crops)."""
+
+    ok: bool
+    examples: list[dict[str, Any]] = field(default_factory=list)  # [{name, path}]
+    notes: list[str] = field(default_factory=list)
+    error: Optional[str] = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)

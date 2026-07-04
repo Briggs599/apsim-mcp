@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Optional, Sequence
 
-from .models import YieldDistribution
+from .models import ColumnStat, YieldDistribution
 
 DECILE_NOTE = (
     "P10 = poor year (10th percentile, exceeded in ~90% of years); "
@@ -79,4 +79,23 @@ def summarize_distribution(
         min=round(s[0], 3),
         max=round(s[-1], 3),
         decile_note=note,
+    )
+
+
+def column_stats(column: str, values: Sequence, round_to: int = 4) -> ColumnStat:
+    """Domain-neutral per-column summary for ANY numeric output variable, reusing the
+    same ``percentile`` math as the grain distribution but with NO decile framing (that
+    is grain-specific). Non-numeric or all-missing columns return n=0 with None stats but
+    an honest ``n_missing`` count — never a fabricated number."""
+    vals = list(values)
+    clean = _clean(vals)
+    if not clean:
+        return ColumnStat(column=column, n=0, n_missing=len(vals))
+    s = sorted(clean)
+    n = len(s)
+    r = lambda x: round(x, round_to)  # noqa: E731
+    return ColumnStat(
+        column=column, n=n, n_missing=len(vals) - n,
+        min=r(s[0]), p10=r(percentile(s, 10)), p50=r(percentile(s, 50)),
+        mean=r(sum(s) / n), p90=r(percentile(s, 90)), max=r(s[-1]),
     )

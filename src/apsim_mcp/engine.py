@@ -31,14 +31,23 @@ def workdir() -> str:
 
 
 # Standard APSIM Next Gen install locations, searched when APSIM_BIN_PATH is unset so
-# a normal install needs NO configuration (time-to-first-use).
+# a normal install needs NO configuration (time-to-first-use). Covers Windows, macOS and
+# Linux (flat and version-nested layouts) plus user-local installs.
 _BIN_GLOBS = [
+    # Windows
     r"C:\Program Files\APSIM*\bin",
     r"C:\Program Files (x86)\APSIM*\bin",
-    "~/APSIM*/bin",
+    # macOS (.dmg app bundle)
     "/Applications/APSIM*.app/Contents/Resources/bin",
+    # Linux (.deb / tarball) — flat and <version>-nested layouts
     "/usr/local/lib/apsim*/bin",
+    "/usr/local/lib/apsim/*/bin",
     "/usr/local/APSIM*/bin",
+    "/opt/apsim*/bin",
+    "/opt/APSIM*/bin",
+    # user-local (any OS)
+    "~/APSIM*/bin",
+    "~/.local/lib/apsim*/bin",
 ]
 
 
@@ -63,13 +72,50 @@ def find_apsim_bin() -> Optional[str]:
     return _newest(hits)
 
 
+def check_engine_ready() -> Optional[str]:
+    """None if a real run can proceed on THIS device; otherwise a clear, cross-platform
+    reason plus the fix. Two things are needed: the apsimNGpy Python binding (the ``engine``
+    extra) and the APSIM Next Gen binaries. Called from ``ensure_engine`` so run_scenario
+    fail-closes with an actionable message instead of a raw ImportError/FileNotFoundError."""
+    try:
+        import apsimNGpy  # noqa: F401
+    except Exception:
+        return (
+            "the APSIM engine binding (apsimNGpy) is not installed. Add the engine extra - "
+            'pip install -e ".[serve,engine]", or set the plugin .mcp.json extra to '
+            "--extra serve --extra engine - then restart."
+        )
+    if find_apsim_bin() is None:
+        # Our globs missed it; let apsimNGpy's own config have the final say before we
+        # declare APSIM absent (avoids a false negative when it is on PATH / configured).
+        try:
+            from apsimNGpy.config import get_apsim_bin_path
+
+            if get_apsim_bin_path():
+                return None
+        except Exception:
+            pass
+        return (
+            "APSIM Next Gen is not installed or could not be found on this device. Install "
+            "it (free non-commercial: https://registration.apsim.info); a standard install "
+            "is auto-detected on Windows, macOS and Linux, or set APSIM_BIN_PATH to its bin "
+            "directory."
+        )
+    return None
+
+
 def ensure_engine() -> None:
-    """Configure the engine before apsimNGpy is imported. chdir to the workdir so
-    apsimNGpy's SCRATCH (`<cwd>/.scratch`, resolved at import) lands there and not in
-    the repo/cloud; point apsimNGpy at the APSIM bin (auto-detected if not set); and
+    """Configure the engine before apsimNGpy is imported. Fail-closed early with an
+    actionable message if the engine isn't set up (``check_engine_ready``); chdir to the
+    workdir so apsimNGpy's SCRATCH (`<cwd>/.scratch`, resolved at import) lands there and
+    not in the repo/cloud; point apsimNGpy at the APSIM bin (auto-detected if not set); and
     bound network reads so a stalled climate/soil fetch can't freeze a call forever."""
     import os
     import socket
+
+    reason = check_engine_ready()
+    if reason:
+        raise RuntimeError(reason)
 
     # Cap every socket read (NASA POWER climate + SoilGrids soil fetch inside apsimNGpy
     # have no timeout of their own). Per-operation, so a slow-but-progressing download is
@@ -279,3 +325,180 @@ def extract_phenology(results: Any) -> dict[str, Any]:
         except Exception:
             pass
     return out
+
+
+# ===========================================================================
+# GENERAL PRIMITIVES — the "APSIM over MCP" engine boundary.
+#
+# These re-expose apsimNGpy's GENERIC model-tree operations (enumerate examples,
+# load any model, inspect the tree / any node, edit any node property, add any
+# report variable, run, read arbitrary result tables). The grain helpers above use
+# a fixed slice of these; here they are exposed in full so ANY model, node and
+# output is reachable. apsimNGpy imports lazily inside each function, so this module
+# still imports with no engine in the pure test suite; the tool layer monkeypatches
+# these by name. API choices follow what was verified against APSIM 2026.7: use
+# get_model_paths / inspect_model (NOT the version-broken simulation_names), and
+# ExperimentManager for factorials (NOT the broken ApsimModel.create_experiment).
+# ===========================================================================
+def _sessions_root() -> str:
+    """Parent dir for per-session scratch (under the non-cloud-synced workdir)."""
+    import os
+
+    root = os.path.join(workdir(), "sessions")
+    os.makedirs(root, exist_ok=True)
+    return root
+
+
+def examples_dir() -> Optional[str]:
+    """Directory holding the bundled APSIM example .apsimx files, or None."""
+    import os
+
+    try:
+        from apsimNGpy.core.base_data import EXAMPLES_DATA
+
+        if EXAMPLES_DATA and os.path.isdir(str(EXAMPLES_DATA)):
+            return str(EXAMPLES_DATA)
+    except Exception:
+        pass
+    bin_path = find_apsim_bin()
+    if bin_path:
+        cand = os.path.join(os.path.dirname(bin_path.rstrip("/\\")), "Examples")
+        if os.path.isdir(cand):
+            return cand
+    return None
+
+
+def list_examples() -> list[dict[str, str]]:
+    """Every bundled example model as ``[{name, path}]`` (name = file stem). These are
+    the starting points beyond the three grain crops — pastures, trees, soil-only, other
+    crops. Empty list if the examples dir can't be located."""
+    import glob
+    import os
+
+    d = examples_dir()
+    if not d:
+        return []
+    out: list[dict[str, str]] = []
+    for p in sorted(glob.glob(os.path.join(d, "**", "*.apsimx"), recursive=True)):
+        out.append({"name": os.path.splitext(os.path.basename(p))[0], "path": p})
+    return out
+
+
+def load_model(source: str, source_type: str = "example") -> tuple[Any, str]:
+    """Load a model into a fresh isolated scratch dir. ``source_type`` is 'example' (a
+    bundled short name like 'Maize') or 'path' (a .apsimx on disk). Returns
+    ``(model, scratch_dir)``; the caller registers the session and owns cleanup.
+    ``ensure_engine`` runs first, so a missing engine fails-closed with an actionable
+    message rather than a raw ImportError."""
+    import os
+    import uuid
+
+    ensure_engine()
+    from apsimNGpy.core.apsim import ApsimModel
+
+    scratch = os.path.join(_sessions_root(), uuid.uuid4().hex[:12])
+    os.makedirs(scratch, exist_ok=True)
+    out_path = os.path.join(scratch, "model.apsimx")
+    model = ApsimModel(source, out_path=out_path)  # accepts a short name OR a full path
+    return model, scratch
+
+
+def model_paths(model: Any) -> list[str]:
+    """Every node's APSIM path (the LLM's map of the tree). [] on failure."""
+    try:
+        return [str(p) for p in model.get_model_paths()]
+    except Exception:
+        return []
+
+
+def list_of_type(model: Any, model_type: str, fullpath: bool = False) -> list[str]:
+    """Names (or full paths) of every node of an APSIM type, e.g. 'Models.PMF.Plant',
+    'Models.Manager', 'Models.Report', 'Models.Core.Simulation'. [] on failure."""
+    try:
+        return [str(x) for x in model.inspect_model(model_type, fullpath=fullpath)]
+    except Exception:
+        return []
+
+
+def inspect_params(model: Any, model_type: str, name: Optional[str] = None) -> dict[str, Any]:
+    """A node's editable parameters + current values (wraps inspect_model_parameters).
+    {} on failure so callers stay fail-safe."""
+    try:
+        if name is not None:
+            res = model.inspect_model_parameters(model_type, model_name=name)
+        else:
+            res = model.inspect_model_parameters(model_type)
+        return dict(res) if isinstance(res, dict) else {"value": res}
+    except Exception:
+        return {}
+
+
+def inspect_params_by_path(model: Any, path: str) -> dict[str, Any]:
+    """A node's parameters addressed by APSIM path. {} on failure."""
+    try:
+        res = model.inspect_model_parameters_by_path(path)
+        return dict(res) if isinstance(res, dict) else {"value": res}
+    except Exception:
+        return {}
+
+
+def edit_by_path(model: Any, path: str, changes: dict[str, Any]) -> None:
+    """Set arbitrary node properties addressed by APSIM path (wraps edit_model_by_path).
+    Raises on an unsupported node type / bad property so the tool can fail-closed."""
+    model.edit_model_by_path(path=path, **changes)
+
+
+def add_report_vars(
+    model: Any, variables: list[str], report_name: str = "Report",
+    events: Optional[list[str]] = None,
+) -> None:
+    """Add report variables (any APSIM reporting expression, e.g.
+    '[Soil].SoilWater.Drainage as drainage') to a report node so arbitrary outputs are
+    produced. Raises on failure."""
+    kw: dict[str, Any] = {"variable_spec": list(variables), "report_name": report_name}
+    if events:
+        kw["set_event_names"] = list(events)
+    model.add_report_variable(**kw)
+
+
+def result_tables(model: Any) -> list[str]:
+    """Names of the result tables the last run produced. Falls back to ['Report']."""
+    try:
+        tl = list(model.tables_list)
+        return [str(t) for t in tl] if tl else ["Report"]
+    except Exception:
+        return ["Report"]
+
+
+def results_frame(model: Any, report_name: Optional[str] = None) -> Any:
+    """The results DataFrame for a report table (default: the model's combined results).
+    Uses get_simulated_output for a named table, else the .results property."""
+    if report_name:
+        try:
+            return model.get_simulated_output(report_names=[report_name], axis=0)
+        except Exception:
+            pass
+    return model.results
+
+
+def describe_model(model: Any) -> dict[str, Any]:
+    """Assemble a structural summary of a loaded model: node paths, simulations, plants,
+    each report + its current variables/events, and weather/soil presence. All parts are
+    fail-safe ([] / {} on any single failure) so a partial model still describes."""
+    reports: list[dict[str, Any]] = []
+    for rname in list_of_type(model, "Models.Report"):
+        rp = inspect_params(model, "Models.Report", rname)
+        params = rp.get("Parameters", rp) if isinstance(rp, dict) else {}
+        reports.append({
+            "name": rname,
+            "variables": params.get("VariableNames") or params.get("Variables") or [],
+            "events": params.get("EventNames") or params.get("Events") or [],
+        })
+    return {
+        "node_paths": model_paths(model),
+        "simulations": list_of_type(model, "Models.Core.Simulation"),
+        "plants": list_of_type(model, "Models.PMF.Plant"),
+        "reports": reports,
+        "weather": list_of_type(model, "Models.Climate.Weather"),
+        "soils": list_of_type(model, "Models.Soils.Soil"),
+    }
