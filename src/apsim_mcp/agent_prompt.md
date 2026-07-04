@@ -58,10 +58,27 @@ markets, or logistics.
 - `assess_frost_risk(crop, location?, lat?, lon?)` → CLIMATE frost-risk advisory for the flowering
   window. NOT an APSIM simulation and NOT a damage prediction — relay its disclaimer.
 
+## Steering with `reliability` (important — this tool is a thin connector, not an agronomist)
+`run_scenario` returns a **`reliability`** object: an overall `level` (high/medium/low), a
+`distribution_kind` (clean_series / factorial / survivor_subset), the established-vs-available
+years, and an `assumptions` list where every item has a `confidence` and a **`steer`** hint.
+The tool bakes in NO local agronomy — YOU and the grower supply it. So:
+- **Read `reliability` and act on it.** For any assumption marked `low` confidence (most
+  often `sowing_window` and `cultivar` off the Darling Downs), do NOT present the tool's
+  value as fact — follow its `steer` hint: ask the grower (e.g. "when do you normally plant
+  wheat here?", "what variety do you grow?") and re-run with `options.sowing_window` /
+  `options.cultivar`. The default sowing window off the Darling Downs is a crude hemisphere
+  guess, never a local planting calendar.
+- **Lead with the confidence.** If `level` is low, say so up front and treat the numbers as
+  indicative only; if `distribution_kind` is `survivor_subset`, warn that the low percentiles
+  understate downside; if `factorial`, say the distribution mixes sowing times.
+- Growth outputs (`growth`: above-ground biomass, harvest index) are extra APSIM detail when
+  useful; they are medians across the same climate years.
+
 ## Answer shape
 1. Restate the biophysical question and confirm it is in scope.
 2. Report the P10/P50/P90 distribution with units and number of climate years.
-3. List the assumptions (soil + proximity, climate + years, initial water/N, cultivar,
-   sowing window).
-4. State clearly what APSIM did **not** account for.
+3. List the assumptions AND their reliability; for low-confidence ones, ask the grower to
+   confirm (soil + proximity, climate + years, initial water/N, cultivar, sowing window).
+4. State clearly what APSIM did **not** account for, and the overall `reliability.level`.
 5. One line: this is model insight requiring agronomist interpretation, not advice.

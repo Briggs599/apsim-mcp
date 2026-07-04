@@ -73,22 +73,31 @@ signal for un-validated points.
 - Non-bug: `list_options` levers reported as `name: None` did **not** reproduce (levers
   use the `option` key, correctly populated).
 
-## Roadmap (prioritized, NOT yet done)
-1. **Structured-honesty / `reliability` layer** (Finding 1) — highest leverage; separates
-   "it ran" (`ok`) from "it's trustworthy" (`reliability`: high/medium/low), with
-   `distribution_kind`, establishment ratio, and `soil_localized` as first-class fields.
-2. **Real sowing calendars / region profiles** (Finding 2) — replace the blind hemisphere
-   arithmetic; seed a few validated regions with real planting windows + cultivars.
-3. **Expose biomass · LAI · phenology** (physiologist) — `AboveGround.Wt`/`Leaf.LAI` are
-   already in every results row (HI + peak LAI are "one line away"); flowering date needs
-   a report variable added to the crop `.apsimx`.
+## Roadmap
+1. **Structured-honesty / `reliability` layer** (Finding 1) — **DONE**. `run_scenario`
+   returns a `reliability` object: `level` (high/medium/low), `distribution_kind`
+   (clean_series/factorial/survivor_subset), established-vs-available years, and an
+   `assumptions` list where each item has a `confidence` and a **`steer`** hint. Separates
+   "it ran" (`ok`) from "it's trustworthy". agent_prompt.md tells the agent to steer the
+   grower on low-confidence assumptions.
+2. **Real sowing calendars / region profiles** (Finding 2) — **DECLINED BY DESIGN.** The
+   project is a *thin connector*: it must bake in NO local agronomy (regional calendars =
+   more hardcoding, the opposite of the goal). Instead the reliability layer (#1) surfaces
+   the sowing window as a LOW-confidence assumption with a steer hint, so **Claude + the
+   grower** supply the real planting date. This is the deliberate resolution of Finding 2.
+3. **Expose biomass · harvest index** (physiologist) — **DONE**. `run_scenario` returns a
+   `growth` object (above-ground biomass t/ha + harvest index, medians across years) from
+   the `AboveGround.Wt` column. (Peak LAI / flowering date still need a daily report
+   variable in the `.apsimx` — deferred.)
 4. **Risk framing** (climate-risk) — return periods (1-in-N-year), CIs on P10, detrending;
-   frost beyond the Darling Downs.
+   frost beyond the Darling Downs. *(open)*
 5. **Land/no-data gate** (adversarial) — an ocean/ice coordinate should not return
-   `ok=True` on fallback soil.
+   `ok=True` on fallback soil. *(open; partly mitigated — such runs now report
+   `reliability.level: low`.)*
 6. **Systems mode** (systems) — a single-season mode with initial soil-water/N levers is
    the path to real rotation/carryover modelling; until then scope rotation questions as
-   "partial", not clean in-model.
-7. **Governance — resolve DECISIONS D9** (extension): decide audience (portfolio/demo vs
-   grower-facing). If grower-facing, add plain-language risk translation and harden
-   disclaimers before any release.
+   "partial", not clean in-model. *(open)*
+7. **Governance — resolve DECISIONS D9** (extension): audience is **growers, via Claude**
+   (per the maintainer) — the tool is a connector and Claude does the steering. Plain-
+   language risk translation is Claude's job; the tool's contribution is the structured
+   `reliability`/`steer` signal it now emits. *(clarified)*
