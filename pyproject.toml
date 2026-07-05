@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "apsim-mcp"
 version = "0.0.1"
-description = "MCP server to operate the APSIM Next Gen crop simulator in natural language for Australian grain growers."
+description = "MCP server to operate the APSIM Next Gen crop simulator in natural language: a general interface (any model, any output) plus a grain-yield domain pack."
 readme = "README.md"
 requires-python = ">=3.10,<3.14"
 license = { text = "Apache-2.0" }

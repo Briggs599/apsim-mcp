@@ -6,7 +6,7 @@ engine via monkeypatch, which proves the orchestration and fail-closed behaviour
 The golden path (test 17) proves end-to-end plumbing with a fake engine; the
 expected yield BAND is left as an agronomist TODO (see plan doc).
 
-Test map (docs/test_and_eval_plan.md):
+Test map:
   1-10  scope gate / safety           11-14  P10/P50/P90 summary math
   15-16 fail-closed (no fabrication)  17     golden path plumbing
   18-19 assumption surfacing          20     contract + secrets hygiene

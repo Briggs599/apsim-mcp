@@ -2,8 +2,8 @@
 
 IMPORTANT: this is a CLIMATE STATISTIC computed from the SILO daily minimum-
 temperature series — it is NOT an APSIM simulation and NOT a frost-damage
-prediction. APSIM does not model frost events or their yield impact (see
-docs/out_of_model_scope.md). This module answers only: "how often, historically,
+prediction. APSIM does not model frost events or their yield impact. This module
+answers only: "how often, historically,
 did a damaging frost occur during this crop's flowering/grain-set window at this
 point?" Interpreting that into a yield/management decision needs an agronomist.
 
@@ -24,8 +24,8 @@ FROST_THRESHOLD_C = 2.0
 # Per-crop frost-sensitive window on the Darling Downs, as inclusive calendar-month
 # ranges. Winter crops (wheat, chickpea) are frost-exposed at flowering/pod-set in
 # late winter–spring; sorghum is a summer crop (Nov sowing) so flowering frost is not
-# a risk. VALUES ARE PROVISIONAL typical windows (see docs/darling_downs_benchmarks.md
-# for the sourced phenology); an agronomist should confirm per cultivar/sowing.
+# a risk. VALUES ARE PROVISIONAL typical windows; an agronomist should confirm per
+# cultivar/sowing.
 _FROST_WINDOW: dict[str, Optional[tuple[int, int]]] = {
     "wheat": (9, 10),      # Sep–Oct flowering (frost-sensitive at heading)
     "chickpea": (8, 9),    # Aug–Sep flowering/early podding

@@ -52,7 +52,7 @@ def summary() -> None:
 
     with_gold = [q["id"] for q in questions if q.get("gold_answer") is not None]
     print(f"Questions with a cited gold answer: {len(with_gold)}/{len(questions)} "
-          "(from docs/darling_downs_benchmarks.md; rest null where unsourceable). "
+          "(cited published benchmarks; rest null where unsourceable). "
           "Provisional - a local agronomist should ratify before real use.")
 
 
