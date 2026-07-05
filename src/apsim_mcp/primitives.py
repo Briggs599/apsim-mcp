@@ -462,3 +462,110 @@ def close_model(session_id: str) -> dict[str, Any]:
         "note": "session closed and scratch cleaned" if closed
         else "no such session (already closed or expired)",
     }
+
+
+# ---------------------------------------------------------------------------
+# data sources, structural edits, persistence
+# ---------------------------------------------------------------------------
+def _validate_write_path(path: str) -> tuple[bool, str]:
+    """Sandbox a save target: must be a .apsimx path and, if APSIM_MCP_UPLOAD_DIR is set,
+    inside it (no traversal). Unlike a read, the file need not already exist."""
+    import os
+
+    p = os.path.abspath(os.path.expanduser(path))
+    if not p.lower().endswith(".apsimx"):
+        return False, "path must end in .apsimx"
+    allowed = os.environ.get("APSIM_MCP_UPLOAD_DIR")
+    if allowed:
+        allowed_abs = os.path.abspath(os.path.expanduser(allowed))
+        try:
+            inside = os.path.commonpath([p, allowed_abs]) == allowed_abs
+        except ValueError:
+            inside = False
+        if not inside:
+            return False, f"path is outside the allowed dir ({allowed})"
+    return True, p
+
+
+def set_weather(
+    session_id: str, mode: str = "point", lat: Optional[float] = None,
+    lon: Optional[float] = None, start: Optional[int] = None, end: Optional[int] = None,
+    met_path: Optional[str] = None,
+) -> EditResult:
+    """Attach climate to the loaded model: a point (real NASA POWER data; aligns the clock
+    to the start/end years) or a user-supplied .met file."""
+    sess, err = _get_session(session_id)
+    if err:
+        return EditResult(ok=False, session_id=session_id, error=err)
+    try:
+        if mode == "met_file":
+            import os
+
+            if not met_path:
+                return EditResult(ok=False, session_id=session_id,
+                                  error="mode='met_file' needs met_path (a .met file).")
+            if not os.path.isfile(met_path):
+                return EditResult(ok=False, session_id=session_id,
+                                  error=f"no such .met file: {met_path}")
+            engine.set_weather_met(sess.model, met_path)
+            src = f".met file {os.path.basename(met_path)}"
+        elif mode == "point":
+            if lat is None or lon is None:
+                return EditResult(ok=False, session_id=session_id,
+                                  error="mode='point' needs both lat and lon.")
+            if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                return EditResult(ok=False, session_id=session_id,
+                                  error=f"lat/lon out of range: {lat}, {lon}")
+            engine.set_weather_web(sess.model, lat, lon, start=start, end=end)
+            span = f" {start}-{end}" if (start and end) else ""
+            src = f"NASA POWER for ({lat}, {lon}){span}"
+        else:
+            return EditResult(ok=False, session_id=session_id,
+                              error="mode must be 'point' or 'met_file'.")
+    except Exception as e:
+        return EditResult(ok=False, session_id=session_id,
+                          error=f"set_weather failed ({type(e).__name__}: {e})."[:300])
+    sess.log_edit("weather", {"source": src})
+    return EditResult(
+        ok=True, session_id=session_id, applied=[{"target": "weather", "source": src}],
+        notes=["Weather attached. For a point, the clock was aligned to the fetched years "
+               "if you passed start/end."],
+    )
+
+
+def set_soil(session_id: str, lat: Optional[float] = None, lon: Optional[float] = None) -> EditResult:
+    """Attach a soil profile for a point (SoilGrids/ISRIC global grid) to the loaded model."""
+    sess, err = _get_session(session_id)
+    if err:
+        return EditResult(ok=False, session_id=session_id, error=err)
+    if lat is None or lon is None:
+        return EditResult(ok=False, session_id=session_id, error="set_soil needs both lat and lon.")
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return EditResult(ok=False, session_id=session_id, error=f"lat/lon out of range: {lat}, {lon}")
+    try:
+        engine.set_soil_web(sess.model, lat, lon)
+    except Exception as e:
+        return EditResult(ok=False, session_id=session_id,
+                          error=f"set_soil failed ({type(e).__name__}: {e})."[:300])
+    src = f"SoilGrids/ISRIC for ({lat}, {lon})"
+    sess.log_edit("soil", {"source": src})
+    return EditResult(ok=True, session_id=session_id, applied=[{"target": "soil", "source": src}],
+                      notes=["Soil attached (a coarse global grid, not a paddock survey)."])
+
+
+def save_model(session_id: str, path: str) -> dict[str, Any]:
+    """Write the current configured model (with every edit applied) to a .apsimx file so it
+    can be reopened or shared. Honours APSIM_MCP_UPLOAD_DIR as a write jail."""
+    sess, err = _get_session(session_id)
+    if err:
+        return {"ok": False, "session_id": session_id, "error": err}
+    ok2, resolved = _validate_write_path(path)
+    if not ok2:
+        return {"ok": False, "session_id": session_id, "error": resolved}
+    try:
+        engine.save_model_to(sess.model, resolved)
+    except Exception as e:
+        return {"ok": False, "session_id": session_id,
+                "error": f"save failed ({type(e).__name__}: {e})."[:300]}
+    return {"ok": True, "session_id": session_id, "path": resolved, "edits": list(sess.edits),
+            "note": "current configured model (with all edits) written to disk"}
