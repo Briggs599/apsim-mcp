@@ -19,10 +19,7 @@ built-in local agronomy: each run reports how far to trust each assumption and w
 |---|---|
 | `check_answerability(question)` | Whether APSIM can answer it, or where to send it. |
 | `list_capabilities()` | What APSIM can and can't simulate. |
-| `list_options(crop)` | Valid levers, defaults, and cultivars for a crop. |
-| `explain_assumptions(crop, location, …)` | The assumptions a run would use, without running it. |
 | `run_scenario(crop, location, lat?, lon?, options?)` | Run, and return a P10/P50/P90 yield range with reliability and growth. Pass lat/lon for any location. |
-| `compare_scenarios(crop, variants, …)` | Up to six option variants side by side. |
 
 All read-only, so a client can allow them without prompting on every call.
 

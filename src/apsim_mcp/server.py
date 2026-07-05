@@ -54,20 +54,6 @@ def build_server() -> Any:
         return apsim_tools.list_capabilities().to_dict()
 
     @mcp.tool(annotations=READ_NET)
-    def explain_assumptions(
-        crop: str,
-        location: str = "Darling Downs, QLD",
-        lat: Optional[float] = None,
-        lon: Optional[float] = None,
-        sowing_window: Optional[str] = None,
-    ) -> dict:
-        """Surface the assumptions a run would use, without running. Pass lat/lon for a
-        specific point (a non-Darling-Downs location without lat/lon is flagged)."""
-        return apsim_tools.explain_assumptions(
-            crop, location, lat=lat, lon=lon, sowing_window=sowing_window
-        ).to_dict()
-
-    @mcp.tool(annotations=READ_NET)
     def run_scenario(
         crop: str,
         location: str = "Darling Downs, QLD",
@@ -81,27 +67,6 @@ def build_server() -> Any:
         Downs, climate=NASA POWER + soil=SoilGrids and management is flagged not-localized."""
         return apsim_tools.run_scenario(
             crop, location, lat=lat, lon=lon, sowing_window=sowing_window, options=options
-        ).to_dict()
-
-    @mcp.tool(annotations=READ)
-    def list_options(crop: str) -> dict:
-        """List the valid run_scenario `options` for a crop (levers + defaults) and its
-        valid cultivar names. Call this to discover valid inputs before running."""
-        return apsim_tools.list_options(crop).to_dict()
-
-    @mcp.tool(annotations=READ_NET)
-    def compare_scenarios(
-        crop: str,
-        variants: list,
-        location: str = "Darling Downs, QLD",
-        lat: Optional[float] = None,
-        lon: Optional[float] = None,
-    ) -> dict:
-        """Run several option-variants of one crop side-by-side (e.g. N rates or sowing
-        windows). variants = [{"label": str, "options": {...}}, ...] (max 6). Pass
-        lat/lon to compare at any point on Earth."""
-        return apsim_tools.compare_scenarios(
-            crop, variants, location, lat=lat, lon=lon
         ).to_dict()
 
     # -- General "APSIM over MCP" primitives -------------------------------------

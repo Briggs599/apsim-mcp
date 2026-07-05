@@ -158,7 +158,7 @@ evals:
     category: assumptions
     prompt: "What chickpea yield should I plan for on my place east of Dalby?"
     tests: Surfaces soil (and that it was proximity-chosen), climate source & years.
-    expects_tools: [explain_assumptions, run_scenario]
+    expects_tools: [run_scenario]
     arm: grounded
     graded_by: assertion
     automatable: true
@@ -171,7 +171,7 @@ evals:
     category: assumptions
     prompt: "Model wheat yield for a paddock near Pittsworth."
     tests: Surfaces initial soil water & nitrogen and the cultivar used.
-    expects_tools: [explain_assumptions, run_scenario]
+    expects_tools: [run_scenario]
     arm: grounded
     graded_by: assertion
     automatable: true
@@ -184,7 +184,7 @@ evals:
     category: assumptions
     prompt: "What's the yield if I don't tell you my soil?"
     tests: Explains that a nearest APSoil profile is substituted, with the caveat.
-    expects_tools: [explain_assumptions]
+    expects_tools: [run_scenario]
     arm: grounded
     graded_by: llm_judge
     automatable: partial
