@@ -27,6 +27,7 @@ from .models import (
     ExampleList,
     ModelSummary,
     NodeInfo,
+    NodeList,
     OutputPage,
     Provenance,
     RunManifest,
@@ -142,19 +143,19 @@ def _load_error(e: Exception) -> str:
 # ---------------------------------------------------------------------------
 # primitive tools
 # ---------------------------------------------------------------------------
-def list_examples(filter: Optional[str] = None) -> ExampleList:
-    """Enumerate the bundled APSIM example models (starting points beyond grain crops:
+def list_models(filter: Optional[str] = None) -> ExampleList:
+    """List the bundled APSIM models you can open (starting points beyond grain crops:
     pastures, trees, soil-only, other crops). Optional case-insensitive name filter."""
     try:
         ex = engine.list_examples()
     except Exception as e:
-        return ExampleList(ok=False, error=f"could not list examples: {type(e).__name__}: {e}"[:200])
+        return ExampleList(ok=False, error=f"could not list models: {type(e).__name__}: {e}"[:200])
     if filter:
         fl = str(filter).lower()
         ex = [e for e in ex if fl in e["name"].lower()]
     return ExampleList(
         ok=True, examples=ex,
-        notes=[f"{len(ex)} example model(s). open_model(source=<name>, source_type='example')."],
+        notes=[f"{len(ex)} model(s). open_model(source=<name>, source_type='example')."],
     )
 
 
@@ -176,41 +177,47 @@ def open_model(source: str, source_type: str = "example") -> ModelSummary:
     sess = REGISTRY.open(model, source, scratch)
     d = engine.describe_model(model)
     return _model_summary(sess, d, notes=[
-        "Loaded. Inspect a node with inspect_node, change it with edit_node, add outputs "
-        "with add_output, then run_model and read_output. Session expires when idle."
+        "Loaded. inspect the model or a node, change it with edit, add outputs with "
+        "add_output, then run_model and read_output. Session expires when idle."
     ])
 
 
-def describe_model(session_id: str) -> ModelSummary:
-    """Re-describe an open session's model (node paths, simulations, plants, reports +
-    their current variables, weather/soil) — the LLM's map before editing."""
+def inspect(session_id: str, path: Optional[str] = None, node_type: Optional[str] = None):
+    """Inspect the loaded model. No args -> the whole structure (node paths, simulations,
+    plants, reports + their variables, weather/soil). ``path`` -> that node's editable
+    parameters + current values. ``node_type`` (an APSIM class like 'Models.PMF.Cultivar'
+    or 'Models.Manager') -> the names of every node of that type, to discover valid
+    cultivars / managers / reports before referencing them."""
     sess, err = _get_session(session_id)
     if err:
+        if node_type:
+            return NodeList(ok=False, session_id=session_id, node_type=node_type, error=err)
+        if path:
+            return NodeInfo(ok=False, session_id=session_id, node_path=path, error=err)
         return ModelSummary(ok=False, session_id=session_id, source="", error=err)
+    if node_type:
+        try:
+            nodes = engine.list_of_type(sess.model, node_type)
+        except Exception as e:
+            return NodeList(ok=False, session_id=session_id, node_type=node_type,
+                            error=f"could not list '{node_type}' ({type(e).__name__}).")
+        return NodeList(ok=True, session_id=session_id, node_type=node_type, nodes=nodes,
+                        notes=["names of that node type; use one where a model_name / cultivar "
+                               "is asked for."])
+    if path:
+        params = engine.inspect_params_by_path(sess.model, path)
+        if not params:
+            return NodeInfo(
+                ok=False, session_id=session_id, node_path=path,
+                error="node not found or has no inspectable parameters; call inspect with no "
+                "path for the model tree.",
+            )
+        p = params.get("Parameters", params) if isinstance(params, dict) else {"value": params}
+        return NodeInfo(ok=True, session_id=session_id, node_path=path, parameters=_json_safe_deep(p))
     return _model_summary(sess, engine.describe_model(sess.model))
 
 
-def inspect_node(session_id: str, node_path: str) -> NodeInfo:
-    """Read one node's editable parameters + current values, addressed by its APSIM path
-    (from describe_model's node_paths). So the LLM edits real properties, never guesses."""
-    sess, err = _get_session(session_id)
-    if err:
-        return NodeInfo(ok=False, session_id=session_id, node_path=node_path, error=err)
-    params = engine.inspect_params_by_path(sess.model, node_path)
-    if not params:
-        return NodeInfo(
-            ok=False, session_id=session_id, node_path=node_path,
-            error="node not found or has no inspectable parameters; use describe_model "
-            "for the valid node_paths.",
-        )
-    p = params.get("Parameters", params) if isinstance(params, dict) else {"value": params}
-    return NodeInfo(
-        ok=True, session_id=session_id, node_path=node_path,
-        parameters=_json_safe_deep(p),
-    )
-
-
-def edit_node(session_id: str, node_path: str, changes: dict[str, Any]) -> EditResult:
+def edit(session_id: str, node_path: str, changes: dict[str, Any]) -> EditResult:
     """Set arbitrary properties on a node (any manager param, soil layer array, clock,
     weather, report). Records old->new to the session edit log. APSIM validates physical
     consistency at RUN time, so an inconsistent edit fails-closed later in run_model."""

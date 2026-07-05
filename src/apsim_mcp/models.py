@@ -320,11 +320,27 @@ class RunManifest:
 
 @dataclass
 class ExampleList:
-    """What ``list_examples`` returns: the bundled APSIM example library (starting
+    """What ``list_models`` returns: the bundled APSIM example library (starting
     points beyond the three grain crops — pastures, trees, soil-only, other crops)."""
 
     ok: bool
     examples: list[dict[str, Any]] = field(default_factory=list)  # [{name, path}]
+    notes: list[str] = field(default_factory=list)
+    error: Optional[str] = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class NodeList:
+    """What ``inspect(node_type=...)`` returns: the names of every node of an APSIM type,
+    so an LLM can discover valid cultivars / managers / reports before referencing them."""
+
+    ok: bool
+    session_id: Optional[str]
+    node_type: str
+    nodes: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     error: Optional[str] = None
 

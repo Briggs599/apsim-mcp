@@ -109,11 +109,11 @@ def build_server() -> Any:
     # (list_examples -> open_model -> describe/inspect -> edit/add_output -> run -> read).
     # All are read-only w.r.t. external systems; open/run touch the disk/engine (openWorld).
     @mcp.tool(annotations=READ)
-    def list_examples(filter: Optional[str] = None) -> dict:
-        """List bundled APSIM example models to open — pastures, trees, soil-only sims and
-        crops beyond grain. Optional case-insensitive name filter. Start here to discover
-        what you can load."""
-        return primitives.list_examples(filter).to_dict()
+    def list_models(filter: Optional[str] = None) -> dict:
+        """List bundled APSIM models to open — pastures, trees, soil-only sims and crops
+        beyond grain. Optional case-insensitive name filter. Start here to discover what you
+        can load."""
+        return primitives.list_models(filter).to_dict()
 
     @mcp.tool(annotations=READ_NET)
     def open_model(source: str, source_type: str = "example") -> dict:
@@ -123,23 +123,20 @@ def build_server() -> Any:
         return primitives.open_model(source, source_type).to_dict()
 
     @mcp.tool(annotations=READ)
-    def describe_model(session_id: str) -> dict:
-        """Re-describe an open session's model: node paths, simulations, plants, and each
-        report's current variables/events. The map to navigate before editing."""
-        return primitives.describe_model(session_id).to_dict()
+    def inspect(session_id: str, path: Optional[str] = None, node_type: Optional[str] = None) -> dict:
+        """Inspect the loaded model. No path/node_type: the whole structure (node paths,
+        simulations, plants, reports). path: that node's editable parameters + current
+        values. node_type (an APSIM class like 'Models.PMF.Cultivar'): the names of every
+        node of that type — discover valid cultivars / managers / reports before you use them."""
+        return primitives.inspect(session_id, path=path, node_type=node_type).to_dict()
 
     @mcp.tool(annotations=READ)
-    def inspect_node(session_id: str, node_path: str) -> dict:
-        """Read one node's editable parameters + current values, addressed by an APSIM
-        node_path (from describe_model), so edits target real properties not guesses."""
-        return primitives.inspect_node(session_id, node_path).to_dict()
-
-    @mcp.tool(annotations=READ)
-    def edit_node(session_id: str, node_path: str, changes: dict) -> dict:
-        """Set arbitrary properties on a node (a manager param, a soil-layer array, the
-        clock, weather). Recorded to the session edit log; APSIM validates physical
-        consistency at run time, so an inconsistent edit fails-closed in run_model."""
-        return primitives.edit_node(session_id, node_path, changes).to_dict()
+    def edit(session_id: str, node_path: str, changes: dict) -> dict:
+        """Set arbitrary properties on a node (a manager param, a soil-layer array, the clock,
+        weather), addressed by its node_path from inspect. Recorded to the session edit log;
+        APSIM validates physical consistency at run time, so an inconsistent edit fails-closed
+        in run_model."""
+        return primitives.edit(session_id, node_path, changes).to_dict()
 
     @mcp.tool(annotations=READ)
     def add_output(
