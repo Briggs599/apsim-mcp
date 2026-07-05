@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-_HARNESS = Path(__file__).resolve().parents[1] / "eval" / "harness.py"
+_HARNESS = Path(__file__).resolve().parent / "eval" / "harness.py"
 _spec = importlib.util.spec_from_file_location("apsim_eval_harness", _HARNESS)
 harness = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(harness)  # type: ignore[union-attr]
