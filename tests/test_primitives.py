@@ -1,0 +1,479 @@
+"""Tests for the general primitive tool layer (primitives.py).
+
+Pure paths monkeypatch `primitives.engine.<fn>` and swap in a fresh `SessionRegistry`
+(via `primitives.REGISTRY`), so the tool orchestration — sessions, fail-closed, provenance
+edit-log, bounded output — is exercised WITHOUT APSIM. A tiny `_FakeFrame` covers the
+summary + fail-closed paths with no pandas; `read_output`'s rows/timeseries/aggregate modes
+use real tiny DataFrames under `importorskip("pandas")` (faking pandas semantics would test
+the fake). One engine-gated test runs the whole loop against the real engine.
+"""
+
+from __future__ import annotations
+
+import itertools
+import os
+
+import pytest
+
+from apsim_mcp import primitives
+from apsim_mcp.session import SessionRegistry
+
+
+# --- deterministic clock / ids ---------------------------------------------
+class _Clock:
+    def __init__(self, t: float = 1000.0):
+        self.t = float(t)
+
+    def __call__(self) -> float:
+        return self.t
+
+
+def _idgen(prefix: str = "S"):
+    c = itertools.count(1)
+    return lambda: f"{prefix}{next(c)}"
+
+
+# --- fake frame (pandas-free: enough for summary + fail-closed) -------------
+class _FakeCol:
+    def __init__(self, data):
+        self._d = list(data)
+        self.dtype = "float64"
+
+    def tolist(self):
+        return self._d
+
+
+class _FakeFrame:
+    def __init__(self, cols):
+        self._cols = {k: list(v) for k, v in cols.items()}
+
+    @property
+    def columns(self):
+        return list(self._cols)
+
+    def __len__(self):
+        return max((len(v) for v in self._cols.values()), default=0)
+
+    def __getitem__(self, key):
+        return _FakeCol(self._cols[key])
+
+
+def _FRAME():
+    return _FakeFrame({"Yield": [1.0, 2.0, 3.0], "Extra": [10.0, 20.0, 30.0]})
+
+
+FAKE_MODEL = object()
+
+
+def _load_raises(source, source_type="example"):
+    raise RuntimeError("APSIM Next Gen is not installed or could not be found")
+
+
+def _load_must_not_fire(*a, **k):
+    raise AssertionError("engine.load_model called before path validation ran")
+
+
+def _wire(monkeypatch, **over):
+    """Patch every engine boundary primitives.py uses. Override any via kwargs."""
+    defaults = {
+        "list_examples": lambda: [{"name": "Maize", "path": "/x/Maize.apsimx"}],
+        "load_model": lambda source, source_type="example": (FAKE_MODEL, "scratch_x"),
+        "describe_model": lambda m: {
+            "node_paths": [".Simulations.Simulation.Clock"], "simulations": ["Simulation"],
+            "plants": ["Maize"],
+            "reports": [{"name": "Report", "variables": ["Yield"], "events": ["[Clock].EndOfDay"]}],
+            "weather": ["Weather"], "soils": ["Soil"],
+        },
+        "inspect_params_by_path": lambda m, path: {"Parameters": {"Start": "1900-01-01"}},
+        "edit_by_path": lambda m, path, changes: None,
+        "add_report_vars": lambda m, variables, report_name="Report", events=None: None,
+        "run_model": lambda m: _FRAME(),
+        "result_tables": lambda m: ["Report"],
+        "results_frame": lambda m, report_name=None: _FRAME(),
+    }
+    defaults.update(over)
+    for name, fn in defaults.items():
+        monkeypatch.setattr(primitives.engine, name, fn)
+
+
+@pytest.fixture
+def reg(monkeypatch):
+    r = SessionRegistry(clock=_Clock(1000.0), id_gen=_idgen())
+    monkeypatch.setattr(primitives, "REGISTRY", r)
+    return r
+
+
+def _open(monkeypatch, **over):
+    _wire(monkeypatch, **over)
+    ms = primitives.open_model("Maize", "example")
+    assert ms.ok, ms.error
+    return ms.session_id
+
+
+# --- list_examples ---------------------------------------------------------
+def test_list_examples_ok(reg, monkeypatch):
+    _wire(monkeypatch)
+    el = primitives.list_examples()
+    assert el.ok and el.examples == [{"name": "Maize", "path": "/x/Maize.apsimx"}]
+
+
+def test_list_examples_filter(reg, monkeypatch):
+    _wire(monkeypatch, list_examples=lambda: [{"name": "Maize", "path": "a"}, {"name": "Wheat", "path": "b"}])
+    el = primitives.list_examples("whe")
+    assert el.ok and [e["name"] for e in el.examples] == ["Wheat"]
+
+
+def test_list_examples_error_failcloses(reg, monkeypatch):
+    def boom():
+        raise RuntimeError("no examples dir")
+    _wire(monkeypatch, list_examples=boom)
+    el = primitives.list_examples()
+    assert el.ok is False and el.examples == []
+
+
+# --- open_model + registration ---------------------------------------------
+def test_open_model_success_registers(reg, monkeypatch):
+    _wire(monkeypatch)
+    ms = primitives.open_model("Maize", "example")
+    assert ms.ok and ms.session_id is not None
+    assert ms.plants == ["Maize"]
+    assert reg.get(ms.session_id) is not None and reg.count() == 1
+
+
+def test_open_model_bad_source_type(reg, monkeypatch):
+    _wire(monkeypatch)
+    ms = primitives.open_model("Maize", "url")
+    assert ms.ok is False and "source_type" in ms.error and reg.count() == 0
+
+
+def test_open_model_failcloses_on_engine_error(reg, monkeypatch):
+    _wire(monkeypatch, load_model=_load_raises)
+    ms = primitives.open_model("Maize")
+    assert ms.ok is False and ms.session_id is None
+    assert "not installed" in ms.error and reg.count() == 0
+
+
+# --- BYO .apsimx path sandbox (validation runs BEFORE the engine) ----------
+def test_open_path_bad_extension(reg, monkeypatch, tmp_path):
+    _wire(monkeypatch, load_model=_load_must_not_fire)
+    f = tmp_path / "model.txt"
+    f.write_text("x")
+    ms = primitives.open_model(str(f), "path")
+    assert ms.ok is False and ".apsimx" in ms.error
+
+
+def test_open_path_missing_file(reg, monkeypatch, tmp_path):
+    _wire(monkeypatch, load_model=_load_must_not_fire)
+    ms = primitives.open_model(str(tmp_path / "nope.apsimx"), "path")
+    assert ms.ok is False and "no such .apsimx" in ms.error
+
+
+def test_open_path_outside_upload_jail(reg, monkeypatch, tmp_path):
+    _wire(monkeypatch, load_model=_load_must_not_fire)
+    jail = tmp_path / "jail"
+    jail.mkdir()
+    monkeypatch.setenv("APSIM_MCP_UPLOAD_DIR", str(jail))
+    outside = tmp_path / "outside.apsimx"
+    outside.write_text("x")
+    ms = primitives.open_model(str(outside), "path")
+    assert ms.ok is False and "outside the allowed" in ms.error
+
+
+def test_open_path_inside_jail_passes(reg, monkeypatch, tmp_path):
+    _wire(monkeypatch)
+    jail = tmp_path / "jail"
+    jail.mkdir()
+    monkeypatch.setenv("APSIM_MCP_UPLOAD_DIR", str(jail))
+    inside = jail / "m.apsimx"
+    inside.write_text("x")
+    ms = primitives.open_model(str(inside), "path")
+    assert ms.ok and ms.session_id is not None
+
+
+def test_open_path_no_jail_allows_existing_apsimx(reg, monkeypatch, tmp_path):
+    _wire(monkeypatch)
+    monkeypatch.delenv("APSIM_MCP_UPLOAD_DIR", raising=False)
+    f = tmp_path / "m.apsimx"
+    f.write_text("x")
+    ms = primitives.open_model(str(f), "path")
+    assert ms.ok
+
+
+# --- session gating on every tool ------------------------------------------
+def _boom_all(monkeypatch):
+    def boom(*a, **k):
+        raise AssertionError("engine touched before the session check")
+    for name in ("load_model", "describe_model", "inspect_params_by_path", "edit_by_path",
+                 "add_report_vars", "run_model", "result_tables", "results_frame"):
+        monkeypatch.setattr(primitives.engine, name, boom)
+
+
+@pytest.mark.parametrize("call", [
+    lambda: primitives.describe_model("bad"),
+    lambda: primitives.inspect_node("bad", "[Clock]"),
+    lambda: primitives.edit_node("bad", "[Clock]", {"Start": "x"}),
+    lambda: primitives.add_output("bad", ["x"]),
+    lambda: primitives.run_model("bad"),
+    lambda: primitives.read_output("bad"),
+], ids=["describe", "inspect", "edit", "add_output", "run", "read"])
+def test_tools_reject_unknown_session(reg, monkeypatch, call):
+    _boom_all(monkeypatch)  # any engine call would raise -> proves session check is first
+    out = call().to_dict()
+    assert out["ok"] is False
+    assert "Unknown or expired session" in (out["error"] or "")
+
+
+def test_empty_session_id_message(reg, monkeypatch):
+    _boom_all(monkeypatch)
+    assert "session_id is required" in (primitives.describe_model("").error or "")
+
+
+def test_expired_session_rejected(monkeypatch):
+    clk = _Clock(1000.0)
+    r = SessionRegistry(ttl_seconds=1, clock=clk, id_gen=_idgen())
+    monkeypatch.setattr(primitives, "REGISTRY", r)
+    sid = _open(monkeypatch)
+    clk.t = 2000.0  # past ttl
+    out = primitives.run_model(sid)
+    assert out.ok is False and "Unknown or expired" in out.error
+
+
+# --- inspect_node ----------------------------------------------------------
+def test_inspect_node_ok(reg, monkeypatch):
+    sid = _open(monkeypatch, inspect_params_by_path=lambda m, path: {"Parameters": {"Start": "2000", "End": "2010"}})
+    ni = primitives.inspect_node(sid, "[Clock]")
+    assert ni.ok and ni.parameters == {"Start": "2000", "End": "2010"}
+
+
+def test_inspect_node_empty_failcloses(reg, monkeypatch):
+    sid = _open(monkeypatch, inspect_params_by_path=lambda m, path: {})
+    ni = primitives.inspect_node(sid, "[Nope]")
+    assert ni.ok is False and "node not found" in ni.error
+
+
+# --- edit_node: provenance from/to + integrity -----------------------------
+def test_edit_node_records_from_to(reg, monkeypatch):
+    sid = _open(monkeypatch)  # before-params: {"Start": "1900-01-01"}
+    er = primitives.edit_node(sid, "[Clock]", {"Start": "1990-01-01"})
+    assert er.ok
+    assert er.applied[0] == {"target": "[Clock]", "property": "Start", "to": "1990-01-01", "from": "1900-01-01"}
+    assert reg.get(sid).edits[-1] == {"target": "[Clock]", "property": "Start", "from": "1900-01-01", "to": "1990-01-01"}
+
+
+def test_edit_node_missing_before_omits_from(reg, monkeypatch):
+    sid = _open(monkeypatch, inspect_params_by_path=lambda m, path: {"Parameters": {}})
+    er = primitives.edit_node(sid, "[Clock]", {"Start": "1990"})
+    assert er.ok and er.applied[0].get("from") is None
+    assert reg.get(sid).edits[-1]["to"] == "1990"
+
+
+def test_edit_node_empty_changes_rejected(reg, monkeypatch):
+    sid = _open(monkeypatch)
+    er = primitives.edit_node(sid, "[Clock]", {})
+    assert er.ok is False and "non-empty" in er.error
+    assert reg.get(sid).edits == []
+
+
+def test_edit_node_failcloses_and_does_not_log(reg, monkeypatch):
+    def boom_edit(m, path, changes):
+        raise RuntimeError("bad property")
+    sid = _open(monkeypatch, edit_by_path=boom_edit)
+    er = primitives.edit_node(sid, "[Clock]", {"Start": "1990"})
+    assert er.ok is False and "edit failed" in er.error
+    assert reg.get(sid).edits == []  # a failed edit is NOT logged (provenance integrity)
+
+
+# --- add_output ------------------------------------------------------------
+def test_add_output_logs_variables(reg, monkeypatch):
+    sid = _open(monkeypatch)
+    er = primitives.add_output(sid, ["[Soil].SW as sw"])
+    assert er.ok and er.applied == [{"target": "Report", "added": "[Soil].SW as sw"}]
+    assert reg.get(sid).edits[-1] == {"target": "Report", "added_variables": ["[Soil].SW as sw"], "events": None}
+
+
+def test_add_output_str_coerced_and_events(reg, monkeypatch):
+    sid = _open(monkeypatch)
+    er = primitives.add_output(sid, "[Soil].SW as sw", events=["[Clock].EndOfDay"])
+    assert er.ok
+    assert reg.get(sid).edits[-1]["added_variables"] == ["[Soil].SW as sw"]
+    assert reg.get(sid).edits[-1]["events"] == ["[Clock].EndOfDay"]
+
+
+def test_add_output_empty_rejected(reg, monkeypatch):
+    sid = _open(monkeypatch)
+    er = primitives.add_output(sid, [])
+    assert er.ok is False and "non-empty" in er.error
+
+
+# --- run_model: manifest + fail-closed -------------------------------------
+def test_run_model_returns_manifest(reg, monkeypatch):
+    sid = _open(monkeypatch)
+    primitives.edit_node(sid, "[Clock]", {"Start": "1990-01-01"})  # log one edit
+    rm = primitives.run_model(sid)
+    assert rm.ok and rm.status == "ok" and rm.run_id == f"{sid}-run1"
+    assert rm.tables == [{"name": "Report", "n_rows": 3, "columns": ["Yield", "Extra"]}]
+    assert rm.provenance and rm.provenance["edits"]  # edit-log echoed in provenance
+    assert reg.get(sid).n_runs == 1
+
+
+def test_run_model_increments_run_id(reg, monkeypatch):
+    sid = _open(monkeypatch)
+    primitives.run_model(sid)
+    rm = primitives.run_model(sid)
+    assert rm.run_id == f"{sid}-run2" and reg.get(sid).n_runs == 2
+
+
+def test_run_model_failcloses(reg, monkeypatch):
+    def boom_run(m):
+        raise RuntimeError("engine crashed mid-run")
+    sid = _open(monkeypatch, run_model=boom_run)
+    rm = primitives.run_model(sid)
+    assert rm.ok is False and rm.status == "failed" and rm.error
+    assert rm.tables == [] and rm.provenance is not None
+    assert reg.get(sid).n_runs == 0  # not incremented on failure
+
+
+# --- read_output: pure summary + fail-closed (no pandas) -------------------
+def test_read_output_requires_prior_run(reg, monkeypatch):
+    sid = _open(monkeypatch)
+    page = primitives.read_output(sid)
+    assert page.ok is False and "run_model first" in page.error
+
+
+def test_read_output_summary(reg, monkeypatch):
+    sid = _open(monkeypatch)
+    primitives.run_model(sid)
+    page = primitives.read_output(sid, mode="summary")
+    assert page.ok and page.mode == "summary" and page.n_total_rows == 3
+    cols = {s["column"]: s for s in page.summary}
+    assert set(cols) == {"Yield", "Extra"}
+    assert cols["Yield"]["n"] == 3 and cols["Yield"]["p50"] == 2.0
+    assert page.elided["rows_omitted"] == 0 and page.provenance is not None
+
+
+def test_read_output_summary_select_omits_columns(reg, monkeypatch):
+    sid = _open(monkeypatch)
+    primitives.run_model(sid)
+    page = primitives.read_output(sid, mode="summary", select=["Yield"])
+    assert page.ok and [s["column"] for s in page.summary] == ["Yield"]
+    assert page.elided["columns_omitted"] == ["Extra"]
+
+
+def test_read_output_table_read_error_failcloses(reg, monkeypatch):
+    def boom_rf(m, report_name=None):
+        raise RuntimeError("no such table")
+    sid = _open(monkeypatch, results_frame=boom_rf)  # run_model falls back; read fails
+    primitives.run_model(sid)
+    page = primitives.read_output(sid)
+    assert page.ok is False and "could not read table" in page.error
+
+
+def test_read_output_none_frame_failcloses(reg, monkeypatch):
+    sid = _open(monkeypatch, results_frame=lambda m, report_name=None: None)
+    primitives.run_model(sid)
+    page = primitives.read_output(sid)
+    assert page.ok is False and "no data" in page.error
+
+
+# --- read_output: pandas modes (real tiny DataFrames) ----------------------
+def _wire_df(monkeypatch, df):
+    _wire(monkeypatch, run_model=lambda m: df, results_frame=lambda m, report_name=None: df,
+          result_tables=lambda m: ["Report"])
+
+
+def test_read_output_rows_paginates_and_elides(reg, monkeypatch):
+    pd = pytest.importorskip("pandas")
+    df = pd.DataFrame({"a": [0, 1, 2, 3, 4], "b": [5, 6, 7, 8, 9]})
+    _wire_df(monkeypatch, df)
+    sid = primitives.open_model("Maize").session_id
+    primitives.run_model(sid)
+    page = primitives.read_output(sid, mode="rows", limit=2, offset=1)
+    assert page.ok and page.n_total_rows == 5 and page.n_returned == 2 and page.offset == 1
+    assert page.has_more is True and page.n_returned <= 2
+    assert page.rows == [{"a": 1, "b": 6}, {"a": 2, "b": 7}]
+    assert page.elided["rows_omitted"] == 2
+
+
+def test_read_output_rows_select_subsets_columns(reg, monkeypatch):
+    pd = pytest.importorskip("pandas")
+    df = pd.DataFrame({"a": [0, 1], "b": [5, 6]})
+    _wire_df(monkeypatch, df)
+    sid = primitives.open_model("Maize").session_id
+    primitives.run_model(sid)
+    page = primitives.read_output(sid, mode="rows", select=["a"])
+    assert page.ok and page.rows == [{"a": 0}, {"a": 1}]
+    assert "b" in page.elided["columns_omitted"]
+
+
+def test_read_output_aggregate(reg, monkeypatch):
+    pd = pytest.importorskip("pandas")
+    df = pd.DataFrame({"g": ["x", "x", "y"], "v": [1.0, 3.0, 5.0]})
+    _wire_df(monkeypatch, df)
+    sid = primitives.open_model("Maize").session_id
+    primitives.run_model(sid)
+    page = primitives.read_output(sid, mode="aggregate", group_by=["g"], agg={"v": "mean"})
+    assert page.ok
+    assert {r["g"]: r["v"] for r in page.rows} == {"x": 2.0, "y": 5.0}
+    bad = primitives.read_output(sid, mode="aggregate")  # missing group_by/agg
+    assert bad.ok is False and "group_by" in bad.error
+
+
+def test_read_output_timeseries_resample(reg, monkeypatch):
+    pd = pytest.importorskip("pandas")
+    df = pd.DataFrame({"Clock.Today": pd.date_range("2000-01-01", periods=45, freq="D"),
+                       "v": range(45)})
+    _wire_df(monkeypatch, df)
+    sid = primitives.open_model("Maize").session_id
+    primitives.run_model(sid)
+    page = primitives.read_output(sid, mode="timeseries", resample="monthly")
+    assert page.ok and page.mode == "timeseries" and page.rows
+    bad = primitives.read_output(sid, mode="timeseries", resample="weekly")
+    assert bad.ok is False and "resample must be" in bad.error
+
+
+def test_read_output_row_cap_clamped(reg, monkeypatch):
+    pd = pytest.importorskip("pandas")
+    df = pd.DataFrame({"a": range(5)})
+    _wire_df(monkeypatch, df)
+    sid = primitives.open_model("Maize").session_id
+    primitives.run_model(sid)
+    page = primitives.read_output(sid, mode="rows", limit=5000)  # clamped to _ROW_CAP
+    assert page.ok and page.n_returned == 5  # only 5 rows exist; no error
+
+
+# --- close_model -----------------------------------------------------------
+def test_close_model_idempotent(reg, monkeypatch):
+    sid = _open(monkeypatch)
+    first = primitives.close_model(sid)
+    assert first == {"ok": True, "closed": True, "session_id": sid,
+                     "note": "session closed and scratch cleaned"}
+    assert primitives.close_model(sid)["closed"] is False
+
+
+# --- engine-gated: the whole loop against the real engine ------------------
+@pytest.mark.engine
+def test_engine_primitive_workflow_maize():
+    pytest.importorskip("apsimNGpy")
+    if not os.environ.get("APSIM_BIN_PATH"):
+        pytest.skip("set APSIM_BIN_PATH (+ APSIM_MCP_WORKDIR on D:) to run the real engine")
+    cwd = os.getcwd()
+    sid = None
+    try:
+        opened = primitives.open_model("Maize", "example")  # non-grain example, real REGISTRY
+        assert opened.ok, opened.error
+        sid = opened.session_id
+        clock_path = next(p for p in opened.node_paths if "Clock" in p)
+        assert primitives.edit_node(sid, clock_path, {"Start": "1990-01-01", "End": "1992-12-31"}).ok
+        assert primitives.add_output(sid, ["[Soil].SoilWater.Drainage as drainage"]).ok
+        run = primitives.run_model(sid)
+        assert run.ok, run.error
+        assert run.tables and run.run_id and run.provenance["edits"]
+        tbl = run.tables[0]["name"]
+        summ = primitives.read_output(sid, table=tbl, mode="summary")
+        assert summ.ok and summ.summary and summ.elided is not None
+        rows = primitives.read_output(sid, table=tbl, mode="rows", limit=5)
+        assert rows.ok and rows.n_returned <= 5
+    finally:
+        if sid:
+            primitives.close_model(sid)
+        os.chdir(cwd)
