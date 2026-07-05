@@ -823,47 +823,7 @@ def test_localize_notes_caution_when_clock_align_fails(tmp_path):
     assert any("CAUTION" in n and "Clock" in n for n in notes)  # surfaced, not swallowed
 
 
-# --- frost-risk advisory (climate stat, non-APSIM) + scope pointers --------
-def test_frost_window_for_crop():
-    from apsim_mcp import frost
-    assert frost.window_for("sorghum") is None  # summer crop, frost N/A
-    assert frost.window_for("wheat") == (9, 10)
-
-
-def test_frost_compute_from_met(tmp_path):
-    from apsim_mcp import frost
-    met = tmp_path / "t.met"
-    met.write_text(
-        "[weather.met.weather]\ntav = 17\namp = 12\n"
-        "year day radn maxt mint rain evap vp code\n"
-        "1990 250 20 18 1.5 0 5 15 222222\n"  # ~7-Sep, frost (mint <= 2)
-        "1990 251 20 19 5.0 0 5 15 222222\n"
-        "1991 250 20 18 3.0 0 5 15 222222\n",  # ~7-Sep, no frost
-        encoding="utf-8",
-    )
-    r = frost.compute_frost_risk(str(met), (9, 10))
-    assert r["n_years"] == 2
-    assert r["p_frost_year"] == 0.5  # 1 of 2 years had an in-window frost
-
-
-def test_assess_frost_risk_summer_crop_not_applicable():
-    r = apsim_tools.assess_frost_risk("sorghum")
-    assert r.ok is True and r.applicable is False
-    assert any("summer crop" in n.lower() for n in r.notes)
-    assert any("not an apsim" in n.lower() for n in r.notes)  # disclaimer present
-
-
-def test_assess_frost_risk_unsupported_crop():
-    r = apsim_tools.assess_frost_risk("barley")
-    assert r.ok is False and "Unsupported" in (r.error or "")
-
-
-def test_assess_frost_risk_not_available_off_darling_downs():
-    r = apsim_tools.assess_frost_risk("wheat", lat=42.06, lon=-93.88)  # Iowa
-    assert r.ok is True and r.applicable is False
-    assert any("curated only for the Darling Downs" in n for n in r.notes)
-
-
+# --- scope refusal pointers ------------------------------------------------
 def test_scope_refusal_points_to_specialist():
     r = check_answerability("Should I spray for helicoverpa in my sorghum?")
     assert r.verdict == "out_of_model"
@@ -961,11 +921,10 @@ def test_compare_scenarios_guards():
 def test_contract_thin_surface_and_no_hardcoded_secrets():
     import apsim_mcp
 
-    # Thin surface: exactly the seven intended tools, no engine internals leaked.
+    # Grain domain pack: exactly the six intended grain tools, no engine internals leaked.
     assert set(apsim_mcp.__all__) == {
         "check_answerability", "list_capabilities",
         "explain_assumptions", "run_scenario",
-        "assess_frost_risk",   # climate advisory, explicitly non-APSIM
         "list_options",        # discovery: valid levers + cultivars per crop
         "compare_scenarios",   # run several option-variants side-by-side
     }
@@ -1059,16 +1018,3 @@ def test_engine_golden_other_crops_real(crop):
     assert d.n_years >= 1 and d.unit == "t/ha"
     assert 0 < d.p50 < 30  # sane t/ha magnitude (plumbing check, not agronomy)
     assert r.assumptions is not None
-
-
-@pytest.mark.engine
-def test_engine_frost_risk_wheat_real():
-    """Frost advisory against real SILO climate (needs SILO_USERNAME + a .met fetch;
-    no APSIM engine required, but grouped as engine so it opts in explicitly)."""
-    if not os.environ.get("SILO_USERNAME"):
-        pytest.skip("set SILO_USERNAME (+ APSIM_MCP_WORKDIR) to fetch real climate")
-    r = apsim_tools.assess_frost_risk("wheat")
-    assert r.ok is True and r.applicable is True
-    assert r.n_years and r.n_years > 10
-    assert 0.0 <= r.p_frost_year <= 1.0
-    assert any("not an apsim" in n.lower() for n in r.notes)  # disclaimer always present

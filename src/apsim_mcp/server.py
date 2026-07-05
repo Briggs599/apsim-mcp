@@ -82,18 +82,6 @@ def build_server() -> Any:
             crop, location, lat=lat, lon=lon, sowing_window=sowing_window, options=options
         ).to_dict()
 
-    @mcp.tool(annotations=READ_NET)
-    def assess_frost_risk(
-        crop: str,
-        location: str = "Darling Downs, QLD",
-        lat: Optional[float] = None,
-        lon: Optional[float] = None,
-    ) -> dict:
-        """CLIMATE-based frost-risk advisory (NOT an APSIM simulation, NOT a damage
-        prediction): historical frost frequency in the crop's flowering window. Curated
-        for the Darling Downs only; a lat/lon returns applicable=False."""
-        return apsim_tools.assess_frost_risk(crop, location, lat=lat, lon=lon).to_dict()
-
     @mcp.tool(annotations=READ)
     def list_options(crop: str) -> dict:
         """List the valid run_scenario `options` for a crop (levers + defaults) and its

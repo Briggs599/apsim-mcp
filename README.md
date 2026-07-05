@@ -23,7 +23,6 @@ built-in local agronomy: each run reports how far to trust each assumption and w
 | `explain_assumptions(crop, location, …)` | The assumptions a run would use, without running it. |
 | `run_scenario(crop, location, lat?, lon?, options?)` | Run, and return a P10/P50/P90 yield range with reliability and growth. Pass lat/lon for any location. |
 | `compare_scenarios(crop, variants, …)` | Up to six option variants side by side. |
-| `assess_frost_risk(crop, …)` | A climate frost-risk figure for the Darling Downs (not a simulation). |
 
 All read-only, so a client can allow them without prompting on every call.
 
@@ -67,7 +66,7 @@ a reason when a run fails.
 
 ## How it works
 
-A pure core (the scope gate, crop catalogue, percentile maths, and frost calculation) uses only the
+A pure core (the scope gate, crop catalogue, and percentile maths) uses only the
 standard library, so the tests run without the engine. The engine parts — apsimNGpy driving APSIM,
 plus the data sources — load lazily and fail safe. Management is read back after each run so the
 report matches what ran.
