@@ -90,6 +90,10 @@ def _wire(monkeypatch, **over):
         "run_model": lambda m: _FRAME(),
         "result_tables": lambda m: ["Report"],
         "results_frame": lambda m, report_name=None: _FRAME(),
+        "set_weather_web": lambda m, lat, lon, start=None, end=None, source="nasa": None,
+        "set_weather_met": lambda m, met_path: None,
+        "set_soil_web": lambda m, lat, lon, source="isric": None,
+        "save_model_to": lambda m, path: path,
     }
     defaults.update(over)
     for name, fn in defaults.items():
@@ -204,7 +208,8 @@ def _boom_all(monkeypatch):
     def boom(*a, **k):
         raise AssertionError("engine touched before the session check")
     for name in ("load_model", "describe_model", "inspect_params_by_path", "edit_by_path",
-                 "add_report_vars", "run_model", "result_tables", "results_frame"):
+                 "add_report_vars", "run_model", "result_tables", "results_frame",
+                 "set_weather_web", "set_weather_met", "set_soil_web", "save_model_to"):
         monkeypatch.setattr(primitives.engine, name, boom)
 
 
@@ -215,7 +220,10 @@ def _boom_all(monkeypatch):
     lambda: primitives.add_output("bad", ["x"]),
     lambda: primitives.run_model("bad"),
     lambda: primitives.read_output("bad"),
-], ids=["describe", "inspect", "edit", "add_output", "run", "read"])
+    lambda: primitives.set_weather("bad", lat=1.0, lon=2.0),
+    lambda: primitives.set_soil("bad", lat=1.0, lon=2.0),
+], ids=["describe", "inspect", "edit", "add_output", "run", "read",
+        "set_weather", "set_soil"])
 def test_tools_reject_unknown_session(reg, monkeypatch, call):
     _boom_all(monkeypatch)  # any engine call would raise -> proves session check is first
     out = call().to_dict()
@@ -448,6 +456,75 @@ def test_close_model_idempotent(reg, monkeypatch):
     assert first == {"ok": True, "closed": True, "session_id": sid,
                      "note": "session closed and scratch cleaned"}
     assert primitives.close_model(sid)["closed"] is False
+
+
+# --- set_weather / set_soil / add_node / remove_node / save_model ----------
+def test_set_weather_point_ok(reg, monkeypatch):
+    sid = _open(monkeypatch)
+    er = primitives.set_weather(sid, mode="point", lat=48.0, lon=2.0, start=2015, end=2018)
+    assert er.ok and reg.get(sid).edits[-1]["target"] == "weather"
+
+
+def test_set_weather_point_needs_latlon(reg, monkeypatch):
+    sid = _open(monkeypatch)
+    er = primitives.set_weather(sid, mode="point")
+    assert er.ok is False and "lat and lon" in er.error
+
+
+def test_set_weather_bad_mode(reg, monkeypatch):
+    sid = _open(monkeypatch)
+    assert primitives.set_weather(sid, mode="satellite").ok is False
+
+
+def test_set_weather_met_missing_file(reg, monkeypatch, tmp_path):
+    sid = _open(monkeypatch)
+    er = primitives.set_weather(sid, mode="met_file", met_path=str(tmp_path / "no.met"))
+    assert er.ok is False and "no such .met" in er.error
+
+
+def test_set_weather_failcloses(reg, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("NASA POWER unreachable")
+    sid = _open(monkeypatch, set_weather_web=boom)
+    er = primitives.set_weather(sid, mode="point", lat=1.0, lon=2.0)
+    assert er.ok is False and "set_weather failed" in er.error
+
+
+def test_set_soil_ok(reg, monkeypatch):
+    sid = _open(monkeypatch)
+    er = primitives.set_soil(sid, lat=-33.0, lon=18.0)
+    assert er.ok and reg.get(sid).edits[-1]["target"] == "soil"
+
+
+def test_set_soil_needs_latlon(reg, monkeypatch):
+    sid = _open(monkeypatch)
+    assert primitives.set_soil(sid).ok is False
+
+
+def test_save_model_ok(reg, monkeypatch, tmp_path):
+    sid = _open(monkeypatch)
+    out = primitives.save_model(sid, str(tmp_path / "out.apsimx"))
+    assert out["ok"] and out["path"].endswith("out.apsimx")
+
+
+def test_save_model_bad_extension(reg, monkeypatch, tmp_path):
+    sid = _open(monkeypatch)
+    out = primitives.save_model(sid, str(tmp_path / "out.txt"))
+    assert out["ok"] is False and ".apsimx" in out["error"]
+
+
+def test_save_model_outside_jail(reg, monkeypatch, tmp_path):
+    sid = _open(monkeypatch)
+    jail = tmp_path / "jail"
+    jail.mkdir()
+    monkeypatch.setenv("APSIM_MCP_UPLOAD_DIR", str(jail))
+    out = primitives.save_model(sid, str(tmp_path / "out.apsimx"))
+    assert out["ok"] is False and "outside" in out["error"]
+
+
+def test_save_model_unknown_session(reg, monkeypatch, tmp_path):
+    out = primitives.save_model("bad", str(tmp_path / "out.apsimx"))
+    assert out["ok"] is False and "Unknown or expired" in out["error"]
 
 
 # --- engine-gated: the whole loop against the real engine ------------------

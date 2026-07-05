@@ -41,6 +41,7 @@ def build_server() -> Any:
     # still surfacing which tools touch the internet.
     READ = {"readOnlyHint": True, "openWorldHint": False}
     READ_NET = {"readOnlyHint": True, "openWorldHint": True}
+    WRITE = {"readOnlyHint": False, "openWorldHint": False}  # writes a file the user asked for
 
     @mcp.tool(annotations=READ)
     def check_answerability(question: str) -> dict:
@@ -172,6 +173,30 @@ def build_server() -> Any:
             session_id, table=table, select=select, mode=mode, group_by=group_by,
             agg=agg, resample=resample, limit=limit, offset=offset,
         ).to_dict()
+
+    @mcp.tool(annotations=READ_NET)
+    def set_weather(
+        session_id: str, mode: str = "point", lat: Optional[float] = None,
+        lon: Optional[float] = None, start: Optional[int] = None,
+        end: Optional[int] = None, met_path: Optional[str] = None,
+    ) -> dict:
+        """Attach climate to the loaded model. mode='point' fetches real NASA POWER data for
+        lat/lon and aligns the clock to start/end years; mode='met_file' attaches your own
+        .met file. This is how you set 'standard rainfall' or a connected weather source."""
+        return primitives.set_weather(
+            session_id, mode=mode, lat=lat, lon=lon, start=start, end=end, met_path=met_path
+        ).to_dict()
+
+    @mcp.tool(annotations=READ_NET)
+    def set_soil(session_id: str, lat: float, lon: float) -> dict:
+        """Attach a soil profile for a point (SoilGrids/ISRIC global grid) to the loaded model."""
+        return primitives.set_soil(session_id, lat=lat, lon=lon).to_dict()
+
+    @mcp.tool(annotations=WRITE)
+    def save_model(session_id: str, path: str) -> dict:
+        """Write the current configured model (every edit applied) to a .apsimx file so it can
+        be reopened or shared. Writes to disk; honours APSIM_MCP_UPLOAD_DIR as a write jail."""
+        return primitives.save_model(session_id, path)
 
     @mcp.tool(annotations=READ)
     def close_model(session_id: str) -> dict:

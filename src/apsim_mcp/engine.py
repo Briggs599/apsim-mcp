@@ -502,3 +502,50 @@ def describe_model(model: Any) -> dict[str, Any]:
         "weather": list_of_type(model, "Models.Climate.Weather"),
         "soils": list_of_type(model, "Models.Soils.Soil"),
     }
+
+
+def _align_clock_years(model: Any, start: int, end: int) -> None:
+    """Set every Clock to span [start, end] whole years, so a freshly-attached weather
+    record covers the simulated period. Best-effort."""
+    try:
+        for clock in [str(c) for c in model.inspect_model("Models.Clock", fullpath=False)]:
+            model.edit_model(model_type="Models.Clock", model_name=clock,
+                             Start=f"{int(start)}-01-01", End=f"{int(end)}-12-31")
+    except Exception:
+        pass
+
+
+def set_weather_web(model: Any, lat: float, lon: float,
+                    start: Optional[int] = None, end: Optional[int] = None,
+                    source: str = "nasa") -> None:
+    """Fetch real climate for a point (NASA POWER by default) and attach it, aligning the
+    clock to [start, end] when both are given so the run covers the fetched period."""
+    kw: dict[str, Any] = {"lonlat": (lon, lat), "source": source}
+    if start is not None:
+        kw["start"] = int(start)
+    if end is not None:
+        kw["end"] = int(end)
+    model.get_weather_from_web(**kw)
+    if start is not None and end is not None:
+        _align_clock_years(model, start, end)
+
+
+def set_weather_met(model: Any, met_path: str) -> None:
+    """Attach a user-supplied .met weather file."""
+    model.replace_met_file(weather_file=met_path)
+
+
+def set_soil_web(model: Any, lat: float, lon: float, source: str = "isric") -> None:
+    """Fetch a soil profile for a point (SoilGrids/ISRIC) and attach it."""
+    model.get_soil_from_web(lonlat=(lon, lat), source=source)
+
+
+# NOTE: structural node add/remove (apsimNGpy add_model / remove_model) is intentionally
+# NOT exposed: both are broken in APSIM 2026.7 — add_model raises on a removed .NET API
+# (FindDescendant) and remove_model silently no-ops. Revisit when the binding is fixed.
+
+
+def save_model_to(model: Any, path: str) -> str:
+    """Write the current (edited) model to a .apsimx file at ``path``; returns the path."""
+    model.save(path)
+    return path
