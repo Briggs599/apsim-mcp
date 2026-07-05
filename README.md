@@ -29,7 +29,7 @@ Work any model through a session:
 | `set_weather(session_id, …)` | Attach NASA POWER climate for a point, or your own `.met`. |
 | `set_soil(session_id, lat, lon)` | Attach a SoilGrids profile for a point. |
 | `add_output(session_id, variables, …)` | Add report variables so a run produces the outputs you need. |
-| `run_model(session_id)` | Run; returns a manifest of the result tables. |
+| `run_model(session_id, factors?)` | Run; returns a manifest of the result tables. Pass `factors` to run a factorial. |
 | `read_output(session_id, …)` | Read results — summarise, page rows, resample, aggregate, or write a CSV. |
 | `save_model(session_id, path)` | Write the configured model to a `.apsimx` file. |
 | `close_model(session_id)` | Close the session and free its scratch. |
@@ -77,6 +77,9 @@ Ask in plain language; Claude picks and chains the tools.
   add daily soil water and drainage as outputs, run it, and summarise the drainage." Claude chains
   `open_model` → `set_weather` → `add_output` → `run_model` → `read_output`, and can `save_model` the
   result to reopen or share.
+- **Compare treatments.** Give `run_model` a `factors` list — say nitrogen rate crossed with sowing
+  date — to run the whole factorial in one call. Each result row is tagged with its treatment, so
+  `read_output(mode='aggregate', group_by=['N'])` compares them.
 - **Grain yield, quickly.** "What sorghum yield near Dalby?" runs a baseline scenario and reports the
   range and the soil and cultivar it used. Setting `fertiliser_kg_n_ha` to 0 versus 160 traces the
   nitrogen response; passing lat/lon runs any point on Earth.

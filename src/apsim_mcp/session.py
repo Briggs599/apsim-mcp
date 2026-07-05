@@ -34,6 +34,9 @@ class Session:
     edits: list[dict[str, Any]] = field(default_factory=list)   # append-only edit log
     last_run_id: Optional[str] = None
     n_runs: int = 0
+    # After a factorial run, the ExperimentManager that holds the results (its frames
+    # carry a column per factor). None => read results from `model` (a single run).
+    results_model: Any = None
 
     def __post_init__(self) -> None:
         # Serialise runs per session (apsimNGpy writes a per-session SQLite DataStore;

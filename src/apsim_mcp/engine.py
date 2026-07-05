@@ -549,3 +549,29 @@ def save_model_to(model: Any, path: str) -> str:
     """Write the current (edited) model to a .apsimx file at ``path``; returns the path."""
     model.save(path)
     return path
+
+
+def run_factorial(
+    base_path: str, factor_specs: list[dict[str, Any]], out_path: str,
+    permutation: bool = True,
+) -> Any:
+    """Run a factorial experiment built from a saved base model and return the
+    ExperimentManager (which holds the results). ``base_path`` is a .apsimx file — the
+    session's edited model, persisted first so every prior edit is inherited.
+    ``factor_specs`` is ``[{'spec': '[Node].Property = v1, v2', 'name': 'label'}]``; each
+    becomes a crossed factor. Uses ``core.experiment.ExperimentManager`` (the 2026.7
+    replacement for the deprecated ApsimModel.create_experiment). Raises on failure so the
+    caller fail-closes. Results carry one column per factor (named by 'name'), read back
+    with results_frame like any other run. Honours APSIM_MCP_RUN_TIMEOUT (seconds)."""
+    import os
+
+    ensure_engine()
+    from apsimNGpy.core.experiment import ExperimentManager
+
+    em = ExperimentManager(base_path, out_path=out_path)
+    em.init_experiment(permutation=permutation)
+    for fs in factor_specs:
+        em.add_factor(specification=fs["spec"], factor_name=fs.get("name"))
+    to = os.environ.get("APSIM_MCP_RUN_TIMEOUT")
+    em.run(verbose=False, timeout=int(to) if to else None)
+    return em

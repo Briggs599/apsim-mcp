@@ -63,6 +63,7 @@ def _FRAME():
 
 
 FAKE_MODEL = object()
+FAKE_EM = object()  # stands in for the ExperimentManager a factorial run returns
 
 
 def _load_raises(source, source_type="example"):
@@ -94,6 +95,7 @@ def _wire(monkeypatch, **over):
         "set_weather_met": lambda m, met_path: None,
         "set_soil_web": lambda m, lat, lon, source="isric": None,
         "save_model_to": lambda m, path: path,
+        "run_factorial": lambda base, specs, out_path, permutation=True: FAKE_EM,
     }
     defaults.update(over)
     for name, fn in defaults.items():
@@ -347,6 +349,113 @@ def test_run_model_failcloses(reg, monkeypatch):
     assert reg.get(sid).n_runs == 0  # not incremented on failure
 
 
+# --- _build_factor_specs (pure factor validation, no engine) ---------------
+def test_build_factor_specs_from_path_and_values():
+    specs, err = primitives._build_factor_specs([
+        {"name": "N", "path": "[Fertilise at sowing].Script.Amount", "values": [0, 75, 150]},
+    ])
+    assert err is None
+    assert specs == [{"spec": "[Fertilise at sowing].Script.Amount = 0, 75, 150", "name": "N"}]
+
+
+def test_build_factor_specs_verbatim_spec_and_no_name():
+    specs, err = primitives._build_factor_specs([{"spec": "[Organic].Carbon[1] = 1.2, 1.8"}])
+    assert err is None and specs == [{"spec": "[Organic].Carbon[1] = 1.2, 1.8"}]  # no name key
+
+
+def test_build_factor_specs_rejects_empty_and_non_list():
+    for bad in ([], None, "x"):
+        _, err = primitives._build_factor_specs(bad)
+        assert err and "non-empty list" in err
+
+
+def test_build_factor_specs_rejects_too_many_factors():
+    factors = [{"path": f"[N{i}].V", "values": [1, 2]} for i in range(5)]
+    _, err = primitives._build_factor_specs(factors)
+    assert err and "too many factors" in err
+
+
+def test_build_factor_specs_caps_total_treatments():
+    factors = [  # 5 x 5 x 4 = 100 > 64
+        {"path": "[A].V", "values": list(range(5))},
+        {"path": "[B].V", "values": list(range(5))},
+        {"path": "[C].V", "values": list(range(4))},
+    ]
+    _, err = primitives._build_factor_specs(factors)
+    assert err and "too large" in err
+
+
+def test_build_factor_specs_rejects_bad_shapes():
+    for bad in ([{"name": "x"}], [{"path": "[A].V"}], [{"path": "[A].V", "values": []}], [42]):
+        _, err = primitives._build_factor_specs(bad)
+        assert err, bad
+    _, err = primitives._build_factor_specs([{"spec": "no equals sign"}])
+    assert err and "look like" in err
+
+
+# --- run_model factorial path ----------------------------------------------
+def test_run_model_factorial_happy(reg, monkeypatch):
+    seen = {}
+
+    def rec_factorial(base, specs, out_path, permutation=True):
+        seen.update(base=base, specs=specs, perm=permutation, out=out_path)
+        return FAKE_EM
+
+    sid = _open(monkeypatch, run_factorial=rec_factorial)
+    rm = primitives.run_model(sid, factors=[
+        {"name": "N", "path": "[Fertilise at sowing].Script.Amount", "values": [0, 150]},
+        {"name": "Pop", "spec": "[Sow].Script.Population = 4, 8"},
+    ])
+    assert rm.ok and rm.status == "ok"
+    assert rm.factors == [
+        {"spec": "[Fertilise at sowing].Script.Amount = 0, 150", "name": "N"},
+        {"spec": "[Sow].Script.Population = 4, 8", "name": "Pop"},
+    ]
+    assert seen["specs"] == rm.factors and seen["perm"] is True
+    sess = reg.get(sid)
+    assert sess.results_model is FAKE_EM and sess.n_runs == 1
+    assert any(e.get("target") == "factor" for e in sess.edits)  # design in the edit-log
+    assert any("aggregate" in n for n in rm.notes)               # steers to group_by
+
+
+def test_run_model_factorial_validation_failcloses(reg, monkeypatch):
+    sid = _open(monkeypatch)
+    rm = primitives.run_model(sid, factors=[])
+    assert rm.ok is False and rm.status == "failed" and "non-empty" in rm.error
+    assert reg.get(sid).n_runs == 0 and reg.get(sid).results_model is None
+
+
+def test_run_model_factorial_engine_failcloses(reg, monkeypatch):
+    def boom(base, specs, out_path, permutation=True):
+        raise RuntimeError("experiment blew up at run time")
+    sid = _open(monkeypatch, run_factorial=boom)
+    rm = primitives.run_model(sid, factors=[{"path": "[X].Y", "values": [1, 2]}])
+    assert rm.ok is False and rm.status == "failed" and rm.error
+    assert reg.get(sid).n_runs == 0 and reg.get(sid).results_model is None  # nothing fabricated
+
+
+def test_run_model_single_after_factorial_resets_results_model(reg, monkeypatch):
+    sid = _open(monkeypatch)
+    primitives.run_model(sid, factors=[{"path": "[X].Y", "values": [1, 2]}])
+    assert reg.get(sid).results_model is FAKE_EM
+    primitives.run_model(sid)  # a plain single run must point reads back at the base model
+    assert reg.get(sid).results_model is None
+
+
+def test_read_output_reads_from_results_model_after_factorial(reg, monkeypatch):
+    calls = []
+
+    def rec_frame(m, report_name=None):
+        calls.append(m)
+        return _FRAME()
+
+    sid = _open(monkeypatch, results_frame=rec_frame)
+    primitives.run_model(sid, factors=[{"path": "[X].Y", "values": [1, 2]}])
+    calls.clear()
+    page = primitives.read_output(sid)
+    assert page.ok and calls and calls[0] is FAKE_EM  # read the experiment, not the base
+
+
 # --- read_output: pure summary + fail-closed (no pandas) -------------------
 def test_read_output_requires_prior_run(reg, monkeypatch):
     sid = _open(monkeypatch)
@@ -579,6 +688,39 @@ def test_engine_primitive_workflow_maize():
         assert summ.ok and summ.summary and summ.elided is not None
         rows = primitives.read_output(sid, table=tbl, mode="rows", limit=5)
         assert rows.ok and rows.n_returned <= 5
+    finally:
+        if sid:
+            primitives.close_model(sid)
+        os.chdir(cwd)
+
+
+@pytest.mark.engine
+def test_engine_factorial_maize():
+    """A real factorial through the primitive layer: open -> run_model(factors) ->
+    read_output aggregates by treatment. Proves the ExperimentManager integration and that
+    each factor becomes a groupable result column."""
+    pytest.importorskip("apsimNGpy")
+    pytest.importorskip("pandas")
+    if not os.environ.get("APSIM_BIN_PATH"):
+        pytest.skip("set APSIM_BIN_PATH (+ APSIM_MCP_WORKDIR on D:) to run the real engine")
+    cwd = os.getcwd()
+    sid = None
+    try:
+        opened = primitives.open_model("Maize", "example")
+        assert opened.ok, opened.error
+        sid = opened.session_id
+        run = primitives.run_model(sid, factors=[
+            {"name": "N", "path": "[Fertilise at sowing].Script.Amount", "values": [0, 150]},
+            {"name": "Pop", "path": "[Sow using a variable rule].Script.Population", "values": [4, 8]},
+        ])
+        assert run.ok, run.error
+        assert len(run.factors) == 2 and run.provenance["edits"]  # design logged as provenance
+        tbl = run.tables[0]["name"]
+        rows = primitives.read_output(sid, table=tbl, mode="rows", limit=500)
+        assert rows.ok and "N" in [c["name"] for c in rows.columns]   # factor -> column
+        agg = primitives.read_output(sid, table=tbl, mode="aggregate",
+                                     group_by=["N"], agg={"Yield": "mean"})
+        assert agg.ok and agg.rows and len(agg.rows) == 2   # one aggregated row per N level
     finally:
         if sid:
             primitives.close_model(sid)
