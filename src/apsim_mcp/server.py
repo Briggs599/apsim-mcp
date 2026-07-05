@@ -1,7 +1,7 @@
-"""FastMCP transport. Thin wrapper: registers the seven tools, no logic here.
+"""FastMCP transport. Thin wrapper: registers the grain and general tools, no logic here.
 
-The tool layer (apsim_tools) is plain typed Python so it also runs via the
-Messages API. fastmcp is imported lazily so the pure tools/tests need no
+The tool layers (apsim_tools + primitives) are plain typed Python so they also run
+via the Messages API. fastmcp is imported lazily so the pure tools/tests need no
 transport dependency.
 """
 
@@ -29,7 +29,7 @@ def load_dotenv(path: str = ".env") -> None:
 
 
 def build_server() -> Any:
-    """Construct the FastMCP server with the seven tools registered."""
+    """Construct the FastMCP server with all tools registered (grain pack + general primitives)."""
     from fastmcp import FastMCP  # lazy: transport dep only needed to serve
 
     mcp = FastMCP("apsim-mcp")
