@@ -229,6 +229,7 @@ class OutputPage:
     columns: list[dict[str, Any]] = field(default_factory=list)   # [{name, dtype}]
     summary: Optional[list[dict[str, Any]]] = None                # ColumnStat dicts (mode=summary)
     rows: Optional[list[dict[str, Any]]] = None                   # rows/timeseries/aggregate
+    file: Optional[str] = None                                    # path written when mode="file"
     n_total_rows: int = 0
     n_returned: int = 0
     offset: int = 0
