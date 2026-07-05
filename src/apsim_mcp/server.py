@@ -114,11 +114,19 @@ def build_server() -> Any:
         return primitives.add_output(session_id, variables, report_name, events).to_dict()
 
     @mcp.tool(annotations=READ_NET)
-    def run_model(session_id: str) -> dict:
+    def run_model(
+        session_id: str, factors: Optional[list] = None, permutation: bool = True,
+    ) -> dict:
         """Run the loaded model. Returns ONLY a manifest of the result tables (names, row
-        counts, columns) — never the data. Read it deliberately with read_output.
-        Fail-closed: an engine error returns ok=False with the reason."""
-        return primitives.run_model(session_id).to_dict()
+        counts, columns) — never the data. Read it deliberately with read_output. Fail-closed:
+        an engine error returns ok=False with the reason. Pass `factors` to run a FACTORIAL:
+        a list like [{"name": "N", "path": "[Fertilise at sowing].Script.Amount",
+        "values": [0, 75, 150]}, ...] (or {"name": ..., "spec": "[Node].Prop = a, b"}). Every
+        factor is crossed and each result table gains a column per factor, so
+        read_output(mode='aggregate', group_by=['N']) compares treatments."""
+        return primitives.run_model(
+            session_id, factors=factors, permutation=permutation
+        ).to_dict()
 
     @mcp.tool(annotations=READ)
     def read_output(

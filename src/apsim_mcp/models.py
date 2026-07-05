@@ -266,6 +266,9 @@ class RunManifest:
     run_id: Optional[str]
     status: str = ""                        # "ok" | "failed"
     tables: list[dict[str, Any]] = field(default_factory=list)    # [{name, n_rows, columns}]
+    # Applied factorial design (empty for a single run): [{spec, name?}]. Each factor
+    # becomes a column in every result table, so read_output can aggregate by treatment.
+    factors: list[dict[str, Any]] = field(default_factory=list)
     provenance: Optional[dict[str, Any]] = None
     notes: list[str] = field(default_factory=list)
     error: Optional[str] = None

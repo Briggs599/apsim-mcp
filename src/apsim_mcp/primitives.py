@@ -297,34 +297,117 @@ def _table_manifest(model: Any, fallback_frame: Any) -> list[dict[str, Any]]:
     return tables
 
 
-def run_model(session_id: str) -> RunManifest:
+_MAX_FACTORS = 4
+_MAX_TREATMENTS = 64
+
+
+def _build_factor_specs(factors: Any) -> tuple[list[dict[str, str]], Optional[str]]:
+    """Pure: validate the ``factors`` argument and turn each into an APSIM factor-spec
+    string plus a label, WITHOUT touching the engine (so it is unit-tested without APSIM).
+    Each input factor is either ``{'spec': '[Node].Property = v1, v2'}`` (used verbatim,
+    for ranges or array indices) or ``{'path': '[Node].Property', 'values': [...]}`` (joined
+    into that spec); an optional ``'name'`` labels the result column. Guards the factor and
+    treatment counts so a factorial cannot explode. Returns ``(specs, error)``."""
+    if not isinstance(factors, list) or not factors:
+        return [], "`factors` must be a non-empty list of factor objects."
+    if len(factors) > _MAX_FACTORS:
+        return [], f"too many factors ({len(factors)}); max {_MAX_FACTORS}."
+    specs: list[dict[str, str]] = []
+    treatments = 1
+    for i, f in enumerate(factors):
+        if not isinstance(f, dict):
+            return [], f"factor {i} must be an object with 'spec' or 'path'+'values'."
+        raw = f.get("spec")
+        if raw:
+            spec = str(raw).strip()
+            if "=" not in spec:
+                return [], f"factor {i} spec must look like '[Node].Property = v1, v2': {spec!r}."
+            n_levels = len([v for v in spec.split("=", 1)[1].split(",") if v.strip()])
+        else:
+            path, values = f.get("path"), f.get("values")
+            if not path or not isinstance(values, list) or not values:
+                return [], (f"factor {i} needs either 'spec' or both 'path' and a "
+                            "non-empty 'values' list.")
+            spec = f"{str(path).strip()} = " + ", ".join(str(v) for v in values)
+            n_levels = len(values)
+        if n_levels < 1:
+            return [], f"factor {i} has no levels."
+        treatments *= n_levels
+        out: dict[str, str] = {"spec": spec}
+        name = f.get("name")
+        if name:
+            out["name"] = str(name)
+        specs.append(out)
+    if treatments > _MAX_TREATMENTS:
+        return [], (f"factorial too large: {treatments} treatments across {len(factors)} "
+                    f"factor(s) (max {_MAX_TREATMENTS}); reduce factors or levels.")
+    return specs, None
+
+
+def run_model(
+    session_id: str,
+    factors: Optional[list[dict[str, Any]]] = None,
+    permutation: bool = True,
+) -> RunManifest:
     """Run the loaded model. Returns ONLY a manifest of the result tables (names, row
     counts, columns) — never the data. Pull data deliberately with read_output. Runs are
-    serialised per session. Fail-closed: an engine error returns ok=False with the reason."""
+    serialised per session. Fail-closed: an engine error returns ok=False with the reason.
+
+    With ``factors`` (a non-empty list of factor objects) it runs a FACTORIAL instead:
+    every factor is crossed, and each result table gains a column per factor so read_output
+    can aggregate by treatment. The session's current edits are persisted first and
+    inherited by the experiment."""
     sess, err = _get_session(session_id)
     if err:
         return RunManifest(ok=False, session_id=session_id, run_id=None, status="failed", error=err)
+    applied: list[dict[str, Any]] = []
     with sess.run_lock:
         try:
-            frame = engine.run_model(sess.model)
+            if factors is None:
+                frame = engine.run_model(sess.model)
+                sess.results_model = None
+            else:
+                specs, ferr = _build_factor_specs(factors)
+                if ferr:
+                    return RunManifest(
+                        ok=False, session_id=session_id, run_id=None, status="failed",
+                        error=ferr, provenance=_provenance(sess))
+                import os
+
+                base = engine.save_model_to(
+                    sess.model, os.path.join(sess.scratch_dir, "factorial_base.apsimx"))
+                em = engine.run_factorial(
+                    base, specs,
+                    out_path=os.path.join(sess.scratch_dir, "factorial_exp.apsimx"),
+                    permutation=permutation)
+                frame = engine.results_frame(em, None)
+                sess.results_model = em
+                applied = specs
+                for fs in specs:
+                    sess.log_edit("factor", {"spec": fs["spec"], "name": fs.get("name")})
         except Exception as e:
             return RunManifest(
                 ok=False, session_id=session_id, run_id=None, status="failed",
                 error=f"APSIM run failed: {type(e).__name__}: {e}"[:400],
                 provenance=_provenance(sess),
                 notes=["No results were produced; nothing is fabricated. If you just edited "
-                       "a soil/clock/manager value, the engine may have rejected it as "
-                       "physically inconsistent — see the error."],
+                       "a soil/clock/manager value — or a factor targets a node that does not "
+                       "exist — the engine may have rejected it; see the error."],
             )
         sess.n_runs += 1
         run_id = f"{sess.id}-run{sess.n_runs}"
         sess.last_run_id = run_id
-    tables = _table_manifest(sess.model, frame)
+    tables = _table_manifest(sess.results_model or sess.model, frame)
+    notes = ["Only the table manifest is returned. Read data with "
+             "read_output(session_id, table=..., mode='summary'|'rows'|'timeseries'|'aggregate')."]
+    if applied:
+        labels = ", ".join(fs.get("name") or fs["spec"] for fs in applied)
+        notes.insert(0, f"Factorial: {len(applied)} factor(s) crossed ({labels}). Each table has "
+                        "a column per factor — read_output(mode='aggregate', "
+                        "group_by=[<factor name>]) compares treatments.")
     return RunManifest(
         ok=True, session_id=session_id, run_id=run_id, status="ok", tables=tables,
-        provenance=_provenance(sess),
-        notes=["Only the table manifest is returned. Read data with "
-               "read_output(session_id, table=..., mode='summary'|'rows'|'timeseries'|'aggregate')."],
+        factors=applied, provenance=_provenance(sess), notes=notes,
     )
 
 
@@ -354,7 +437,7 @@ def read_output(
         return OutputPage(ok=False, table=table, mode=mode,
                           error="no results yet — call run_model first.")
     try:
-        frame = engine.results_frame(sess.model, table)
+        frame = engine.results_frame(sess.results_model or sess.model, table)
     except Exception as e:
         return OutputPage(ok=False, table=table, mode=mode,
                           error=f"could not read table '{table}' ({type(e).__name__}: {e}).")
