@@ -1,12 +1,9 @@
-"""The grain-yield domain-pack tools (6) + the run orchestration.
+"""The grain-yield domain-pack tools (3) + the run orchestration.
 
-The model sees six grain tools (the general primitives live in server.py):
+The model sees three grain tools (the general primitives live in server.py):
   1. check_answerability(question)          -- biophysical-scope gate
   2. list_capabilities()                    -- what APSIM can / cannot do
-  3. list_options(crop)                      -- discover valid levers + cultivars
-  4. explain_assumptions(crop, location...) -- surface a run's assumptions
-  5. run_scenario(crop, location...)        -- run APSIM -> P10/P50/P90 yield
-  6. compare_scenarios(crop, variants...)   -- several option-variants side by side
+  3. run_scenario(crop, location...)        -- run APSIM -> P10/P50/P90 yield
 
 It never exposes apsimNGpy. The implementation is split into focused modules that
 this file orchestrates:
@@ -29,10 +26,7 @@ from . import data_sources as ds
 from .models import (
     Assumptions,
     Capabilities,
-    CropOptions,
     Reliability,
-    RunContext,
-    ScenarioComparison,
     ScopeResult,
     SimulationResult,
 )
@@ -58,7 +52,6 @@ from .engine import (
     extract_growth as _extract_growth,
     extract_phenology as _extract_phenology,
     extract_yield_values as _extract_yield_values,
-    list_cultivars as _list_cultivars,
     localize as _localize,
     localize_soil as _localize_soil,
     run_model as _run,
@@ -142,64 +135,6 @@ def list_capabilities() -> Capabilities:
     """List what APSIM can and cannot simulate, and the insight-not-prescription
     posture. Use this to ground the user before running anything."""
     return _capabilities()
-
-
-def explain_assumptions(
-    crop: str,
-    location: str = "Darling Downs, QLD",
-    lat: Optional[float] = None,
-    lon: Optional[float] = None,
-    sowing_window: Optional[str] = None,
-) -> RunContext:
-    """Surface the assumptions a run WOULD use (soil source & proximity, climate
-    source & years, initial soil water & nitrogen, cultivar, sowing window) without
-    running the model. Pass lat/lon to describe a specific point (else the curated
-    Darling Downs); a non-Darling-Downs `location` WITHOUT lat/lon is flagged, not
-    silently answered with Darling Downs data."""
-    crop_l = crop.lower().strip()
-    notes: list[str] = []
-    if crop_l not in SUPPORTED_CROPS:
-        notes.append(
-            f"Crop '{crop}' is not supported (supported: "
-            f"{', '.join(sorted(SUPPORTED_CROPS))})."
-        )
-    latlon_err = _validate_latlon(lat, lon)
-    if latlon_err:
-        notes.append(f"Invalid location: {latlon_err}; describing the Darling Downs instead.")
-        lat = lon = None
-    curated = lat is None and lon is None
-    eff_lat, eff_lon = ds.DARLING_DOWNS_LATLON if curated else (lat, lon)
-    # Off the Darling Downs, the sowing window is auto-set for the hemisphere (as a run
-    # would); surface that here too instead of the southern-hemisphere default.
-    if sowing_window is None and not curated:
-        sowing_window = sowing_window_for(crop_l, eff_lat)
-    soil = ds.resolve_soil()
-    try:
-        climate = ds.resolve_climate(eff_lat, eff_lon)
-    except Exception as e:  # metadata-only resolve; never block the explanation
-        climate = None
-        notes.append(f"(climate source could not be resolved: {type(e).__name__})")
-    assumptions = build_assumptions(crop, soil, climate, sowing_window=sowing_window)
-    if curated:
-        if location and "darling downs" not in location.lower():
-            notes.append(
-                f"No lat/lon was given, so these assumptions describe the curated Darling "
-                f"Downs - NOT '{location}'. Pass lat/lon to describe that specific point."
-            )
-        notes.append(
-            "These are the assumptions a run would use, matching the shipped APSIM "
-            "example's management; an agronomist should confirm cultivar, sowing window, "
-            "fertiliser, and initial soil water/N for the Darling Downs."
-        )
-    else:
-        src = getattr(climate, "source", "NASA POWER") if climate else "NASA POWER"
-        notes.append(
-            f"For lat {eff_lat}, lon {eff_lon}: climate would be {src}; soil would be a "
-            f"SoilGrids/ISRIC profile fetched at run time (shown here as the placeholder); "
-            f"sowing auto-set to '{sowing_window}' for the hemisphere. Cultivar, N and the "
-            "calibration are Darling-Downs-derived and NOT localized to this point."
-        )
-    return RunContext(crop=crop, location=location, assumptions=assumptions, notes=notes)
 
 
 def run_scenario(
@@ -393,107 +328,6 @@ def run_scenario(
         ]
         + ([f"Overrides NOT applied: {'; '.join(skipped)}"] if skipped else [])
         + _year_coverage_notes(results, distribution, climate, crop_l),
-    )
-
-
-def list_options(crop: str) -> CropOptions:
-    """List the override levers valid for `crop` (to pass in run_scenario's `options`),
-    their example defaults, and the valid cultivar names (read from the engine; fail-
-    safe). Lets an agent DISCOVER valid inputs before running, instead of guessing."""
-    crop_l = crop.lower().strip()
-    if crop_l not in SUPPORTED_CROPS:
-        return CropOptions(
-            ok=False, crop=crop, levers=[], cultivars=None, notes=[],
-            error=f"Unsupported crop '{crop}'. Supported: "
-            f"{', '.join(sorted(SUPPORTED_CROPS))}.",
-        )
-    lev = _MANAGEMENT[crop_l]
-    has_fert = lev.get("fertiliser_manager") is not None
-    levers = [
-        {"option": "fertiliser_kg_n_ha", "applies": has_fert,
-         "default": DEFAULT_FERTILISER_N_KG_HA.get(crop_l), "unit": "kg N/ha",
-         "note": "N applied at sowing" if has_fert
-         else f"{crop} is a legume - no N fertiliser lever"},
-        {"option": "sowing_window", "applies": True,
-         "default": DEFAULT_SOWING_WINDOW.get(crop_l),
-         "unit": "a date '25-apr' or a window '1-sep to 30-sep'",
-         "note": "shifts every season; a too-dry window establishes in fewer years"},
-        {"option": "cultivar", "applies": True, "default": DEFAULT_CULTIVAR.get(crop_l),
-         "unit": "one of the listed cultivar names",
-         "note": "must be valid for the crop or the run fail-closes"},
-        {"option": "population", "applies": lev.get("density_param") is not None,
-         "default": None, "unit": f"maps to the '{lev.get('density_param')}' param",
-         "note": "plant density; example default varies (see explain_assumptions)"},
-    ]
-    cultivars = _list_cultivars(crop_l)
-    notes = [
-        "Pass any of these in run_scenario's `options`, e.g. "
-        '{"fertiliser_kg_n_ha": 80, "sowing_window": "1-sep to 30-sep"}.'
-    ]
-    notes.append(
-        f"{len(cultivars)} valid cultivars listed." if cultivars is not None
-        else "Cultivar list unavailable (engine not loaded); only the default is shown."
-    )
-    return CropOptions(ok=True, crop=crop, levers=levers, cultivars=cultivars, notes=notes)
-
-
-_MAX_VARIANTS = 6
-
-
-def compare_scenarios(
-    crop: str,
-    variants: list[dict[str, Any]],
-    location: str = "Darling Downs, QLD",
-    lat: Optional[float] = None,
-    lon: Optional[float] = None,
-) -> ScenarioComparison:
-    """Run several option-variants of the SAME crop and return their P10/P50/P90 side by
-    side, so an agent can compare options (e.g. N rates or sowing windows) in ONE call
-    instead of many. Each variant is {"label": str, "options": {...}}. Runs
-    run_scenario per variant (so allow ~15-20 s each)."""
-    if not isinstance(variants, list) or not variants:
-        return ScenarioComparison(
-            ok=False, crop=crop, location=location, scenarios=[], notes=[],
-            error='`variants` must be a non-empty list of {"label": ..., "options": {...}}.',
-        )
-    if len(variants) > _MAX_VARIANTS:
-        return ScenarioComparison(
-            ok=False, crop=crop, location=location, scenarios=[], notes=[],
-            error=f"too many variants ({len(variants)}); max {_MAX_VARIANTS} per call.",
-        )
-    latlon_err = _validate_latlon(lat, lon)
-    if latlon_err:
-        return ScenarioComparison(
-            ok=False, crop=crop, location=location, scenarios=[], notes=[],
-            error=f"Invalid location: {latlon_err}.",
-        )
-    scenarios: list[dict[str, Any]] = []
-    for i, v in enumerate(variants):
-        opts = (v or {}).get("options") or {}
-        label = str((v or {}).get("label") or opts or f"variant {i + 1}")
-        r = run_scenario(crop, location, lat=lat, lon=lon, options=opts)
-        if r.ok and r.distribution:
-            d = r.distribution
-            applied = next(
-                (n for n in r.notes if n.lower().startswith("overrides applied")), ""
-            )
-            scenarios.append({
-                "label": label, "ok": True,
-                "potential_p50": d.p50, "p10": d.p10, "p90": d.p90,
-                "commercial_p50": (r.commercial_estimate or {}).get("p50"),
-                "n_years": d.n_years, "applied": applied,
-            })
-        else:
-            scenarios.append({"label": label, "ok": False, "error": r.error})
-    return ScenarioComparison(
-        ok=any(s["ok"] for s in scenarios), crop=crop, location=location,
-        scenarios=scenarios,
-        notes=[
-            "Same crop/location/climate; only the listed options differ. Each row gives "
-            "potential_p50 (APSIM) and commercial_p50 (paddock-scale estimate); compare "
-            "those AND n_years (fewer years established = an establishment-risk signal).",
-            "Compare RELATIVE differences between variants, not absolute levels.",
-        ],
     )
 
 

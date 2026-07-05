@@ -168,13 +168,13 @@ def resolve_climate(
 # 'HRS', chickpea=Bongeen 'Black Vertosol-Mywybilla' - both Darling Downs), so
 # run_scenario READS the actual profile back from the model. The upgrade is APSoil
 # nearest-paddock selection (asris.csiro.au / APSoil catalogue) WITH the proximity
-# distance for disclosure. This placeholder is what
-# explain_assumptions shows (it has no model to read from).
+# distance for disclosure. This placeholder is only a fallback for when there is no
+# model profile to read from.
 def resolve_soil(
     lat: float = DARLING_DOWNS_LATLON[0],
     lon: float = DARLING_DOWNS_LATLON[1],
 ) -> SoilResolution:
-    """Placeholder soil metadata for explain_assumptions (no model to read). A real
+    """Placeholder soil metadata used when there is no model profile to read. A real
     run reports the profile read back from the model (a characterised AU Vertosol);
     APSoil nearest-paddock selection with proximity distance is the next increment."""
     return SoilResolution(

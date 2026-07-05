@@ -21,7 +21,6 @@ import pytest
 
 from apsim_mcp import (
     check_answerability,
-    explain_assumptions,
     list_capabilities,
     run_scenario,
 )
@@ -230,27 +229,6 @@ def test_golden_sorghum_yield(wired):
     assert "APSIM Next Gen" in r.provenance["engine"]
     # TODO(agronomist): once signed off, assert P50 falls in the expected
     # Darling Downs sorghum band (e.g. ~X-Y t/ha). Left open by design.
-
-
-# --- 18-19: assumption surfacing -------------------------------------------
-def test_explain_assumptions_surfaces_required_fields(wired):
-    ctx = explain_assumptions("sorghum")
-    a = ctx.assumptions
-    assert a is not None
-    for field in (
-        a.soil_series, a.soil_source, a.climate_source, a.climate_years,
-        a.initial_soil_water, a.cultivar, a.sowing_window,
-    ):
-        assert field  # non-empty
-    # Fertiliser N is a concrete per-crop example value; initial mineral N is
-    # honestly None until read back from the soil profile (a later increment).
-    assert a.fertiliser_kg_n_ha is not None
-
-
-def test_assumptions_flag_soil_proximity_chosen(wired):
-    ctx = explain_assumptions("sorghum")
-    assert "proximity-chosen" in ctx.assumptions.soil_proximity_note
-    assert ctx.assumptions.soil_proximity_km == 8.4
 
 
 # --- override mechanism (pure, fake model) ---------------------------------
@@ -527,25 +505,6 @@ def test_soil_label_generic_name_gets_descriptive_label():
     assert sr.series.strip().lower() != "soil" and "example profile" in sr.series.lower()
 
 
-def _fake_nasa(*a, **k):
-    return data_sources.ClimateResolution("NASA POWER (global, daily)", "1984-2024", "", "n",
-                                          kind="nasa")
-
-
-def test_explain_assumptions_flags_non_dd_location_without_latlon(monkeypatch):
-    """panel P4: 'what would Iowa assume?' must NOT silently return Darling Downs data."""
-    monkeypatch.setattr(data_sources, "resolve_climate", _fake_nasa)
-    r = explain_assumptions("wheat", location="Iowa")
-    assert any("iowa" in n.lower() and "not" in n.lower() for n in r.notes)
-
-
-def test_explain_assumptions_with_latlon_notes_global_sources(monkeypatch):
-    monkeypatch.setattr(data_sources, "resolve_climate", _fake_nasa)
-    r = explain_assumptions("wheat", location="Iowa", lat=42.06, lon=-93.88)
-    j = " ".join(r.notes)
-    assert "NASA POWER" in j and "SoilGrids" in j and "localized" in j.lower()
-
-
 # --- readiness: input validation, humane errors, establishment honesty -----
 def test_run_scenario_rejects_out_of_range_latlon():
     r = run_scenario("wheat", lat=999.0, lon=0.0)
@@ -557,11 +516,6 @@ def test_run_scenario_rejects_half_specified_latlon():
     """lat without lon (or vice versa) is rejected, not silently sent to a NaN fetch."""
     r = run_scenario("wheat", lat=33.6)  # lon missing
     assert r.ok is False and "both" in (r.error or "").lower()
-
-
-def test_compare_scenarios_rejects_invalid_latlon():
-    r = apsim_tools.compare_scenarios("wheat", [{"options": {}}], lat=10.0, lon=999.0)
-    assert r.ok is False and "longitude" in (r.error or "").lower()
 
 
 def test_humanize_engine_error_soilgrids_inconsistency():
@@ -864,69 +818,13 @@ def test_doctor_check_returns_labelled_rows():
     assert all(isinstance(ok, bool) and detail for _, ok, detail in rows)
 
 
-# --- discovery (list_options) + compare_scenarios --------------------------
-def test_list_options_sorghum_levers(monkeypatch):
-    monkeypatch.setattr(apsim_tools, "_list_cultivars", lambda c: ["Buster", "MR43"])
-    r = apsim_tools.list_options("sorghum")
-    assert r.ok is True
-    by_opt = {lv["option"]: lv for lv in r.levers}
-    assert by_opt["fertiliser_kg_n_ha"]["applies"] is True
-    assert by_opt["fertiliser_kg_n_ha"]["default"] == 160.0
-    assert by_opt["cultivar"]["default"].startswith("Buster")
-    assert r.cultivars == ["Buster", "MR43"]
-
-
-def test_list_options_chickpea_legume_no_fert(monkeypatch):
-    monkeypatch.setattr(apsim_tools, "_list_cultivars", lambda c: None)
-    r = apsim_tools.list_options("chickpea")
-    fert = next(lv for lv in r.levers if lv["option"] == "fertiliser_kg_n_ha")
-    assert fert["applies"] is False and fert["default"] == 0.0
-    assert any("unavailable" in n.lower() for n in r.notes)  # engine-off note
-
-
-def test_list_options_unsupported():
-    r = apsim_tools.list_options("barley")
-    assert r.ok is False and "Unsupported" in (r.error or "")
-
-
-def test_compare_scenarios_runs_each_variant(monkeypatch):
-    from apsim_mcp.models import SimulationResult, YieldDistribution
-
-    def fake_run(crop, location="Darling Downs, QLD", lat=None, lon=None,
-                 sowing_window=None, options=None):
-        n = float((options or {}).get("fertiliser_kg_n_ha", 0))
-        d = YieldDistribution(p10=n / 100, p50=n / 50, p90=n / 40, unit="t/ha",
-                              n_years=42, mean=n / 50, min=0.0, max=n / 40, decile_note="")
-        return SimulationResult(ok=True, crop=crop, location=location, distribution=d,
-                                assumptions=None, notes=[f"Overrides applied: N={n:g}"])
-
-    monkeypatch.setattr(apsim_tools, "run_scenario", fake_run)
-    r = apsim_tools.compare_scenarios("sorghum", [
-        {"label": "N=0", "options": {"fertiliser_kg_n_ha": 0}},
-        {"label": "N=100", "options": {"fertiliser_kg_n_ha": 100}},
-    ])
-    assert r.ok is True and len(r.scenarios) == 2
-    assert r.scenarios[0]["label"] == "N=0" and r.scenarios[1]["potential_p50"] == 2.0
-    assert "applied" in r.scenarios[1] and "commercial_p50" in r.scenarios[1]
-
-
-def test_compare_scenarios_guards():
-    empty = apsim_tools.compare_scenarios("sorghum", [])
-    assert empty.ok is False and "non-empty" in (empty.error or "")
-    toomany = apsim_tools.compare_scenarios("sorghum", [{"options": {}}] * 7)
-    assert toomany.ok is False and "too many" in (toomany.error or "")
-
-
 # --- 20: contract (thin surface) + secrets hygiene -------------------------
 def test_contract_thin_surface_and_no_hardcoded_secrets():
     import apsim_mcp
 
-    # Grain domain pack: exactly the six intended grain tools, no engine internals leaked.
+    # Grain domain pack: exactly the three intended grain tools, no engine internals leaked.
     assert set(apsim_mcp.__all__) == {
-        "check_answerability", "list_capabilities",
-        "explain_assumptions", "run_scenario",
-        "list_options",        # discovery: valid levers + cultivars per crop
-        "compare_scenarios",   # run several option-variants side-by-side
+        "check_answerability", "list_capabilities", "run_scenario",
     }
     caps = list_capabilities()
     assert caps.in_model and caps.out_of_model  # capabilities populated
