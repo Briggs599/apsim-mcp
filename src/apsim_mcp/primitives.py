@@ -339,11 +339,14 @@ def read_output(
     limit: int = 200,
     offset: int = 0,
     round_to: int = 4,
+    to_file: Optional[str] = None,
 ) -> OutputPage:
     """Read results from the last run — summarise-by-default + opt-in detail, bounded and
     honest about anything elided. ``mode``: 'summary' (per-column stats over ALL rows,
     the default), 'rows' (raw rows, paginated), 'timeseries' (resampled by a date column),
-    'aggregate' (group_by + agg). ``select`` chooses columns; None returns all."""
+    'aggregate' (group_by + agg). ``select`` chooses columns; None returns all. ``to_file``
+    (a .csv path) writes the full selected columns to disk instead — for results too big
+    to return, without flooding the context window."""
     sess, err = _get_session(session_id)
     if err:
         return OutputPage(ok=False, table=table, mode=mode, error=err)
@@ -373,6 +376,24 @@ def read_output(
     notes: list[str] = []
     if missing:
         notes.append(f"requested columns not in the table (ignored): {missing}")
+
+    # --- export: write the full selected columns (ALL rows) to CSV, bypassing the row cap ---
+    if to_file:
+        ok2, resolved = _validate_write_path(to_file, ext=".csv")
+        if not ok2:
+            return OutputPage(ok=False, table=table, mode="file", error=resolved)
+        try:
+            frame[sel].to_csv(resolved, index=False)
+        except Exception as e:
+            return OutputPage(ok=False, table=table, mode="file",
+                              error=f"could not write CSV ({type(e).__name__}: {e}).")
+        return OutputPage(
+            ok=True, table=table, mode="file", columns=columns_meta, file=resolved,
+            n_total_rows=n_total, n_returned=n_total, offset=0, has_more=False,
+            elided={"columns_omitted": omitted_cols, "rows_omitted": 0, "reason": "written to file"},
+            provenance=_provenance(sess),
+            notes=notes + [f"wrote {n_total} rows x {len(sel)} columns to {resolved}"],
+        )
 
     # --- summary (default): per-column stats over ALL rows, no truncation of data ---
     if mode == "summary":
@@ -474,14 +495,14 @@ def close_model(session_id: str) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # data sources, structural edits, persistence
 # ---------------------------------------------------------------------------
-def _validate_write_path(path: str) -> tuple[bool, str]:
-    """Sandbox a save target: must be a .apsimx path and, if APSIM_MCP_UPLOAD_DIR is set,
-    inside it (no traversal). Unlike a read, the file need not already exist."""
+def _validate_write_path(path: str, ext: str = ".apsimx") -> tuple[bool, str]:
+    """Sandbox a write target: must end in ``ext`` and, if APSIM_MCP_UPLOAD_DIR is set,
+    resolve inside it (no traversal). Unlike a read, the file need not already exist."""
     import os
 
     p = os.path.abspath(os.path.expanduser(path))
-    if not p.lower().endswith(".apsimx"):
-        return False, "path must end in .apsimx"
+    if not p.lower().endswith(ext):
+        return False, f"path must end in {ext}"
     allowed = os.environ.get("APSIM_MCP_UPLOAD_DIR")
     if allowed:
         allowed_abs = os.path.abspath(os.path.expanduser(allowed))

@@ -160,15 +160,16 @@ def build_server() -> Any:
         session_id: str, table: str = "Report", select: Optional[list] = None,
         mode: str = "summary", group_by: Optional[list] = None,
         agg: Optional[dict] = None, resample: str = "none",
-        limit: int = 200, offset: int = 0,
+        limit: int = 200, offset: int = 0, to_file: Optional[str] = None,
     ) -> dict:
         """Read results from the last run — summarise by default, opt into detail. mode=
         'summary' (per-column stats over all rows, default), 'rows' (paginated raw rows),
         'timeseries' (resample by a date column), or 'aggregate' (group_by + agg). `select`
-        picks columns. Bounded, and honest about anything elided."""
+        picks columns. `to_file` (a .csv path) writes the full selected columns to disk
+        instead — for results too big to return inline. Bounded, honest about what's elided."""
         return primitives.read_output(
             session_id, table=table, select=select, mode=mode, group_by=group_by,
-            agg=agg, resample=resample, limit=limit, offset=offset,
+            agg=agg, resample=resample, limit=limit, offset=offset, to_file=to_file,
         ).to_dict()
 
     @mcp.tool(annotations=READ_NET)

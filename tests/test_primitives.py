@@ -455,6 +455,29 @@ def test_read_output_row_cap_clamped(reg, monkeypatch):
     assert page.ok and page.n_returned == 5  # only 5 rows exist; no error
 
 
+def test_read_output_to_file_writes_csv(reg, monkeypatch, tmp_path):
+    pd = pytest.importorskip("pandas")
+    df = pd.DataFrame({"a": [0, 1, 2], "b": [3, 4, 5]})
+    _wire_df(monkeypatch, df)
+    sid = primitives.open_model("Maize").session_id
+    primitives.run_model(sid)
+    out = tmp_path / "out.csv"
+    page = primitives.read_output(sid, mode="rows", to_file=str(out))
+    assert page.ok and page.mode == "file" and page.n_total_rows == 3
+    assert page.file and out.exists()
+    assert out.read_text().strip().splitlines()[0] == "a,b"
+
+
+def test_read_output_to_file_bad_extension(reg, monkeypatch, tmp_path):
+    pd = pytest.importorskip("pandas")
+    df = pd.DataFrame({"a": [1]})
+    _wire_df(monkeypatch, df)
+    sid = primitives.open_model("Maize").session_id
+    primitives.run_model(sid)
+    page = primitives.read_output(sid, to_file=str(tmp_path / "out.txt"))
+    assert page.ok is False and ".csv" in page.error
+
+
 # --- close_model -----------------------------------------------------------
 def test_close_model_idempotent(reg, monkeypatch):
     sid = _open(monkeypatch)
