@@ -1,8 +1,8 @@
 # =============================================================================
 # Biophysical question bank — Darling Downs, QLD (sorghum, wheat, chickpea).
 # Questions ONLY. gold_answer stays null: numeric/agronomic answers are owned by
-# CITED published benchmarks (DECISIONS Q2 = authoritative gold). Each populated
-# gold_answer has a `source:` and traces to docs/darling_downs_benchmarks.md. Where no
+# CITED published benchmarks. Each populated gold_answer has a `source:` and traces to
+# a cited published source. Where no
 # defensible source was found, gold_answer stays null (integrity guard, not laziness).
 # A local agronomist should still ratify these before real use. 45 seeded here.
 # All questions are in-model (yield, phenology, soil water, nitrogen, sowing,
@@ -12,7 +12,7 @@
 
 questions:
 
-  # --- Yield (gold = cited real benchmarks; see docs/darling_downs_benchmarks.md) --
+  # --- Yield (gold = cited real benchmarks) --
   - {id: Q01, crop: sorghum,  topic: yield,      question: "What sorghum yield range can I expect near Dalby on a black Vertosol?", gold_answer: "SEQ regional median ~3.7 t/ha; trial/potential range ~1.6-9.8 t/ha; commercial paddocks lower than trial", source: "QAAFI National Sorghum Outlook (SEQ Lt median 3.66); GRDC NVT Sorghum Harvest Report (1.57-9.75)"}
   - {id: Q02, crop: wheat,    topic: yield,      question: "What is the P10-P90 wheat yield range for a paddock near Pittsworth?", gold_answer: "NVT trial ~2.0-5.6 t/ha (typical ~3.5-4.0); Qld regional avg ~2.1 t/ha (commercial lower than trial)", source: "GRDC 2020 Qld Winter Crop Sowing Guide (NVT SEQ 2014-18); ABARES"}
   - {id: Q03, crop: chickpea, topic: yield,      question: "What chickpea yield distribution should I plan for east of Toowoomba?", gold_answer: "Dalby APSIM potential decile-1 ~1.2 / median ~2.2 / decile-9 ~3.4 t/ha; commercial ~1.3 t/ha", source: "GRDC GrowNotes Chickpea Northern (M. Robertson, CSIRO); GRDC NVT SEQ (trial 1.57-3.22)"}

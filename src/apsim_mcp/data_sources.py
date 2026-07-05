@@ -38,7 +38,7 @@ def in_australia(lat: float, lon: float) -> bool:
 SILO_ENDPOINT = "https://www.longpaddock.qld.gov.au/cgi-bin/silo/DataDrillDataset.php"
 SILO_PASSWORD = "apirequest"  # fixed public value per SILO API docs, not a secret
 # Fixed 45-year window -> a stable decile distribution, and identical across crops
-# so every P10/P50/P90 means the same thing (see DECISIONS.md D3). Override via env.
+# so every P10/P50/P90 means the same thing. Override via env.
 SILO_START = os.environ.get("SILO_START", "19800101")
 SILO_FINISH = os.environ.get("SILO_FINISH", "20241231")
 
@@ -168,7 +168,7 @@ def resolve_climate(
 # 'HRS', chickpea=Bongeen 'Black Vertosol-Mywybilla' - both Darling Downs), so
 # run_scenario READS the actual profile back from the model. The upgrade is APSoil
 # nearest-paddock selection (asris.csiro.au / APSoil catalogue) WITH the proximity
-# distance for disclosure -- see DECISIONS.md D2b. This placeholder is what
+# distance for disclosure. This placeholder is what
 # explain_assumptions shows (it has no model to read from).
 def resolve_soil(
     lat: float = DARLING_DOWNS_LATLON[0],
@@ -184,7 +184,7 @@ def resolve_soil(
         note=(
             "The examples ship real Darling Downs-region Vertosols (Hermitage, "
             "Bongeen). NOT yet selected as the APSoil profile nearest your paddock - "
-            "that proximity selection is the upgrade (DECISIONS.md D2b)."
+            "that proximity selection is the upgrade."
         ),
         handle=None,
     )
