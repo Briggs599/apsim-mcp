@@ -8,7 +8,6 @@ DOMAIN PACK (the tools re-exported here). Fail-closed; results surface their pro
 from __future__ import annotations
 
 from .apsim_tools import (
-    assess_frost_risk,
     check_answerability,
     compare_scenarios,
     explain_assumptions,
@@ -24,7 +23,6 @@ __all__ = [
     "list_options",
     "run_scenario",
     "compare_scenarios",
-    "assess_frost_risk",
 ]
 
 __version__ = "0.0.1"

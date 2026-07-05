@@ -1,13 +1,12 @@
-"""The thin APSIM tool surface (7 tools) + the run orchestration.
+"""The grain-yield domain-pack tools (6) + the run orchestration.
 
-The model sees exactly seven tools:
+The model sees six grain tools (the general primitives live in server.py):
   1. check_answerability(question)          -- biophysical-scope gate
   2. list_capabilities()                    -- what APSIM can / cannot do
   3. list_options(crop)                      -- discover valid levers + cultivars
   4. explain_assumptions(crop, location...) -- surface a run's assumptions
   5. run_scenario(crop, location...)        -- run APSIM -> P10/P50/P90 yield
   6. compare_scenarios(crop, variants...)   -- several option-variants side by side
-  7. assess_frost_risk(crop, location...)   -- CLIMATE frost advisory (not a sim)
 
 It never exposes apsimNGpy. The implementation is split into focused modules that
 this file orchestrates:
@@ -27,12 +26,10 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from . import data_sources as ds
-from . import frost
 from .models import (
     Assumptions,
     Capabilities,
     CropOptions,
-    FrostRiskAdvisory,
     Reliability,
     RunContext,
     ScenarioComparison,
@@ -396,103 +393,6 @@ def run_scenario(
         ]
         + ([f"Overrides NOT applied: {'; '.join(skipped)}"] if skipped else [])
         + _year_coverage_notes(results, distribution, climate, crop_l),
-    )
-
-
-_MONTHS = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep",
-           "Oct", "Nov", "Dec"]
-
-_FROST_DISCLAIMER = (
-    "CLIMATE STATISTIC ONLY - this is NOT an APSIM simulation and NOT a frost-damage "
-    "prediction. APSIM does not model frost. It is the historical frequency of a "
-    "screen frost in the crop's flowering window; an agronomist must interpret it."
-)
-
-
-def assess_frost_risk(
-    crop: str,
-    location: str = "Darling Downs, QLD",
-    lat: Optional[float] = None,
-    lon: Optional[float] = None,
-) -> FrostRiskAdvisory:
-    """CLIMATE-derived frost-risk advisory (NOT an APSIM simulation, NOT a damage
-    prediction) for the crop's flowering window, from the SILO climate. Curated ONLY
-    for the Darling Downs: the flowering windows are region-specific, so a lat/lon
-    outside it returns applicable=False. Summer crops (sorghum) also return
-    applicable=False."""
-    import os
-
-    crop_l = crop.lower().strip()
-    if lat is not None or lon is not None:  # a specific point: frost windows are DD-only
-        return FrostRiskAdvisory(
-            ok=True, crop=crop, location=location, applicable=False, window=None,
-            n_years=None, p_frost_year=None, mean_frost_days_per_year=None,
-            threshold_c=None, climate_source="", notes=[
-                _FROST_DISCLAIMER,
-                "Frost-risk flowering windows are curated only for the Darling Downs; "
-                "they are latitude/hemisphere-specific, so this advisory is not "
-                "available for other locations yet.",
-            ],
-        )
-    if crop_l not in SUPPORTED_CROPS:
-        return FrostRiskAdvisory(
-            ok=False, crop=crop, location=location, applicable=False, window=None,
-            n_years=None, p_frost_year=None, mean_frost_days_per_year=None,
-            threshold_c=None, climate_source="", notes=[_FROST_DISCLAIMER],
-            error=f"Unsupported crop '{crop}'. Supported: "
-            f"{', '.join(sorted(SUPPORTED_CROPS))}.",
-        )
-    window = frost.window_for(crop_l)
-    if window is None:
-        return FrostRiskAdvisory(
-            ok=True, crop=crop, location=location, applicable=False, window=None,
-            n_years=None, p_frost_year=None, mean_frost_days_per_year=None,
-            threshold_c=None, climate_source="", notes=[
-                _FROST_DISCLAIMER,
-                f"{crop} is a summer crop here; flowering frost is not a risk.",
-            ],
-        )
-    try:
-        climate = ds.resolve_climate()
-    except Exception as e:
-        return FrostRiskAdvisory(
-            ok=False, crop=crop, location=location, applicable=True, window=None,
-            n_years=None, p_frost_year=None, mean_frost_days_per_year=None,
-            threshold_c=None, climate_source="", notes=[_FROST_DISCLAIMER],
-            error=f"could not resolve climate: {type(e).__name__}: {e}",
-        )
-    mp = getattr(climate, "met_path", "") or ""
-    if not mp or not os.path.exists(mp):
-        return FrostRiskAdvisory(
-            ok=False, crop=crop, location=location, applicable=True, window=None,
-            n_years=None, p_frost_year=None, mean_frost_days_per_year=None,
-            threshold_c=None, climate_source=climate.source, notes=[_FROST_DISCLAIMER],
-            error="no localized SILO .met available - set SILO_USERNAME to fetch real "
-            "climate for a frost-risk read-out.",
-        )
-    r = frost.compute_frost_risk(mp, window)
-    if not r:
-        return FrostRiskAdvisory(
-            ok=False, crop=crop, location=location, applicable=True, window=None,
-            n_years=None, p_frost_year=None, mean_frost_days_per_year=None,
-            threshold_c=None, climate_source=climate.source, notes=[_FROST_DISCLAIMER],
-            error="no in-window climate rows found in the .met.",
-        )
-    win_str = f"{_MONTHS[window[0]]}-{_MONTHS[window[1]]}"
-    return FrostRiskAdvisory(
-        ok=True, crop=crop, location=location, applicable=True, window=win_str,
-        n_years=r["n_years"], p_frost_year=r["p_frost_year"],
-        mean_frost_days_per_year=r["mean_frost_days_per_year"],
-        threshold_c=r["threshold_c"], climate_source=climate.source,
-        notes=[
-            _FROST_DISCLAIMER,
-            f"In {r['n_years']} years of SILO climate, {r['p_frost_year'] * 100:.0f}% "
-            f"had at least one screen frost (<= {r['threshold_c']:g} C) during "
-            f"{win_str} (mean {r['mean_frost_days_per_year']:g} frost days/yr in the "
-            "window).",
-            "Frost risk depends on cultivar, sowing date and paddock; use this to "
-            "compare timing, not as a damage forecast.",
-        ],
     )
 
 

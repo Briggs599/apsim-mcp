@@ -2,7 +2,7 @@
 
 Reports what's configured and what's missing, with a fix hint for each, so a new user
 reaches first-use fast. The pure tools (scope gate, capabilities) work even if the
-engine rows fail — only run_scenario/assess_frost_risk need the engine + climate.
+engine rows fail — only run_scenario needs the engine + climate.
 """
 
 from __future__ import annotations
@@ -69,7 +69,7 @@ def main() -> None:
     engine_ready = all(ok for label, ok, _ in rows
                        if label.startswith(("apsimNGpy", "APSIM Next Gen")))
     if engine_ready:
-        print("Engine ready. run_scenario / assess_frost_risk will work.")
+        print("Engine ready. run_scenario will work.")
     else:
         print("Engine NOT ready (see '--' rows). The scope gate + list_capabilities "
               "still work; run_scenario will fail-closed with a clear reason.")

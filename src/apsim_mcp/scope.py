@@ -78,13 +78,13 @@ DOMAIN_OUT: dict[str, dict[str, list[str]]] = {
 
 # Where to point the user for each out-of-model topic. Refusals cite these so the tool
 # is HELPFUL about its limits, not just a wall. REGION-NEUTRAL (the roles, not
-# country-specific bodies). Frost is special-cased: its RISK is a climate statistic
-# (see the frost-risk advisory), though APSIM can't model frost damage.
+# country-specific bodies). Frost/storm damage is out of scope — APSIM models neither
+# frost events nor their yield impact.
 SPECIALIST_POINTERS: dict[str, str] = {
     "pest/insect": "a local agronomist/entomologist scouting the crop + your regional extension service",
     "disease": "a plant pathologist, local variety disease-resistance ratings, and soil-disease testing",
     "weed": "a local agronomist for integrated weed management + herbicide-resistance testing",
-    "frost/storm": "the climate-based frost-risk advisory for frost timing; your met service + crop insurer for storm/hail damage",
+    "frost/storm": "your met service and local frost-risk maps for frost timing; a crop insurer / loss assessor for storm/hail damage",
     "market/economic": "a grain market analyst / marketing service (prices are outside a biophysical model)",
     "post-harvest/storage": "grain-storage extension and storage specialists",
     "machinery/operations": "a machinery dealer / farm operations adviser",
