@@ -9,8 +9,8 @@ Two modes:
     are automated; llm_judge / human rows are reported as pending.
 
 Usage:
-    python eval/harness.py summary
-    python eval/harness.py run        # requires agent wiring (see run())
+    python tests/eval/harness.py summary
+    python tests/eval/harness.py run        # requires agent wiring (see run())
 
 Dependencies: PyYAML (dev extra). No engine import here.
 """
