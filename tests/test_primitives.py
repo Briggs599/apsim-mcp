@@ -117,13 +117,13 @@ def _open(monkeypatch, **over):
 # --- list_examples ---------------------------------------------------------
 def test_list_examples_ok(reg, monkeypatch):
     _wire(monkeypatch)
-    el = primitives.list_examples()
+    el = primitives.list_models()
     assert el.ok and el.examples == [{"name": "Maize", "path": "/x/Maize.apsimx"}]
 
 
 def test_list_examples_filter(reg, monkeypatch):
     _wire(monkeypatch, list_examples=lambda: [{"name": "Maize", "path": "a"}, {"name": "Wheat", "path": "b"}])
-    el = primitives.list_examples("whe")
+    el = primitives.list_models("whe")
     assert el.ok and [e["name"] for e in el.examples] == ["Wheat"]
 
 
@@ -131,7 +131,7 @@ def test_list_examples_error_failcloses(reg, monkeypatch):
     def boom():
         raise RuntimeError("no examples dir")
     _wire(monkeypatch, list_examples=boom)
-    el = primitives.list_examples()
+    el = primitives.list_models()
     assert el.ok is False and el.examples == []
 
 
@@ -214,9 +214,9 @@ def _boom_all(monkeypatch):
 
 
 @pytest.mark.parametrize("call", [
-    lambda: primitives.describe_model("bad"),
-    lambda: primitives.inspect_node("bad", "[Clock]"),
-    lambda: primitives.edit_node("bad", "[Clock]", {"Start": "x"}),
+    lambda: primitives.inspect("bad"),
+    lambda: primitives.inspect("bad", "[Clock]"),
+    lambda: primitives.edit("bad", "[Clock]", {"Start": "x"}),
     lambda: primitives.add_output("bad", ["x"]),
     lambda: primitives.run_model("bad"),
     lambda: primitives.read_output("bad"),
@@ -233,7 +233,7 @@ def test_tools_reject_unknown_session(reg, monkeypatch, call):
 
 def test_empty_session_id_message(reg, monkeypatch):
     _boom_all(monkeypatch)
-    assert "session_id is required" in (primitives.describe_model("").error or "")
+    assert "session_id is required" in (primitives.inspect("").error or "")
 
 
 def test_expired_session_rejected(monkeypatch):
@@ -249,20 +249,26 @@ def test_expired_session_rejected(monkeypatch):
 # --- inspect_node ----------------------------------------------------------
 def test_inspect_node_ok(reg, monkeypatch):
     sid = _open(monkeypatch, inspect_params_by_path=lambda m, path: {"Parameters": {"Start": "2000", "End": "2010"}})
-    ni = primitives.inspect_node(sid, "[Clock]")
+    ni = primitives.inspect(sid, "[Clock]")
     assert ni.ok and ni.parameters == {"Start": "2000", "End": "2010"}
 
 
 def test_inspect_node_empty_failcloses(reg, monkeypatch):
     sid = _open(monkeypatch, inspect_params_by_path=lambda m, path: {})
-    ni = primitives.inspect_node(sid, "[Nope]")
+    ni = primitives.inspect(sid, "[Nope]")
     assert ni.ok is False and "node not found" in ni.error
+
+
+def test_inspect_by_type_lists_nodes(reg, monkeypatch):
+    sid = _open(monkeypatch, list_of_type=lambda m, t, fullpath=False: ["Dekalb", "Pioneer"])
+    nl = primitives.inspect(sid, node_type="Models.PMF.Cultivar")
+    assert nl.ok and nl.node_type == "Models.PMF.Cultivar" and nl.nodes == ["Dekalb", "Pioneer"]
 
 
 # --- edit_node: provenance from/to + integrity -----------------------------
 def test_edit_node_records_from_to(reg, monkeypatch):
     sid = _open(monkeypatch)  # before-params: {"Start": "1900-01-01"}
-    er = primitives.edit_node(sid, "[Clock]", {"Start": "1990-01-01"})
+    er = primitives.edit(sid, "[Clock]", {"Start": "1990-01-01"})
     assert er.ok
     assert er.applied[0] == {"target": "[Clock]", "property": "Start", "to": "1990-01-01", "from": "1900-01-01"}
     assert reg.get(sid).edits[-1] == {"target": "[Clock]", "property": "Start", "from": "1900-01-01", "to": "1990-01-01"}
@@ -270,14 +276,14 @@ def test_edit_node_records_from_to(reg, monkeypatch):
 
 def test_edit_node_missing_before_omits_from(reg, monkeypatch):
     sid = _open(monkeypatch, inspect_params_by_path=lambda m, path: {"Parameters": {}})
-    er = primitives.edit_node(sid, "[Clock]", {"Start": "1990"})
+    er = primitives.edit(sid, "[Clock]", {"Start": "1990"})
     assert er.ok and er.applied[0].get("from") is None
     assert reg.get(sid).edits[-1]["to"] == "1990"
 
 
 def test_edit_node_empty_changes_rejected(reg, monkeypatch):
     sid = _open(monkeypatch)
-    er = primitives.edit_node(sid, "[Clock]", {})
+    er = primitives.edit(sid, "[Clock]", {})
     assert er.ok is False and "non-empty" in er.error
     assert reg.get(sid).edits == []
 
@@ -286,7 +292,7 @@ def test_edit_node_failcloses_and_does_not_log(reg, monkeypatch):
     def boom_edit(m, path, changes):
         raise RuntimeError("bad property")
     sid = _open(monkeypatch, edit_by_path=boom_edit)
-    er = primitives.edit_node(sid, "[Clock]", {"Start": "1990"})
+    er = primitives.edit(sid, "[Clock]", {"Start": "1990"})
     assert er.ok is False and "edit failed" in er.error
     assert reg.get(sid).edits == []  # a failed edit is NOT logged (provenance integrity)
 
@@ -316,7 +322,7 @@ def test_add_output_empty_rejected(reg, monkeypatch):
 # --- run_model: manifest + fail-closed -------------------------------------
 def test_run_model_returns_manifest(reg, monkeypatch):
     sid = _open(monkeypatch)
-    primitives.edit_node(sid, "[Clock]", {"Start": "1990-01-01"})  # log one edit
+    primitives.edit(sid, "[Clock]", {"Start": "1990-01-01"})  # log one edit
     rm = primitives.run_model(sid)
     assert rm.ok and rm.status == "ok" and rm.run_id == f"{sid}-run1"
     assert rm.tables == [{"name": "Report", "n_rows": 3, "columns": ["Yield", "Extra"]}]
@@ -540,7 +546,7 @@ def test_engine_primitive_workflow_maize():
         assert opened.ok, opened.error
         sid = opened.session_id
         clock_path = next(p for p in opened.node_paths if "Clock" in p)
-        assert primitives.edit_node(sid, clock_path, {"Start": "1990-01-01", "End": "1992-12-31"}).ok
+        assert primitives.edit(sid, clock_path, {"Start": "1990-01-01", "End": "1992-12-31"}).ok
         assert primitives.add_output(sid, ["[Soil].SoilWater.Drainage as drainage"]).ok
         run = primitives.run_model(sid)
         assert run.ok, run.error
