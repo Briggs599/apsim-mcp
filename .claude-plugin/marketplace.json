@@ -7,7 +7,7 @@
     {
       "name": "apsim-mcp",
       "source": "./",
-      "description": "Drive APSIM Next Gen in natural language: open and edit any model, attach weather and soil, run, and read results back, with a grain-yield pack.",
+      "description": "Drive APSIM Next Gen in natural language: open and edit any model, attach weather and soil, run, and read results back.",
       "version": "0.0.1",
       "author": { "name": "Briggs599" },
       "category": "development",

@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "apsim-mcp"
 version = "0.0.1"
-description = "MCP server to operate the APSIM Next Gen crop simulator in natural language: a general interface (any model, any output) plus a grain-yield domain pack."
+description = "MCP server to drive the APSIM Next Gen farming-systems simulator in natural language: open any model, edit any node, attach weather and soil, run, and read any output."
 readme = "README.md"
 requires-python = ">=3.10,<3.14"
 license = { text = "Apache-2.0" }
@@ -19,7 +19,7 @@ dependencies = []
 [project.optional-dependencies]
 serve = ["fastmcp>=2.0"]
 engine = ["apsimNGpy", "pandas"]
-dev = ["pytest>=8.0", "pyyaml>=6.0"]
+dev = ["pytest>=8.0"]
 all = ["fastmcp>=2.0", "apsimNGpy", "pandas", "pytest>=8.0"]
 
 [project.scripts]

@@ -8,137 +8,22 @@ functions; these dataclasses are the return shapes the model sees.
 from __future__ import annotations
 
 from dataclasses import dataclass, field, asdict
-from typing import Any, Literal, Optional
-
-Verdict = Literal["in_model", "out_of_model", "mixed", "unclear"]
-
-
-@dataclass
-class ScopeResult:
-    """Result of the biophysical-scope gate (see scope.classify_question)."""
-
-    verdict: Verdict
-    in_model_topics: list[str] = field(default_factory=list)
-    out_of_model_flags: list[str] = field(default_factory=list)
-    guidance: str = ""
-
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
-
-
-@dataclass
-class Capabilities:
-    """Static statement of what APSIM can and cannot simulate here."""
-
-    in_model: list[str]
-    out_of_model: list[str]
-    posture: str
-
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
-
-
-@dataclass
-class Assumptions:
-    """Every assumption a run rests on. ALL fields must be surfaced to the user."""
-
-    soil_series: str
-    soil_source: str
-    soil_proximity_km: Optional[float]
-    soil_proximity_note: str
-    climate_source: str
-    climate_years: str
-    initial_soil_water: str
-    initial_nitrogen_kg_ha: Optional[float]
-    cultivar: str
-    sowing_window: str
-    fertiliser_kg_n_ha: Optional[float]
-
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
-
-
-@dataclass
-class YieldDistribution:
-    """A yield distribution across climate years. NEVER a single number."""
-
-    p10: float
-    p50: float
-    p90: float
-    unit: str
-    n_years: int
-    mean: float
-    min: float
-    max: float
-    decile_note: str
-
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
-
-
-@dataclass
-class Reliability:
-    """How much to trust a run, in STRUCTURED form (not buried in prose notes), so the
-    calling agent can steer the grower. ``level`` is the overall verdict; ``assumptions``
-    lists each thing the tool assumed with its confidence and — crucially — a ``steer``
-    hint telling the agent what to confirm with the grower. This tool is a thin connector:
-    it does NOT bake in local agronomy; it exposes its assumptions so the agent + grower
-    supply it."""
-
-    level: str  # "high" | "medium" | "low"
-    summary: str
-    distribution_kind: str  # "clean_series" | "factorial" | "survivor_subset"
-    established_years: Optional[int]
-    available_years: Optional[int]
-    assumptions: list[dict[str, Any]] = field(default_factory=list)
-
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
-
-
-@dataclass
-class SimulationResult:
-    """What run_scenario returns. ok=False means we could not run — fabricate nothing."""
-
-    ok: bool
-    crop: str
-    location: str
-    distribution: Optional[YieldDistribution]
-    assumptions: Optional[Assumptions]
-    phenology: dict[str, Any] = field(default_factory=dict)
-    provenance: dict[str, Any] = field(default_factory=dict)
-    notes: list[str] = field(default_factory=list)
-    error: Optional[str] = None
-    # `distribution` is APSIM's water-limited POTENTIAL. commercial_estimate is a rough
-    # paddock-scale figure (potential × a yield-gap factor), reported alongside it.
-    commercial_estimate: Optional[dict[str, Any]] = None
-    # Structured trust signal (level + per-assumption confidence + steer hints), so the
-    # agent can see what to confirm with the grower rather than parsing prose notes.
-    reliability: Optional[Reliability] = None
-    # Extra APSIM outputs beyond grain yield (above-ground biomass, harvest index),
-    # medians across the same climate years. {} if the columns weren't produced.
-    growth: dict[str, Any] = field(default_factory=dict)
-
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
-
+from typing import Any, Optional
 
 # ---------------------------------------------------------------------------
-# GENERAL (domain-neutral) surface — the "APSIM over MCP" primitive tier.
+# The "APSIM over MCP" surface — domain-neutral return shapes.
 #
-# These return shapes carry NO grain-agronomy assumptions (no deciles, no
-# "commercial paddock", no cultivar/fertiliser fields). They describe, edit and
-# read back ANY APSIM model and ANY output variable, so a soil scientist,
-# hydrologist, pasture/forestry modeller or BYO-.apsimx user is served the same
-# way a grain grower is. The grain-specific shapes above become one domain pack
-# built on top of these.
+# These carry NO agronomy assumptions (no deciles, cultivars, or yield framing). They
+# describe, edit and read back ANY APSIM model and ANY output variable, so a soil
+# scientist, hydrologist, pasture/forestry modeller or BYO-.apsimx user is served the
+# same way. Every run reports its provenance (model/weather/soil sources + the exact
+# edit log), so what is reported is what actually ran.
 # ---------------------------------------------------------------------------
 @dataclass
 class Provenance:
     """Domain-neutral provenance for ANY run: where the model, weather, soil and
-    engine came from, plus the exact list of edits applied to the shipped file
-    (the session edit-log). This is the general form of the grain ``Assumptions``
-    honesty — 'report what actually ran' without a grain worldview."""
+    engine came from, plus the exact list of edits applied to the loaded file
+    (the session edit-log). The honesty contract: report what actually ran."""
 
     model_source: str                       # example name / uploaded path / server path
     engine: str                             # "APSIM Next Gen <ver> via apsimNGpy"
@@ -279,8 +164,8 @@ class RunManifest:
 
 @dataclass
 class ExampleList:
-    """What ``list_models`` returns: the bundled APSIM example library (starting
-    points beyond the three grain crops — pastures, trees, soil-only, other crops)."""
+    """What ``list_models`` returns: the bundled APSIM example library (crops, pastures,
+    trees, soil-only sims and more) — the starting points to open."""
 
     ok: bool
     examples: list[dict[str, Any]] = field(default_factory=list)  # [{name, path}]

@@ -1,8 +1,7 @@
-"""FastMCP transport. Thin wrapper: registers the grain and general tools, no logic here.
+"""FastMCP transport. Thin wrapper: registers the general primitive tools, no logic here.
 
-The tool layers (apsim_tools + primitives) are plain typed Python so they also run
-via the Messages API. fastmcp is imported lazily so the pure tools/tests need no
-transport dependency.
+The tool layer (primitives) is plain typed Python so it also runs via the Messages API.
+fastmcp is imported lazily so the pure tools/tests need no transport dependency.
 """
 
 from __future__ import annotations
@@ -10,7 +9,7 @@ from __future__ import annotations
 import os
 from typing import Any, Optional
 
-from . import apsim_tools, primitives
+from . import primitives
 
 
 def load_dotenv(path: str = ".env") -> None:
@@ -29,45 +28,19 @@ def load_dotenv(path: str = ".env") -> None:
 
 
 def build_server() -> Any:
-    """Construct the FastMCP server with all tools registered (grain pack + general primitives)."""
+    """Construct the FastMCP server with the general primitive tools registered."""
     from fastmcp import FastMCP  # lazy: transport dep only needed to serve
 
     mcp = FastMCP("apsim-mcp")
 
-    # Tool safety hints (MCP annotations). Every apsim-mcp tool is READ-ONLY: it runs a
-    # simulation or reads data and returns numbers, never mutating any external system
-    # (only a local scratch dir). `openWorldHint` flags the ones that may reach the network
-    # (NASA POWER climate, SoilGrids soil, SILO), so a client can auto-allow reads while
-    # still surfacing which tools touch the internet.
+    # Tool safety hints (MCP annotations). Most tools are READ-ONLY: they run a simulation
+    # or read data and return numbers, never mutating any external system (only a local
+    # scratch dir); save_model is the one WRITE (a file you name). `openWorldHint` flags the
+    # ones that may reach the network (NASA POWER climate, SoilGrids soil), so a client can
+    # auto-allow reads while still surfacing which tools touch the internet.
     READ = {"readOnlyHint": True, "openWorldHint": False}
     READ_NET = {"readOnlyHint": True, "openWorldHint": True}
     WRITE = {"readOnlyHint": False, "openWorldHint": False}  # writes a file the user asked for
-
-    @mcp.tool(annotations=READ)
-    def check_answerability(question: str) -> dict:
-        """Decide whether APSIM can answer a question (in/out/mixed/unclear)."""
-        return apsim_tools.check_answerability(question).to_dict()
-
-    @mcp.tool(annotations=READ)
-    def list_capabilities() -> dict:
-        """List what APSIM can and cannot simulate, and the posture."""
-        return apsim_tools.list_capabilities().to_dict()
-
-    @mcp.tool(annotations=READ_NET)
-    def run_scenario(
-        crop: str,
-        location: str = "Darling Downs, QLD",
-        lat: Optional[float] = None,
-        lon: Optional[float] = None,
-        sowing_window: Optional[str] = None,
-        options: Optional[dict] = None,
-    ) -> dict:
-        """Run APSIM across climate years -> P10/P50/P90 yield. Fail-closed. Pass lat/lon
-        to run ANY point on Earth (default: the Darling Downs, QLD). Off the Darling
-        Downs, climate=NASA POWER + soil=SoilGrids and management is flagged not-localized."""
-        return apsim_tools.run_scenario(
-            crop, location, lat=lat, lon=lon, sowing_window=sowing_window, options=options
-        ).to_dict()
 
     # -- General "APSIM over MCP" primitives -------------------------------------
     # Domain-neutral: drive ANY model / node / output over a stateful session
@@ -75,9 +48,9 @@ def build_server() -> Any:
     # All are read-only w.r.t. external systems; open/run touch the disk/engine (openWorld).
     @mcp.tool(annotations=READ)
     def list_models(filter: Optional[str] = None) -> dict:
-        """List bundled APSIM models to open — pastures, trees, soil-only sims and crops
-        beyond grain. Optional case-insensitive name filter. Start here to discover what you
-        can load."""
+        """List bundled APSIM models to open — crops, pastures, trees, soil-only sims and
+        more. Optional case-insensitive name filter. Start here to discover what you can
+        load."""
         return primitives.list_models(filter).to_dict()
 
     @mcp.tool(annotations=READ_NET)

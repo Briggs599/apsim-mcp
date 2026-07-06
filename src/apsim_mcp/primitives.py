@@ -144,8 +144,8 @@ def _load_error(e: Exception) -> str:
 # primitive tools
 # ---------------------------------------------------------------------------
 def list_models(filter: Optional[str] = None) -> ExampleList:
-    """List the bundled APSIM models you can open (starting points beyond grain crops:
-    pastures, trees, soil-only, other crops). Optional case-insensitive name filter."""
+    """List the bundled APSIM models you can open (crops, pastures, trees, soil-only sims
+    and more). Optional case-insensitive name filter."""
     try:
         ex = engine.list_examples()
     except Exception as e:
