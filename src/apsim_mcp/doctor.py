@@ -1,13 +1,11 @@
 """Setup self-check: `python -m apsim_mcp.doctor` (or the `apsim-mcp-doctor` script).
 
 Reports what's configured and what's missing, with a fix hint for each, so a new user
-reaches first-use fast. The pure tools (scope gate, capabilities) work even if the
-engine rows fail — only run_scenario needs the engine + climate.
+reaches first-use fast. Loading and running a model needs the engine rows below; without
+them the tools fail-closed with a clear reason.
 """
 
 from __future__ import annotations
-
-import os
 
 
 def check() -> list[tuple[str, bool, str]]:
@@ -38,14 +36,6 @@ def check() -> list[tuple[str, bool, str]]:
               "Set APSIM_MCP_WORKDIR to a LOCAL dir." if synced else " (local; ok)"),
     ))
 
-    silo = os.environ.get("SILO_USERNAME") or os.environ.get("SILO_EMAIL")
-    rows.append((
-        "SILO climate (SILO_USERNAME)", bool(silo),
-        (f"{silo} -- real Darling Downs climate enabled" if silo else
-         "unset -> runs use the example's own climate. Set SILO_USERNAME=<your-email> "
-         "for real SILO climate (free, no key)."),
-    ))
-
     try:
         import fastmcp  # noqa: F401
         rows.append(("fastmcp (MCP transport)", True, "installed"))
@@ -69,10 +59,10 @@ def main() -> None:
     engine_ready = all(ok for label, ok, _ in rows
                        if label.startswith(("apsimNGpy", "APSIM Next Gen")))
     if engine_ready:
-        print("Engine ready. run_scenario will work.")
+        print("Engine ready. You can open, run and read models.")
     else:
-        print("Engine NOT ready (see '--' rows). The scope gate + list_capabilities "
-              "still work; run_scenario will fail-closed with a clear reason.")
+        print("Engine NOT ready (see '--' rows). Tools fail-closed with a clear reason "
+              "until the engine is installed.")
 
 
 if __name__ == "__main__":
