@@ -33,6 +33,41 @@ Work any model through a session:
 Most tools are read-only or touch only the local engine; `save_model` writes a file you name, and
 `set_weather`/`set_soil` reach the network only when you ask them to fetch.
 
+## Architecture
+
+You talk to Claude in plain language; Claude calls the tools over MCP (stdio) and reads the results
+back. The server is a thin two-tier stack — a pure **session layer** over a lazily-loaded **engine**
+— so nothing touches APSIM until a tool runs a model, and the pure layer (plus the whole test suite)
+works with no engine installed.
+
+```mermaid
+flowchart TB
+    U["You — plain language"]
+    C["Claude — Claude Desktop or Claude Code"]
+    U <--> C
+
+    subgraph server["apsim-mcp server · MCP over stdio"]
+      direction TB
+      T["11 tools:<br/>list_models · open_model · inspect · edit<br/>set_weather · set_soil · add_output<br/>run_model · read_output · save_model · close_model"]
+      P["Session layer — primitives.py<br/>loaded models · edit log · bounded output"]
+      E["Engine, lazily loaded — engine.py<br/>apsimNGpy → APSIM Next Gen / .NET"]
+      T --> P --> E
+    end
+    C <-->|"tool calls / JSON results"| T
+
+    E -->|"runs the model"| R["APSIM run<br/>results DB → manifest"]
+    R -->|"read_output"| P
+    Y["Your files:<br/>.apsimx · .met · soil"] --> P
+    E -.->|"optional fetch"| NASA["NASA POWER climate"]
+    E -.->|"optional fetch"| SG["SoilGrids soil"]
+```
+
+A session is a short loop Claude drives for you — **open_model → edit / set_weather / set_soil /
+add_output → run_model → read_output** — repeating if a run fails until there's a valid result to
+summarise. Every edit is recorded in the session's provenance log, and each run returns only a
+manifest (never the raw data), so `read_output` pulls results back deliberately and stays honest
+about anything it elides.
+
 ## Setup
 
 The pure tier (tool logic and tests) needs only Python. The engine tier adds APSIM to simulate.
@@ -74,13 +109,6 @@ Ask in plain language; Claude picks and chains the tools.
 Every run returns a manifest of result tables (never the raw data); `read_output` pulls what you ask
 for, summarised by default and honest about anything it elides. When a run can't complete it returns
 `ok: false` with a reason — it never fabricates a number.
-
-## How it works
-
-A pure core — the session bookkeeping and the percentile/summary maths — uses only the standard
-library, so the tests run without the engine. The engine parts (apsimNGpy driving APSIM, plus the
-optional weather and soil fetchers) load lazily and fail safe. Each model runs in a session that
-logs its edits, so the report matches what ran.
 
 ## Links
 
