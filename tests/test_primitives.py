@@ -671,6 +671,8 @@ def test_engine_primitive_workflow_maize():
     pytest.importorskip("apsimNGpy")
     if not os.environ.get("APSIM_BIN_PATH"):
         pytest.skip("set APSIM_BIN_PATH (+ APSIM_MCP_WORKDIR on D:) to run the real engine")
+    if primitives.engine.low_disk_volumes(primitives.engine.min_free_gb()):
+        pytest.skip("disk below the engine floor (APSIM_MCP_MIN_FREE_GB) - free space or lower it")
     cwd = os.getcwd()
     sid = None
     try:
@@ -703,6 +705,8 @@ def test_engine_factorial_maize():
     pytest.importorskip("pandas")
     if not os.environ.get("APSIM_BIN_PATH"):
         pytest.skip("set APSIM_BIN_PATH (+ APSIM_MCP_WORKDIR on D:) to run the real engine")
+    if primitives.engine.low_disk_volumes(primitives.engine.min_free_gb()):
+        pytest.skip("disk below the engine floor (APSIM_MCP_MIN_FREE_GB) - free space or lower it")
     cwd = os.getcwd()
     sid = None
     try:

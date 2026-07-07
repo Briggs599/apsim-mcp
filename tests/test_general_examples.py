@@ -54,6 +54,9 @@ def test_general_example_honours_contract(name, category):
     pytest.importorskip("pandas")
     if not os.environ.get("APSIM_BIN_PATH"):
         pytest.skip("set APSIM_BIN_PATH (+ APSIM_MCP_WORKDIR on D:) to run the real engine")
+    from apsim_mcp import engine
+    if engine.low_disk_volumes(engine.min_free_gb()):
+        pytest.skip("disk below the engine floor (APSIM_MCP_MIN_FREE_GB) - free space or lower it")
     cwd = os.getcwd()
     try:
         res = run_example_inprocess(name)
