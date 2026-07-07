@@ -150,8 +150,33 @@ def build_server() -> Any:
     return mcp
 
 
+def _warm_engine() -> None:
+    """Load the engine ONCE on the MAIN thread at startup, so the first tool call doesn't pay
+    a cold apsimNGpy/CLR init inside FastMCP's async request handler — where it blocks the
+    event loop and the response never gets sent (the same import on a plain thread is fine;
+    inside the running loop it wedges the call past the client's timeout). ``ensure_engine``
+    disk-gates first (never hangs on a full disk) and pins scratch off the system drive, so a
+    missing/low-disk engine just logs and lets the server start — tools then fail-closed per
+    call. Skip with APSIM_MCP_NO_WARMUP=1 (e.g. to serve non-engine use faster)."""
+    import sys
+    import time
+
+    if os.environ.get("APSIM_MCP_NO_WARMUP"):
+        return
+    try:
+        from . import engine
+
+        t = time.time()
+        engine.ensure_engine()  # disk-gate + pin scratch + import apsimNGpy (CLR) on main thread
+        print(f"[apsim-mcp] engine warmed in {time.time() - t:.1f}s.", file=sys.stderr, flush=True)
+    except Exception as e:
+        print(f"[apsim-mcp] engine not warmed ({type(e).__name__}: {e}); tools fail-closed "
+              "until it is available.", file=sys.stderr, flush=True)
+
+
 def main() -> None:
-    load_dotenv()  # convenience: pick up a local .env if present
+    load_dotenv()   # convenience: pick up a local .env if present
+    _warm_engine()  # eager main-thread engine load so the first tool call doesn't wedge the loop
     build_server().run()
 
 

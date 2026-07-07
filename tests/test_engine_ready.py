@@ -12,7 +12,7 @@ from collections import namedtuple
 
 import pytest
 
-from apsim_mcp import doctor, engine
+from apsim_mcp import doctor, engine, server
 
 _DU = namedtuple("usage", "total used free")
 G = 1024 ** 3
@@ -132,3 +132,30 @@ def test_doctor_disk_ok_row(monkeypatch):
     assert d["Disk free"][0] is True and "free" in d["Disk free"][1]
     ap = next(v for k, v in d.items() if k.startswith("apsimNGpy"))
     assert ap[0] is True
+
+
+# --- server._warm_engine: eager main-thread load ---------------------------
+def test_warm_engine_calls_ensure_engine(monkeypatch):
+    monkeypatch.delenv("APSIM_MCP_NO_WARMUP", raising=False)
+    called = []
+    monkeypatch.setattr(engine, "ensure_engine", lambda: called.append(1))
+    server._warm_engine()
+    assert called == [1]  # warms the engine on the (main) thread that calls it
+
+
+def test_warm_engine_skipped_by_env(monkeypatch):
+    monkeypatch.setenv("APSIM_MCP_NO_WARMUP", "1")
+    called = []
+    monkeypatch.setattr(engine, "ensure_engine", lambda: called.append(1))
+    server._warm_engine()
+    assert called == []  # opt-out never touches the engine
+
+
+def test_warm_engine_swallows_errors(monkeypatch):
+    monkeypatch.delenv("APSIM_MCP_NO_WARMUP", raising=False)
+
+    def boom():
+        raise RuntimeError("engine unavailable")
+
+    monkeypatch.setattr(engine, "ensure_engine", boom)
+    server._warm_engine()  # best-effort: must NOT raise, so the server still starts
