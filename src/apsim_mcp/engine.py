@@ -67,11 +67,102 @@ def find_apsim_bin() -> Optional[str]:
     return _newest(hits)
 
 
+def min_free_gb() -> float:
+    """Free-space floor (GB) under which the engine refuses to start. A full disk HANGS the
+    CLR import (which no try/except can unstick), so we convert it to an instant, clear,
+    recoverable error. Override with APSIM_MCP_MIN_FREE_GB (e.g. lower it once you've pinned
+    all scratch off the full drive)."""
+    import os
+
+    try:
+        return float(os.environ.get("APSIM_MCP_MIN_FREE_GB", "2"))
+    except (TypeError, ValueError):
+        return 2.0
+
+
+def low_disk_volumes(min_gb: float) -> list[tuple[str, float]]:
+    """The volumes that matter for a run — the workdir, the system temp dir, and (on
+    Windows) the system drive — that have LESS than ``min_gb`` free, as ``(path, free_gb)``.
+    The system drive is checked even when TEMP is redirected, because the .NET runtime / JIT
+    / DLL load still needs it (TEMP=D: alone did NOT prevent the hang). Uses only stdlib
+    ``shutil.disk_usage``, so this can never hang on the engine import."""
+    import os
+    import shutil
+    import tempfile
+
+    candidates = [workdir(), tempfile.gettempdir()]
+    sysdrive = os.environ.get("SystemDrive")
+    if sysdrive:
+        candidates.append(sysdrive + os.sep)
+    low: list[tuple[str, float]] = []
+    seen: set[str] = set()
+    for p in candidates:
+        try:
+            anchor = os.path.splitdrive(os.path.abspath(p))[0].upper() or os.path.abspath(p)
+        except Exception:
+            continue
+        if anchor in seen:
+            continue
+        seen.add(anchor)
+        try:
+            free_gb = shutil.disk_usage(p).free / (1024 ** 3)
+        except Exception:
+            continue  # a volume we can't stat is not one we should block on
+        if free_gb < min_gb:
+            low.append((p, round(free_gb, 2)))
+    return low
+
+
+def _pin_scratch_dirs() -> None:
+    """Point .NET single-file extraction (DOTNET_BUNDLE_EXTRACT_BASE_DIR) and TMP/TEMP at
+    the workdir volume so engine scratch avoids a possibly-full system drive. Moves TMP/TEMP
+    only when unset or still on the system drive — an explicit off-system-drive choice (a
+    launcher's TEMP=D:\\...) is left alone. Best-effort; never raises."""
+    import os
+
+    wd = workdir()
+    try:
+        dot = os.path.join(wd, "dotnet")
+        os.makedirs(dot, exist_ok=True)
+    except Exception:
+        return
+    os.environ.setdefault("DOTNET_BUNDLE_EXTRACT_BASE_DIR", dot)
+    sysdrive = (os.environ.get("SystemDrive") or "").upper()
+    for var in ("TMP", "TEMP"):
+        cur = os.environ.get(var)
+        if not cur:
+            os.environ[var] = wd
+            continue
+        try:
+            on_sysdrive = bool(sysdrive) and (
+                os.path.splitdrive(os.path.abspath(cur))[0].upper() == sysdrive
+            )
+        except Exception:
+            on_sysdrive = False
+        if on_sysdrive:  # e.g. the Windows default C:\...\Temp — move it off C:
+            os.environ[var] = wd
+
+
 def check_engine_ready() -> Optional[str]:
     """None if a real run can proceed on THIS device; otherwise a clear, cross-platform
     reason plus the fix. Two things are needed: the apsimNGpy Python binding (the ``engine``
     extra) and the APSIM Next Gen binaries. Called from ``ensure_engine`` so a run
-    fail-closes with an actionable message instead of a raw ImportError/FileNotFoundError."""
+    fail-closes with an actionable message instead of a raw ImportError/FileNotFoundError.
+    Refuses up front when disk is critically low, since that HANGS the CLR import rather than
+    raising (no try/except can unstick a wedged native import)."""
+    # 0. Disk preflight FIRST — before the CLR-loading apsimNGpy import that a full disk
+    #    hangs. low_disk_volumes uses only stdlib shutil, so this step can never hang.
+    min_free = min_free_gb()
+    low = low_disk_volumes(min_free)
+    if low:
+        path, free = min(low, key=lambda pf: pf[1])
+        return (
+            f"only {free:.2f} GB free on {path} - APSIM's .NET runtime needs >= {min_free:g} GB "
+            "of scratch and will HANG (not error) on a full disk. Free space, or point "
+            "APSIM_MCP_WORKDIR / TEMP / DOTNET_BUNDLE_EXTRACT_BASE_DIR at a roomier drive; if "
+            "you have already pinned all scratch off the full drive, lower the bar with "
+            "APSIM_MCP_MIN_FREE_GB."
+        )
     try:
         import apsimNGpy  # noqa: F401
     except Exception:
@@ -101,13 +192,18 @@ def check_engine_ready() -> Optional[str]:
 
 def ensure_engine() -> None:
     """Configure the engine before apsimNGpy is imported. Fail-closed early with an
-    actionable message if the engine isn't set up (``check_engine_ready``); chdir to the
-    workdir so apsimNGpy's SCRATCH (`<cwd>/.scratch`, resolved at import) lands there and
-    not in the repo/cloud; point apsimNGpy at the APSIM bin (auto-detected if not set); and
-    bound network reads so a stalled climate/soil fetch can't freeze a call forever."""
+    actionable message if the engine isn't set up OR disk is critically low
+    (``check_engine_ready``); pin .NET/temp scratch off a possibly-full system drive
+    (``_pin_scratch_dirs``); chdir to the workdir so apsimNGpy's SCRATCH (`<cwd>/.scratch`,
+    resolved at import) lands there and not in the repo/cloud; point apsimNGpy at the APSIM
+    bin (auto-detected if not set); and bound network reads so a stalled climate/soil fetch
+    can't freeze a call forever."""
     import os
     import socket
 
+    # Pin .NET single-file extraction + temp off a possibly-full system drive BEFORE
+    # anything imports apsimNGpy (the CLR extracts to the bundle dir / TEMP on load).
+    _pin_scratch_dirs()
     reason = check_engine_ready()
     if reason:
         raise RuntimeError(reason)
