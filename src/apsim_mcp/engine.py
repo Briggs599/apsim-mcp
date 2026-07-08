@@ -482,3 +482,73 @@ def run_factorial(
     to = os.environ.get("APSIM_MCP_RUN_TIMEOUT")
     em.run(verbose=False, timeout=int(to) if to else None)
     return em
+
+
+def _reduce(vals: list[float], agg: str) -> Optional[float]:
+    """Reduce a point's per-row values to one metric. None if empty."""
+    import statistics
+
+    if not vals:
+        return None
+    fn = {"mean": statistics.fmean, "median": statistics.median, "min": min,
+          "max": max, "sum": sum, "last": lambda v: v[-1]}.get(agg)
+    return round(float(fn(vals)), 3) if fn else None
+
+
+def run_points(
+    source: str, points: list[dict[str, Any]], variable: str, agg: str = "mean",
+    source_type: str = "example", start: Optional[int] = None, end: Optional[int] = None,
+    with_soil: bool = True, report_name: Optional[str] = None,
+) -> list[dict[str, Any]]:
+    """Run a base model at many georeferenced points — one reduced metric per point — for a
+    mappable table. The base is RELOADED FRESH per point (a bad point can't poison its
+    neighbours), each point gets NASA POWER weather (+ best-effort SoilGrids soil), is run,
+    and its ``variable`` column is reduced by ``agg``. Fail-closes PER POINT: a failed point
+    becomes a row with ok=False + a reason, never aborting the batch. Per-point scratch is
+    deleted so a big grid can't fill the disk. Returns
+    ``[{label, lat, lon, <variable>, ok, error, n_rows, soil_ok}]``."""
+    import os
+    import shutil
+
+    ensure_engine()  # disk preflight + net timeout once, up front (idempotent per point)
+    out: list[dict[str, Any]] = []
+    for i, pt in enumerate(points):
+        pt = pt or {}
+        label = str(pt.get("label") or f"point_{i + 1}")
+        lat, lon = pt.get("lat"), pt.get("lon")
+        row: dict[str, Any] = {"label": label, "lat": lat, "lon": lon, variable: None,
+                               "ok": False, "error": None, "n_rows": 0, "soil_ok": None}
+        scratch = None
+        try:
+            latf, lonf = float(lat), float(lon)
+            if not (-90 <= latf <= 90 and -180 <= lonf <= 180):
+                raise ValueError(f"lat/lon out of range: {lat}, {lon}")
+            model, scratch = load_model(source, source_type)
+            set_weather_web(model, latf, lonf, start=start, end=end)
+            if with_soil:
+                try:
+                    set_soil_web(model, latf, lonf)
+                    row["soil_ok"] = True
+                except Exception:
+                    row["soil_ok"] = False  # best-effort: run on the base soil, flag it
+            to = os.environ.get("APSIM_MCP_RUN_TIMEOUT")
+            model.run(verbose=False, timeout=int(to) if to else None)
+            tables = result_tables(model)
+            frame = results_frame(model, report_name or (tables[0] if tables else None))
+            if frame is None or not hasattr(frame, "columns"):
+                raise ValueError("the run produced no results for this point")
+            cols = list(frame.columns)
+            if variable not in cols:
+                raise KeyError(f"variable '{variable}' not in results columns {cols[:12]}")
+            vals = [float(v) for v in frame[variable].tolist()
+                    if v is not None and float(v) == float(v)]
+            row["n_rows"] = len(vals)
+            row[variable] = _reduce(vals, agg)
+            row["ok"] = row[variable] is not None
+        except Exception as e:
+            row["error"] = f"{type(e).__name__}: {e}"[:300]
+        finally:
+            if scratch:
+                shutil.rmtree(scratch, ignore_errors=True)
+        out.append(row)
+    return out

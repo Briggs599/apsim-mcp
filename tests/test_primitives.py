@@ -741,3 +741,103 @@ def test_engine_factorial_maize():
         if sid:
             primitives.close_model(sid)
         os.chdir(cwd)
+
+
+# --- list_variables (pure) -------------------------------------------------
+def test_list_variables_lists_members_filters_noise(reg, monkeypatch):
+    sid = _open(monkeypatch, inspect_params_by_path=lambda m, path: {"Parameters": {
+        "LAI": 3.1, "CoverGreen": 0.8, "Name": "Leaf", "Children": [], "Parent": None}})
+    r = primitives.list_variables(sid, ".Simulations.Simulation.Field.Maize.Leaf")
+    assert r.ok and r.variables == ["CoverGreen", "LAI"]     # sorted, noise dropped
+    assert r.example == "[Leaf].CoverGreen"                  # paste-ready expression
+
+
+def test_list_variables_requires_path(reg, monkeypatch):
+    sid = _open(monkeypatch)
+    assert primitives.list_variables(sid, "").ok is False
+
+
+def test_list_variables_unknown_session(reg, monkeypatch):
+    assert primitives.list_variables("nope", ".X").ok is False
+
+
+# --- run_points (pure) -----------------------------------------------------
+def test_engine_reduce():
+    assert primitives.engine._reduce([1.0, 2.0, 3.0, 4.0], "mean") == 2.5
+    assert primitives.engine._reduce([1.0, 2.0, 3.0, 4.0], "max") == 4.0
+    assert primitives.engine._reduce([5.0, 9.0], "last") == 9.0
+    assert primitives.engine._reduce([], "mean") is None
+    assert primitives.engine._reduce([1.0], "bogus") is None
+
+
+def test_run_points_validation():
+    assert primitives.run_points("Maize", []).ok is False
+    assert "non-empty" in primitives.run_points("Maize", []).error
+    assert "too many" in primitives.run_points("Maize", [{"lat": 0, "lon": 0}] * 61).error
+    assert "agg" in primitives.run_points("Maize", [{"lat": 0, "lon": 0}], agg="bogus").error
+    assert "source_type" in primitives.run_points("Maize", [{"lat": 0, "lon": 0}], source_type="x").error
+
+
+def test_run_points_happy(monkeypatch):
+    fake = [{"label": "A", "lat": 42.0, "lon": -93.6, "Yield": 7000.0, "ok": True,
+             "error": None, "n_rows": 5, "soil_ok": True},
+            {"label": "B", "lat": 38.5, "lon": -98.4, "Yield": None, "ok": False,
+             "error": "boom", "n_rows": 0, "soil_ok": False}]
+    monkeypatch.setattr(primitives.engine, "run_points", lambda *a, **k: fake)
+    r = primitives.run_points("Maize", [{"label": "A", "lat": 42, "lon": -93.6},
+                                        {"label": "B", "lat": 38.5, "lon": -98.4}])
+    assert r.ok is True and len(r.points) == 2 and r.points[0]["Yield"] == 7000.0
+    assert r.provenance["weather_source"] == "NASA POWER"
+    assert any("1/2 points ran" in n for n in r.notes)
+
+
+def test_run_points_all_failed_is_not_ok(monkeypatch):
+    monkeypatch.setattr(primitives.engine, "run_points", lambda *a, **k: [
+        {"label": "A", "lat": 0, "lon": 0, "Yield": None, "ok": False,
+         "error": "x", "n_rows": 0, "soil_ok": False}])
+    assert primitives.run_points("Maize", [{"lat": 0, "lon": 0}]).ok is False
+
+
+@pytest.mark.engine
+def test_engine_run_points_maize():
+    """A real multi-site run: two points on one base model -> a mappable table. with_soil=False
+    to skip the flaky ISRIC fetch and keep it fast."""
+    pytest.importorskip("apsimNGpy")
+    pytest.importorskip("pandas")
+    if not os.environ.get("APSIM_BIN_PATH"):
+        pytest.skip("set APSIM_BIN_PATH (+ APSIM_MCP_WORKDIR on D:) to run the real engine")
+    if primitives.engine.low_disk_volumes(primitives.engine.min_free_gb()):
+        pytest.skip("disk below the engine floor (APSIM_MCP_MIN_FREE_GB)")
+    cwd = os.getcwd()
+    try:
+        r = primitives.run_points(
+            "Maize",
+            [{"label": "Iowa", "lat": 42.03, "lon": -93.64},
+             {"label": "Kansas", "lat": 38.5, "lon": -98.4}],
+            variable="Yield", agg="mean", start=2016, end=2018, with_soil=False)
+    finally:
+        os.chdir(cwd)
+    assert r.ok and len(r.points) == 2
+    ran = [p for p in r.points if p["ok"]]
+    assert ran and all(isinstance(p["Yield"], (int, float)) for p in ran)
+
+
+@pytest.mark.engine
+def test_engine_list_variables_maize():
+    pytest.importorskip("apsimNGpy")
+    if not os.environ.get("APSIM_BIN_PATH"):
+        pytest.skip("set APSIM_BIN_PATH (+ APSIM_MCP_WORKDIR on D:) to run the real engine")
+    if primitives.engine.low_disk_volumes(primitives.engine.min_free_gb()):
+        pytest.skip("disk below the engine floor (APSIM_MCP_MIN_FREE_GB)")
+    cwd = os.getcwd()
+    sid = None
+    try:
+        opened = primitives.open_model("Maize", "example")
+        sid = opened.session_id
+        phys = next(p for p in opened.node_paths if p.endswith("Physical"))
+        r = primitives.list_variables(sid, phys)
+        assert r.ok and "DUL" in r.variables   # a real variable name surfaced, not guessed
+    finally:
+        if sid:
+            primitives.close_model(sid)
+        os.chdir(cwd)

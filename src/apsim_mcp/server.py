@@ -174,6 +174,31 @@ def build_server() -> Any:
         """Close a session and free its scratch resources. Idempotent."""
         return primitives.close_model(session_id)
 
+    @mcp.tool(annotations=READ)
+    def list_variables(session_id: str, node_path: str) -> dict:
+        """List the reportable member names under a node (the real names like LAI, SWmm) so you
+        build add_output expressions without guessing. Get node_path from inspect; then use
+        names like '[Maize].Leaf.LAI'. Some members are sub-nodes — inspect them deeper."""
+        return primitives.list_variables(session_id, node_path).to_dict()
+
+    @mcp.tool(annotations=READ_NET)
+    def run_points(
+        source: str, points: Union[list, str], variable: str = "Yield", agg: str = "mean",
+        source_type: str = "example", start: Optional[int] = None, end: Optional[int] = None,
+        with_soil: bool = True, report_name: Optional[str] = None,
+    ) -> dict:
+        """Run a base model at MANY georeferenced points and return ONE metric per point — a
+        mappable table for a choropleth / site map. points = [{"label": "Ames", "lat": 42.0,
+        "lon": -93.6}, …]. Each point is reloaded fresh, gets NASA POWER weather (+ best-effort
+        SoilGrids soil), runs, and its `variable` column (must be one the base model reports,
+        e.g. 'Yield') is reduced by `agg` (mean/median/min/max/sum/last). Fail-closes PER POINT.
+        APSIM is a point model, so this is many site runs, not native spatial output; ~10–30 s
+        per point (network-bound). Render the map from the returned table."""
+        return primitives.run_points(
+            source, _coerce_json(points), variable=variable, agg=agg, source_type=source_type,
+            start=start, end=end, with_soil=with_soil, report_name=report_name,
+        ).to_dict()
+
     return mcp
 
 

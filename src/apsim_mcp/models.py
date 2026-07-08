@@ -190,3 +190,37 @@ class NodeList:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+@dataclass
+class VariableList:
+    """What ``list_variables`` returns: the reportable member names under a node (LAI, SWmm,
+    …) so an LLM builds add_output expressions from real names instead of guessing."""
+
+    ok: bool
+    node_path: str
+    variables: list[str] = field(default_factory=list)
+    example: Optional[str] = None                # a ready-to-paste expression, e.g. '[Leaf].LAI'
+    notes: list[str] = field(default_factory=list)
+    error: Optional[str] = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class PointsResult:
+    """What ``run_points`` returns: one reduced metric per georeferenced point, ready to map.
+    APSIM is a point model, so this is many independent site runs — not a spatial grid. Each
+    point fail-closes on its own (ok/error per row) so a bad point never aborts the batch."""
+
+    ok: bool
+    variable: str
+    agg: str
+    points: list[dict[str, Any]] = field(default_factory=list)   # [{label,lat,lon,<var>,ok,error,n_rows,soil_ok}]
+    provenance: Optional[dict[str, Any]] = None
+    notes: list[str] = field(default_factory=list)
+    error: Optional[str] = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)

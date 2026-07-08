@@ -29,12 +29,18 @@ from .models import (
     NodeInfo,
     NodeList,
     OutputPage,
+    PointsResult,
     Provenance,
     RunManifest,
+    VariableList,
 )
 from .session import REGISTRY
 
-_ROW_CAP = 1000  # hard server-side ceiling on rows returned in one read_output page
+_ROW_CAP = 1000   # hard server-side ceiling on rows returned in one read_output page
+_MAX_POINTS = 60  # cap on run_points batch size (each point = a weather+soil fetch + a run)
+_NODE_NOISE = frozenset({"Children", "Parent", "Node", "FullPath", "Name", "Enabled",
+                         "IsHidden", "ReadOnly", "ResourceName", "Structure", "Models",
+                         "Simulations", "ActiveTabIndex", "GroupByVariableName"})
 
 
 # ---------------------------------------------------------------------------
@@ -687,3 +693,84 @@ def save_model(session_id: str, path: str) -> dict[str, Any]:
                 "error": f"save failed ({type(e).__name__}: {e})."[:300]}
     return {"ok": True, "session_id": session_id, "path": resolved, "edits": list(sess.edits),
             "note": "current configured model (with all edits) written to disk"}
+
+
+def list_variables(session_id: str, node_path: str) -> VariableList:
+    """List the reportable member names under a node — the real names (LAI, SWmm, …) so you
+    build add_output expressions from real names, not guesses. Get ``node_path`` from
+    inspect(session_id) (e.g. '.Simulations.Simulation.Field.Maize.Leaf'), then form report
+    expressions like '[Maize].Leaf.LAI'. Some members are themselves sub-nodes — inspect
+    those deeper to reach their variables."""
+    sess, err = _get_session(session_id)
+    if err:
+        return VariableList(ok=False, node_path=node_path or "", error=err)
+    if not node_path:
+        return VariableList(ok=False, node_path="",
+                            error="node_path is required — get one from inspect(session_id).")
+    try:
+        info = engine.inspect_params_by_path(sess.model, node_path)
+    except Exception as e:
+        return VariableList(ok=False, node_path=node_path,
+                            error=f"could not inspect '{node_path}': {type(e).__name__}: {e}"[:200])
+    params = info.get("Parameters", info) if isinstance(info, dict) else {}
+    names = sorted(k for k in params if k not in _NODE_NOISE)
+    last = node_path.rstrip(".").split(".")[-1]
+    example = f"[{last}].{names[0]}" if names else None
+    notes = ["Some members are sub-nodes, not values — if one doesn't resolve in a run, "
+             f"inspect(path='{node_path}.<member>') to go a level deeper."]
+    if names:
+        notes.insert(0, f"{len(names)} member(s) under '{last}'. Add one to a report via "
+                        f'add_output, e.g. "{example} as {names[0].lower()}".')
+    return VariableList(ok=bool(names), node_path=node_path, variables=names,
+                        example=example, notes=notes)
+
+
+def run_points(
+    source: str, points: Any, variable: str = "Yield", agg: str = "mean",
+    source_type: str = "example", start: Optional[int] = None, end: Optional[int] = None,
+    with_soil: bool = True, report_name: Optional[str] = None,
+) -> PointsResult:
+    """Run a base model at many georeferenced points -> one metric per point: a mappable table
+    for a choropleth / site map. The base is reloaded fresh per point and each point
+    fail-closes on its own. APSIM is a POINT model, so this is many independent site runs, not
+    a native spatial grid. ``variable`` must be a column the base model already reports (e.g.
+    'Yield'); add it to the base first if it isn't there. ~10-30 s per point (network-bound)."""
+    if not isinstance(points, list) or not points:
+        return PointsResult(ok=False, variable=variable, agg=agg,
+                            error="points must be a non-empty list of {label?, lat, lon}.")
+    if len(points) > _MAX_POINTS:
+        return PointsResult(ok=False, variable=variable, agg=agg,
+                            error=f"too many points ({len(points)}); max {_MAX_POINTS} per call.")
+    if agg not in ("mean", "median", "min", "max", "sum", "last"):
+        return PointsResult(ok=False, variable=variable, agg=agg,
+                            error="agg must be one of mean|median|min|max|sum|last.")
+    if source_type not in ("example", "path"):
+        return PointsResult(ok=False, variable=variable, agg=agg,
+                            error="source_type must be 'example' or 'path'.")
+    if source_type == "path":
+        ok, resolved = _validate_upload_path(source)
+        if not ok:
+            return PointsResult(ok=False, variable=variable, agg=agg, error=resolved)
+        source = resolved
+    try:
+        rows = engine.run_points(source, points, variable, agg=agg, source_type=source_type,
+                                 start=start, end=end, with_soil=with_soil, report_name=report_name)
+    except Exception as e:
+        return PointsResult(ok=False, variable=variable, agg=agg,
+                            error=f"run_points could not start: {type(e).__name__}: {e}"[:300])
+    n_ok = sum(1 for r in rows if r.get("ok"))
+    n_soil = sum(1 for r in rows if r.get("soil_ok"))
+    soil_note = (f"SoilGrids soil localized at {n_soil}/{len(rows)} points (others ran on the "
+                 "base model's soil)" if with_soil else "soil held at the base model's profile")
+    return PointsResult(
+        ok=n_ok > 0, variable=variable, agg=agg, points=rows,
+        provenance={"model_source": source, "engine": _engine_label(),
+                    "weather_source": "NASA POWER",
+                    "soil_source": "SoilGrids/ISRIC" if with_soil else None},
+        notes=[
+            f"{n_ok}/{len(rows)} points ran. Each = NASA POWER climate + {soil_note}; APSIM "
+            "model estimates, not measurements — map RELATIVE differences, not absolute values.",
+            "APSIM is a point model: this is many independent site runs, not a spatial grid. A "
+            "point with ok=false failed on its own and did not stop the others.",
+        ],
+    )
