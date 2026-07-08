@@ -29,8 +29,10 @@ Work any model through a session:
 | `edit(session_id, node_path, changes)` | Set properties on a node (a manager, a soil layer, the clock). |
 | `set_weather(session_id, …)` | Attach your own `.met`, or fetch NASA POWER climate for a point. |
 | `set_soil(session_id, lat, lon)` | Fetch a SoilGrids profile for a point. |
+| `list_variables(session_id, node_path)` | List a node's reportable members (`LAI`, `SWmm`) to build `add_output` expressions without guessing. |
 | `add_output(session_id, variables, …)` | Add report variables so a run produces the outputs you need. |
 | `run_model(session_id, factors?)` | Run; returns a manifest of the result tables. Pass `factors` to run a factorial. |
+| `run_points(source, points, …)` | Run a base model at many georeferenced points; returns one metric per point as a mappable table. |
 | `read_output(session_id, …)` | Read results — summarise, page rows, resample, aggregate, or write a CSV. |
 | `save_model(session_id, path)` | Write the configured model to a `.apsimx` file. |
 | `close_model(session_id)` | Close the session and free its scratch. |
@@ -91,7 +93,7 @@ flowchart TB
 
     subgraph server["apsim-mcp server · MCP over stdio"]
       direction TB
-      T["11 tools:<br/>list_models · open_model · inspect · edit<br/>set_weather · set_soil · add_output<br/>run_model · read_output · save_model · close_model"]
+      T["13 tools:<br/>list_models · open_model · inspect · edit<br/>set_weather · set_soil · list_variables · add_output<br/>run_model · run_points · read_output · save_model · close_model"]
       P["Session layer — primitives.py<br/>loaded models · edit log · bounded output"]
       E["Engine, lazily loaded — engine.py<br/>apsimNGpy → APSIM Next Gen / .NET"]
       T --> P --> E
