@@ -9,13 +9,13 @@ This tool is a thin driver, not a data pipeline: **you supply the inputs.** Brin
 > [!Note]
 >Beware that commerical LLMs (Claude/GPT) aren't natively the best drivers of APSIM, so some skeptisism and careful review of outputs is recommended. 
 
-## Demo
+<p align="center">
+  <img src="docs/demo.gif" alt="Driving a maize nitrogen factorial through apsim-mcp and plotting the yield distributions" width="100%">
+</p>
 
-A session driven in Claude Code: open the Maize example, set the clock to 1961–2000, run a
-nitrogen-rate factorial, read the per-season yields, and render a ridgeline of the yield
-distributions.
-
-![Driving a maize nitrogen factorial through apsim-mcp and plotting the yield distributions](docs/demo.gif)
+<p align="center">
+  <sub>A session driven in Claude Code: open the Maize example, set the clock to 1961–2000, run a nitrogen-rate factorial, read the per-season yields, and render a ridgeline of the yield distributions.</sub>
+</p>
 
 ## Tools
 
