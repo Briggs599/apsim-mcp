@@ -6,10 +6,27 @@ fastmcp is imported lazily so the pure tools/tests need no transport dependency.
 
 from __future__ import annotations
 
+import json
 import os
-from typing import Any, Optional
+from typing import Any, Optional, Union
 
 from . import primitives
+
+
+def _coerce_json(v: Any) -> Any:
+    """Some MCP clients serialise list/dict arguments as JSON strings (seen in the wild for
+    factors / select / group_by / agg / events). Accept a string and parse it back so array
+    and object params work regardless of how the client encodes them. Non-strings pass
+    through; an unparseable string passes through for the primitive to reject with a reason."""
+    if isinstance(v, str):
+        s = v.strip()
+        if not s:
+            return None
+        try:
+            return json.loads(s)
+        except Exception:
+            return v
+    return v
 
 
 def load_dotenv(path: str = ".env") -> None:
@@ -78,17 +95,19 @@ def build_server() -> Any:
 
     @mcp.tool(annotations=READ)
     def add_output(
-        session_id: str, variables: list, report_name: str = "Report",
-        events: Optional[list] = None,
+        session_id: str, variables: Union[list, str], report_name: str = "Report",
+        events: Union[list, str, None] = None,
     ) -> dict:
         """Add report variables (any APSIM expression, e.g. '[Soil].SoilWater.Drainage as
         drainage') so a run produces the outputs you need — daily series, per-layer soil,
         anything — not just the model's shipped columns."""
-        return primitives.add_output(session_id, variables, report_name, events).to_dict()
+        return primitives.add_output(
+            session_id, _coerce_json(variables), report_name, _coerce_json(events)
+        ).to_dict()
 
     @mcp.tool(annotations=READ_NET)
     def run_model(
-        session_id: str, factors: Optional[list] = None, permutation: bool = True,
+        session_id: str, factors: Union[list, str, None] = None, permutation: bool = True,
     ) -> dict:
         """Run the loaded model. Returns ONLY a manifest of the result tables (names, row
         counts, columns) — never the data. Read it deliberately with read_output. Fail-closed:
@@ -98,14 +117,14 @@ def build_server() -> Any:
         factor is crossed and each result table gains a column per factor, so
         read_output(mode='aggregate', group_by=['N']) compares treatments."""
         return primitives.run_model(
-            session_id, factors=factors, permutation=permutation
+            session_id, factors=_coerce_json(factors), permutation=permutation
         ).to_dict()
 
     @mcp.tool(annotations=READ)
     def read_output(
-        session_id: str, table: str = "Report", select: Optional[list] = None,
-        mode: str = "summary", group_by: Optional[list] = None,
-        agg: Optional[dict] = None, resample: str = "none",
+        session_id: str, table: str = "Report", select: Union[list, str, None] = None,
+        mode: str = "summary", group_by: Union[list, str, None] = None,
+        agg: Union[dict, str, None] = None, resample: str = "none",
         limit: int = 200, offset: int = 0, to_file: Optional[str] = None,
     ) -> dict:
         """Read results from the last run — summarise by default, opt into detail. mode=
@@ -114,8 +133,9 @@ def build_server() -> Any:
         picks columns. `to_file` (a .csv path) writes the full selected columns to disk
         instead — for results too big to return inline. Bounded, honest about what's elided."""
         return primitives.read_output(
-            session_id, table=table, select=select, mode=mode, group_by=group_by,
-            agg=agg, resample=resample, limit=limit, offset=offset, to_file=to_file,
+            session_id, table=table, select=_coerce_json(select), mode=mode,
+            group_by=_coerce_json(group_by), agg=_coerce_json(agg), resample=resample,
+            limit=limit, offset=offset, to_file=to_file,
         ).to_dict()
 
     @mcp.tool(annotations=READ_NET)
