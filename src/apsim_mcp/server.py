@@ -104,8 +104,10 @@ def build_server() -> Any:
         events: Union[list, str, None] = None,
     ) -> dict:
         """Add report variables (any APSIM expression, e.g. '[Soil].SoilWater.Drainage as
-        drainage') so a run produces the outputs you need — daily series, per-layer soil,
-        anything — not just the model's shipped columns."""
+        drainage') so a run produces the outputs you need — not just the model's shipped
+        columns. `events` (e.g. ["[Clock].EndOfDay"]) sets WHEN the report fires — this is how
+        you turn a harvest-only report into a DAILY time series. A per-layer soil array like
+        '[Soil].SoilWater.SWmm' expands to one column per layer (swmm(1), swmm(2), …)."""
         return primitives.add_output(
             session_id, _coerce_json(variables), report_name, _coerce_json(events)
         ).to_dict()
