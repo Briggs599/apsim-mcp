@@ -217,10 +217,13 @@ def inspect(session_id: str, path: Optional[str] = None, node_type: Optional[str
     return _model_summary(sess, engine.describe_model(sess.model))
 
 
-def edit(session_id: str, node_path: str, changes: dict[str, Any]) -> EditResult:
+def edit(session_id: str, node_path: str, changes: dict[str, Any],
+         replace: bool = False) -> EditResult:
     """Set arbitrary properties on a node (any manager param, soil layer array, clock,
     weather, report). Records old->new to the session edit log. APSIM validates physical
-    consistency at RUN time, so an inconsistent edit fails-closed later in run_model."""
+    consistency at RUN time, so an inconsistent edit fails-closed later in run_model.
+    ``replace=True`` clears the property's existing value first, so an ARRAY property (e.g. a
+    report's VariableNames) is reset instead of appended to."""
     sess, err = _get_session(session_id)
     if err:
         return EditResult(ok=False, session_id=session_id, error=err)
@@ -230,7 +233,7 @@ def edit(session_id: str, node_path: str, changes: dict[str, Any]) -> EditResult
     before = engine.inspect_params_by_path(sess.model, node_path)
     bparams = before.get("Parameters", before) if isinstance(before, dict) else {}
     try:
-        engine.edit_by_path(sess.model, node_path, changes)
+        engine.edit_by_path(sess.model, node_path, changes, replace=replace)
     except Exception as e:
         return EditResult(
             ok=False, session_id=session_id,
@@ -245,11 +248,12 @@ def edit(session_id: str, node_path: str, changes: dict[str, Any]) -> EditResult
             entry["from"] = _json_safe(bparams[k])
         applied.append(entry)
         sess.log_edit(node_path, {"property": k, "from": entry.get("from"), "to": entry["to"]})
-    return EditResult(
-        ok=True, session_id=session_id, applied=applied,
-        notes=["Edit recorded. APSIM checks physical consistency at run time, not now — "
-               "run_model will fail-closed with the engine's reason if it's inconsistent."],
-    )
+    notes = ["Edit recorded. APSIM checks physical consistency at run time, not now — "
+             "run_model will fail-closed with the engine's reason if it's inconsistent."]
+    if replace:
+        notes.insert(0, "replace=True: the property's existing value was cleared first, so an "
+                        "array property (e.g. a report's VariableNames) is reset, not appended.")
+    return EditResult(ok=True, session_id=session_id, applied=applied, notes=notes)
 
 
 def add_output(

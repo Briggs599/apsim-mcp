@@ -208,14 +208,15 @@ def ensure_engine() -> None:
     if reason:
         raise RuntimeError(reason)
 
-    # Cap every socket read (NASA POWER climate + SoilGrids soil fetch inside apsimNGpy
-    # have no timeout of their own). Per-operation, so a slow-but-progressing download is
-    # fine; only a wedged read trips it -> the fetch raises -> we fail-closed with a note
-    # instead of hanging the user's tool call. Override via APSIM_MCP_NET_TIMEOUT (s).
+    # Cap every socket read (NASA POWER climate + SoilGrids soil fetch inside apsimNGpy have
+    # no timeout of their own). Per-operation, so a slow-but-progressing download is fine;
+    # only a wedged read trips it -> the fetch raises -> we fail-closed. Kept BELOW a typical
+    # MCP client request timeout so a stalled fetch fails cleanly server-side (ok=False)
+    # instead of the client giving up and losing the session. Override via APSIM_MCP_NET_TIMEOUT (s).
     try:
-        socket.setdefaulttimeout(float(os.environ.get("APSIM_MCP_NET_TIMEOUT", "90")))
+        socket.setdefaulttimeout(float(os.environ.get("APSIM_MCP_NET_TIMEOUT", "45")))
     except (TypeError, ValueError):
-        socket.setdefaulttimeout(90.0)
+        socket.setdefaulttimeout(45.0)
 
     os.chdir(workdir())
     bin_path = find_apsim_bin()
@@ -346,10 +347,12 @@ def inspect_params_by_path(model: Any, path: str) -> dict[str, Any]:
         return {}
 
 
-def edit_by_path(model: Any, path: str, changes: dict[str, Any]) -> None:
+def edit_by_path(model: Any, path: str, changes: dict[str, Any], replace: bool = False) -> None:
     """Set arbitrary node properties addressed by APSIM path (wraps edit_model_by_path).
-    Raises on an unsupported node type / bad property so the tool can fail-closed."""
-    model.edit_model_by_path(path=path, **changes)
+    ``replace=True`` clears the node's existing value first (clear_old) — needed to RESET an
+    array property such as a report's VariableNames, which otherwise APPENDS. Raises on an
+    unsupported node type / bad property so the tool can fail-closed."""
+    model.edit_model_by_path(path=path, clear_old=replace, **changes)
 
 
 def add_report_vars(

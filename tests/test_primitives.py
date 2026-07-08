@@ -86,7 +86,7 @@ def _wire(monkeypatch, **over):
             "weather": ["Weather"], "soils": ["Soil"],
         },
         "inspect_params_by_path": lambda m, path: {"Parameters": {"Start": "1900-01-01"}},
-        "edit_by_path": lambda m, path, changes: None,
+        "edit_by_path": lambda m, path, changes, replace=False: None,
         "add_report_vars": lambda m, variables, report_name="Report", events=None: None,
         "run_model": lambda m: _FRAME(),
         "result_tables": lambda m: ["Report"],
@@ -291,12 +291,24 @@ def test_edit_node_empty_changes_rejected(reg, monkeypatch):
 
 
 def test_edit_node_failcloses_and_does_not_log(reg, monkeypatch):
-    def boom_edit(m, path, changes):
+    def boom_edit(m, path, changes, replace=False):
         raise RuntimeError("bad property")
     sid = _open(monkeypatch, edit_by_path=boom_edit)
     er = primitives.edit(sid, "[Clock]", {"Start": "1990"})
     assert er.ok is False and "edit failed" in er.error
     assert reg.get(sid).edits == []  # a failed edit is NOT logged (provenance integrity)
+
+
+def test_edit_node_replace_threaded_and_noted(reg, monkeypatch):
+    seen = {}
+
+    def rec_edit(m, path, changes, replace=False):
+        seen["replace"] = replace
+
+    sid = _open(monkeypatch, edit_by_path=rec_edit)
+    er = primitives.edit(sid, "[Report]", {"VariableNames": ["[Clock].Today"]}, replace=True)
+    assert er.ok and seen["replace"] is True          # replace flag reaches the engine
+    assert any("replace" in n.lower() for n in er.notes)  # and the reset is surfaced to the caller
 
 
 # --- add_output ------------------------------------------------------------
