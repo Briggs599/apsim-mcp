@@ -261,8 +261,11 @@ def add_output(
     events: Optional[list[str]] = None,
 ) -> EditResult:
     """Add report variables (any APSIM reporting expression, e.g.
-    '[Soil].SoilWater.Drainage as drainage') so a run produces the outputs you want —
-    daily series, per-layer soil, anything — not just the model's shipped columns."""
+    '[Soil].SoilWater.Drainage as drainage') so a run produces the outputs you want — not
+    just the model's shipped columns. ``events`` (e.g. ["[Clock].EndOfDay"]) sets WHEN the
+    report fires — the way to get a DAILY time series from a report that otherwise only fires
+    at harvest. A per-layer soil array (e.g. '[Soil].SoilWater.SWmm') expands to one column
+    per layer."""
     sess, err = _get_session(session_id)
     if err:
         return EditResult(ok=False, session_id=session_id, error=err)
