@@ -86,12 +86,17 @@ def build_server() -> Any:
         return primitives.inspect(session_id, path=path, node_type=node_type).to_dict()
 
     @mcp.tool(annotations=READ)
-    def edit(session_id: str, node_path: str, changes: dict) -> dict:
+    def edit(
+        session_id: str, node_path: str, changes: Union[dict, str], replace: bool = False,
+    ) -> dict:
         """Set arbitrary properties on a node (a manager param, a soil-layer array, the clock,
         weather), addressed by its node_path from inspect. Recorded to the session edit log;
         APSIM validates physical consistency at run time, so an inconsistent edit fails-closed
-        in run_model."""
-        return primitives.edit(session_id, node_path, changes).to_dict()
+        in run_model. Pass replace=True to RESET an array property (e.g. a report's
+        VariableNames) instead of appending to it."""
+        return primitives.edit(
+            session_id, node_path, _coerce_json(changes), replace=replace
+        ).to_dict()
 
     @mcp.tool(annotations=READ)
     def add_output(
