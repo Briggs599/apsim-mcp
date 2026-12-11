@@ -715,7 +715,7 @@ def export_output(
     replace an existing file unless ``overwrite`` is True. Uses read_output's to_file path."""
     import os
 
-    target = os.path.abspath(os.path.expanduser(path))
+    target = os.path.realpath(_resolve_user_path(path))
     if not overwrite and os.path.exists(target):
         return OutputPage(ok=False, table=table, mode="file",
                           error=f"{target} already exists; pass overwrite=True to replace it.")
