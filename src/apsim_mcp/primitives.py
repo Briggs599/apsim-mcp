@@ -1491,6 +1491,7 @@ def run_points(
 # ---------------------------------------------------------------------------
 # analysis on top of a run
 # ---------------------------------------------------------------------------
+@_session_locked
 def n_response(
     session_id: str, rate_column: str = "N", yield_column: str = "Yield",
     table: str = "Report", grain_price: Optional[float] = None,
@@ -1515,12 +1516,13 @@ def n_response(
     except Exception as e:
         return nresponse.NResponseResult(
             ok=False, session_id=session_id, table=table,
-            error=f"could not read table '{table}' ({type(e).__name__}: {e}).")
+            error=f"could not read table '{table}': {format_error(e, limit=800)}")
     res = nresponse.analyse_frame(frame, rate_column=rate_column, yield_column=yield_column,
                                   grain_price=grain_price, n_price=n_price, by=by)
     res.session_id = session_id
     res.table = table
-    res.provenance = _provenance(sess)
+    res.provenance = _results_provenance(sess)
+    res.notes.extend(_edits_since_run_note(sess))
     if res.ok and sess.results_model is None:
         res.notes.append("The last run was not a factorial. For a response curve, run_model "
                          "with factors=[{'name': 'N', 'path': ..., 'values': [0, 40, 80, ...]}].")
