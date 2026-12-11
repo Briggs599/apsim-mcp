@@ -20,6 +20,7 @@ import os
 import shutil
 import threading
 import time
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Optional
@@ -81,11 +82,17 @@ class SessionRegistry:
         self._ttl = ttl_seconds
         self._clock = clock
         self._id_gen = id_gen
-        self._counter = 0
 
     def _new_id(self) -> str:
-        self._counter += 1
-        return self._id_gen() if self._id_gen else f"sess_{self._counter:04d}"
+        """A short random id. Counting from 1 made a new process reuse the ids of the
+        last one, so a client holding 'sess_0001' from before a restart silently got a
+        different model."""
+        if self._id_gen:
+            return self._id_gen()
+        while True:
+            sid = f"sess_{uuid.uuid4().hex[:12]}"
+            if sid not in self._sessions:
+                return sid
 
     def open(self, model: Any, source: str, scratch_dir: str) -> Session:
         """Register a freshly-loaded model and return its Session handle."""
