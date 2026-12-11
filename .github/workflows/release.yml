@@ -41,7 +41,7 @@ jobs:
       # The pure tests need no APSIM engine. They also check that server.json, manifest.json
       # and the plugin manifest carry the same version as the package.
       - name: Run tests
-        run: uv run --python 3.13 --extra serve --extra dev python -m pytest -q
+        run: uv run --python 3.13 --extra dev python -m pytest -q
 
       - name: Build sdist and wheel
         run: uv build
@@ -137,7 +137,7 @@ jobs:
       # The registry checks the PyPI page for the mcp-name marker, so wait until PyPI serves it.
       - name: Wait for the PyPI release
         run: |
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             if curl -fsS "https://pypi.org/pypi/apsim-mcp/${VERSION}/json" > /dev/null; then exit 0; fi
             sleep 10
           done

@@ -16,15 +16,6 @@
       "identifier": "apsim-mcp",
       "version": "0.1.0",
       "runtimeHint": "uvx",
-      "runtimeArguments": [
-        {
-          "type": "named",
-          "name": "--with",
-          "value": "apsim-mcp[engine,serve]==0.1.0",
-          "description": "Install the engine and server extras. The bare package has no runtime dependencies.",
-          "isRequired": true
-        }
-      ],
       "transport": {
         "type": "stdio"
       },

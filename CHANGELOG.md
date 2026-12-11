@@ -41,15 +41,21 @@ GitHub release notes.
   version number (2026.10 beats 2026.7), and the Linux .deb, macOS app, Docker image and
   Windows per-user layouts are found. The Examples folder beside `bin` is checked first, which
   needs no .NET.
+- `fastmcp`, `apsimNGpy` and `pandas` are now core dependencies, so `uvx apsim-mcp` and
+  `pip install apsim-mcp` give a server that can run models (APSIM Next Gen itself is still a
+  separate install). The `serve` and `engine` extras are now empty and kept only so older
+  commands such as `pip install "apsim-mcp[engine,serve]"` still work. The tests still run
+  without APSIM or .NET.
 - Version 0.1.0. The version now lives only in `src/apsim_mcp/__init__.py`; `pyproject.toml`
   reads it from there.
 - Python 3.11 to 3.14 is supported (`requires-python = ">=3.11,<3.15"`). Python 3.10 is dropped:
   it reached end of life in October 2026, and fastmcp 4 and pythonnet 3.2 need 3.11.
 - Package metadata: SPDX licence expression, author, classifiers, keywords, and Homepage, Issues
   and Changelog links.
-- The Claude Code plugin now installs the engine extra as well as the server extra, so it can run
-  models when APSIM is installed. Plugin and marketplace manifests updated to the current schema.
+- The Claude Code plugin's `.mcp.json` now passes `--extra engine` as well as `--extra serve`.
+  Plugin and marketplace manifests updated to the current schema.
 - Dockerfile: multi-stage build with uv on `python:3.13-slim`, runs as a non-root user, adds OCI
-  labels. It still installs the server only, for MCP directories that list the tools.
+  labels. It has the Python package but not APSIM or .NET, for MCP directories that start the
+  server to list its tools.
 
 [0.1.0]: https://github.com/Briggs599/apsim-mcp/releases/tag/v0.1.0

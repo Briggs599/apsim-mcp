@@ -31,9 +31,6 @@ def test_server_json_versions_match_package():
     assert server["version"] == VERSION
     for pkg in server["packages"]:
         assert pkg["version"] == VERSION
-        for arg in pkg.get("runtimeArguments", []):
-            if arg.get("name") == "--with":
-                assert arg["value"].endswith(f"=={VERSION}")
 
 
 def test_bundle_and_plugin_versions_match_package():

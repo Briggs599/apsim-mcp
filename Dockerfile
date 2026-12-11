@@ -1,6 +1,6 @@
 # Image for MCP directories (Glama and others) that start the server to list its tools.
-# It installs the server extra only, not the APSIM engine: the server starts over stdio and
-# lists all 13 tools, but tools that run APSIM report that the engine is not installed.
+# It has the Python package but not APSIM Next Gen or .NET: the server starts over stdio and
+# lists all 13 tools, but tools that run APSIM report that the engine is not available.
 # To run real simulations, install apsim-mcp next to an APSIM Next Gen install instead.
 
 FROM python:3.13-slim AS build
@@ -12,11 +12,11 @@ WORKDIR /src
 COPY pyproject.toml README.md LICENSE ./
 COPY src ./src
 RUN uv venv /opt/venv \
- && VIRTUAL_ENV=/opt/venv uv pip install --no-cache ".[serve]"
+ && VIRTUAL_ENV=/opt/venv uv pip install --no-cache .
 
 FROM python:3.13-slim
 LABEL org.opencontainers.image.title="apsim-mcp" \
-      org.opencontainers.image.description="MCP server for the APSIM Next Gen crop simulator (server only, no engine)" \
+      org.opencontainers.image.description="MCP server for the APSIM Next Gen crop simulator (no APSIM engine in the image)" \
       org.opencontainers.image.source="https://github.com/Briggs599/apsim-mcp" \
       org.opencontainers.image.licenses="Apache-2.0" \
       io.modelcontextprotocol.server.name="io.github.Briggs599/apsim-mcp"
