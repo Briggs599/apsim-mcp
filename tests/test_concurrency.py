@@ -9,10 +9,9 @@ from __future__ import annotations
 
 import threading
 
-from test_primitives import _FRAME, _wire
-
 from apsim_mcp import engine, primitives
 from apsim_mcp.session import SessionRegistry
+from test_primitives import _FRAME, _wire
 
 
 def _reg(monkeypatch, **kw) -> SessionRegistry:
