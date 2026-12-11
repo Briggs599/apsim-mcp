@@ -7,7 +7,7 @@ name = "apsim-mcp"
 version = "0.0.1"
 description = "MCP server to drive the APSIM Next Gen farming-systems simulator in natural language: open any model, edit any node, attach weather and soil, run, and read any output."
 readme = "README.md"
-requires-python = ">=3.10,<3.14"
+requires-python = ">=3.11,<3.14"
 license = { text = "Apache-2.0" }
 keywords = ["apsim", "mcp", "crop-model", "agronomy", "simulation"]
 
@@ -36,7 +36,7 @@ markers = [
 ]
 
 [tool.ruff]
-target-version = "py310"
+target-version = "py311"
 line-length = 100
 src = ["src", "tests"]
 
@@ -44,7 +44,7 @@ src = ["src", "tests"]
 select = ["E", "F", "I", "B", "UP", "SIM"]
 ignore = [
     "E501",    # long lines: we don't run the formatter repo-wide, so leave wrapping to review
-    "UP007",   # Optional[X] / Union[X, Y] -> X | None: valid on 3.10, but a wide rewrite
+    "UP007",   # Optional[X] / Union[X, Y] -> X | None: a wide rewrite
     "UP045",   # same as above, for Optional
     "SIM105",  # try/except/pass reads fine; contextlib.suppress is not clearer
     "SIM112",  # Windows spells it SystemDrive; env names are case-insensitive there
