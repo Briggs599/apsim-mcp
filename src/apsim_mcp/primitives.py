@@ -1080,9 +1080,9 @@ def plot_output(
     from . import plotting
     from .models import PlotResult
 
-    if isinstance(group_by, str):
-        group_by = [group_by]
-    gb = list(group_by or [])
+    if group_by is not None and not isinstance(group_by, (list, tuple)):
+        group_by = [group_by]      # one column, possibly a number after JSON decoding
+    gb = [str(g) for g in (group_by or [])]
 
     def fail(msg: str) -> PlotResult:
         return PlotResult(ok=False, session_id=session_id, kind=kind, table=table, y=y, x=x,
