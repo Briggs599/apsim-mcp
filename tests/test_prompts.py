@@ -202,3 +202,18 @@ def test_skill_covers_every_tool():
     text = "".join((SKILL_DIR / f).read_text(encoding="utf-8") for f in ("SKILL.md", "reference.md"))
     missing = {t for t in TOOL_NAMES if f"`{t}" not in text}
     assert not missing, missing
+
+
+def test_prompts_steer_away_from_broken_soil_fetch():
+    """apsimNGpy 1.5.6's SoilGrids fetch ignores lat/lon; prompts must not ask for it."""
+    n = prompts.nitrogen_rate_trial("Wheat", "-27", "151", "1990", "2020")
+    assert "Do not call `set_soil`" in n
+    pts = prompts.yield_at_locations("Wheat", "A -27 151")
+    assert "with_soil=false)" in pts and "with_soil=<" not in pts
+
+
+def test_skill_uses_real_wheat_manager_names():
+    text = "".join((SKILL_DIR / f).read_text(encoding="utf-8") for f in ("SKILL.md", "reference.md"))
+    assert "[Fertilise at sowing].Script.Amount" in text
+    assert "Sow using a variable rule" in text
+    assert "SowingFertiliser" not in text and "SowingRule1" not in text
