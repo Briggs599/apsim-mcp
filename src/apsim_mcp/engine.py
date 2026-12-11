@@ -8,7 +8,46 @@ in the pure suite.
 
 from __future__ import annotations
 
-from typing import Any, Optional
+import functools
+import threading
+from typing import Any, Callable, Optional, TypeVar
+
+_F = TypeVar("_F", bound=Callable[..., Any])
+
+# One APSIM call at a time, process-wide. fastmcp 4 runs sync tools in worker threads, so two
+# tool calls (for two sessions) can reach the engine at once. apsimNGpy is not documented as
+# thread safe: it shares the process cwd, its config file and the .NET runtime, and a run
+# shells out to Models with files on disk. Every function below that loads, edits, attaches
+# data to, saves or runs a model holds this lock. Read-only inspection of a loaded model does
+# not. It is re-entrant so a locked helper can call another (run_points calls load_model).
+# The per-session lock in session.py is separate: it stops two tools using one session at once.
+ENGINE_LOCK = threading.RLock()
+
+
+def _engine_locked(fn: _F) -> _F:
+    """Run ``fn`` while holding ENGINE_LOCK."""
+
+    @functools.wraps(fn)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        with ENGINE_LOCK:
+            return fn(*args, **kwargs)
+
+    return wrapper  # type: ignore[return-value]
+
+
+# A progress callback: (done, total, message). The server passes one that sends an MCP
+# progress notification; plain Python callers can pass None.
+ProgressFn = Callable[[int, int, str], None]
+
+
+def report_progress(on_progress: Optional[ProgressFn], done: int, total: int, message: str) -> None:
+    """Call ``on_progress`` if given. Progress is best effort, so errors are ignored."""
+    if on_progress is None:
+        return
+    try:
+        on_progress(done, total, message)
+    except Exception:
+        pass
 
 
 def workdir() -> str:
@@ -247,6 +286,7 @@ def ensure_engine() -> None:
         set_apsim_bin_path(bin_path)
 
 
+@_engine_locked
 def run_model(model: Any) -> Any:
     """Run the model and return the results DataFrame (apsimNGpy: run() then the
     .results property, per-year harvest rows)."""
@@ -324,6 +364,7 @@ def list_examples() -> list[dict[str, str]]:
     return out
 
 
+@_engine_locked
 def load_model(source: str, source_type: str = "example") -> tuple[Any, str]:
     """Load a model into a fresh isolated scratch dir. ``source_type`` is 'example' (a
     bundled short name like 'Maize') or 'path' (a .apsimx on disk). Returns
@@ -382,6 +423,7 @@ def inspect_params_by_path(model: Any, path: str) -> dict[str, Any]:
         return {}
 
 
+@_engine_locked
 def edit_by_path(model: Any, path: str, changes: dict[str, Any], replace: bool = False) -> None:
     """Set arbitrary node properties addressed by APSIM path (wraps edit_model_by_path).
     ``replace=True`` clears the node's existing value first (clear_old) — needed to RESET an
@@ -390,6 +432,7 @@ def edit_by_path(model: Any, path: str, changes: dict[str, Any], replace: bool =
     model.edit_model_by_path(path=path, clear_old=replace, **changes)
 
 
+@_engine_locked
 def add_report_vars(
     model: Any, variables: list[str], report_name: str = "Report",
     events: Optional[list[str]] = None,
@@ -457,6 +500,7 @@ def _align_clock_years(model: Any, start: int, end: int) -> None:
         pass
 
 
+@_engine_locked
 def set_weather_web(model: Any, lat: float, lon: float,
                     start: Optional[int] = None, end: Optional[int] = None,
                     source: str = "nasa") -> None:
@@ -472,11 +516,13 @@ def set_weather_web(model: Any, lat: float, lon: float,
         _align_clock_years(model, start, end)
 
 
+@_engine_locked
 def set_weather_met(model: Any, met_path: str) -> None:
     """Attach a user-supplied .met weather file."""
     model.replace_met_file(weather_file=met_path)
 
 
+@_engine_locked
 def set_soil_web(model: Any, lat: float, lon: float, source: str = "isric") -> None:
     """Fetch a soil profile for a point (SoilGrids/ISRIC) and attach it."""
     model.get_soil_from_web(lonlat=(lon, lat), source=source)
@@ -487,12 +533,14 @@ def set_soil_web(model: Any, lat: float, lon: float, source: str = "isric") -> N
 # (FindDescendant) and remove_model silently no-ops. Revisit when the binding is fixed.
 
 
+@_engine_locked
 def save_model_to(model: Any, path: str) -> str:
     """Write the current (edited) model to a .apsimx file at ``path``; returns the path."""
     model.save(path)
     return path
 
 
+@_engine_locked
 def run_factorial(
     base_path: str, factor_specs: list[dict[str, Any]], out_path: str,
     permutation: bool = True,
@@ -534,6 +582,7 @@ def run_points(
     source: str, points: list[dict[str, Any]], variable: str, agg: str = "mean",
     source_type: str = "example", start: Optional[int] = None, end: Optional[int] = None,
     with_soil: bool = True, report_name: Optional[str] = None,
+    on_progress: Optional[ProgressFn] = None,
 ) -> list[dict[str, Any]]:
     """Run a base model at many georeferenced points — one reduced metric per point — for a
     mappable table. The base is RELOADED FRESH per point (a bad point can't poison its
@@ -541,7 +590,8 @@ def run_points(
     and its ``variable`` column is reduced by ``agg``. Fail-closes PER POINT: a failed point
     becomes a row with ok=False + a reason, never aborting the batch. Per-point scratch is
     deleted so a big grid can't fill the disk. Returns
-    ``[{label, lat, lon, <variable>, ok, error, n_rows, soil_ok}]``."""
+    ``[{label, lat, lon, <variable>, ok, error, n_rows, soil_ok}]``. ``on_progress`` is
+    called as (done, total, message) before each point and once at the end."""
     import os
     import shutil
 
@@ -551,6 +601,7 @@ def run_points(
         pt = pt or {}
         label = str(pt.get("label") or f"point_{i + 1}")
         lat, lon = pt.get("lat"), pt.get("lon")
+        report_progress(on_progress, i, len(points), f"point {i + 1}/{len(points)}: {label}")
         row: dict[str, Any] = {"label": label, "lat": lat, "lon": lon, variable: None,
                                "ok": False, "error": None, "n_rows": 0, "soil_ok": None}
         scratch = None
@@ -567,7 +618,8 @@ def run_points(
                 except Exception:
                     row["soil_ok"] = False  # best-effort: run on the base soil, flag it
             to = os.environ.get("APSIM_MCP_RUN_TIMEOUT")
-            model.run(verbose=False, timeout=int(to) if to else None)
+            with ENGINE_LOCK:
+                model.run(verbose=False, timeout=int(to) if to else None)
             tables = result_tables(model)
             frame = results_frame(model, report_name or (tables[0] if tables else None))
             if frame is None or not hasattr(frame, "columns"):
@@ -586,4 +638,5 @@ def run_points(
             if scratch:
                 shutil.rmtree(scratch, ignore_errors=True)
         out.append(row)
+    report_progress(on_progress, len(points), len(points), "all points done")
     return out

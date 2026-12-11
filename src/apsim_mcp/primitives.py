@@ -19,7 +19,8 @@ apsimNGpy is never imported here.
 
 from __future__ import annotations
 
-from typing import Any, Optional
+import functools
+from typing import Any, Callable, Optional, TypeVar
 
 from . import engine, summary
 from .models import (
@@ -99,6 +100,27 @@ def _get_session(session_id: str) -> tuple[Optional[Any], Optional[str]]:
             "call open_model again (and re-apply edits) to get a fresh session."
         )
     return sess, None
+
+
+_F = TypeVar("_F", bound=Callable[..., Any])
+
+
+def _session_locked(fn: _F) -> _F:
+    """Hold the session's lock for the whole call, so two tools never use one session's
+    model at the same time (fastmcp 4 runs tools in parallel worker threads). The first
+    argument must be the session_id. An unknown session runs unlocked and fails in the
+    tool body with the usual message."""
+
+    @functools.wraps(fn)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        sid = args[0] if args else kwargs.get("session_id")
+        sess = REGISTRY.get(sid) if sid else None
+        if sess is None:
+            return fn(*args, **kwargs)
+        with sess.run_lock:
+            return fn(*args, **kwargs)
+
+    return wrapper  # type: ignore[return-value]
 
 
 def _validate_upload_path(path: str) -> tuple[bool, str]:
@@ -188,6 +210,7 @@ def open_model(source: str, source_type: str = "example") -> ModelSummary:
     ])
 
 
+@_session_locked
 def inspect(session_id: str, path: Optional[str] = None, node_type: Optional[str] = None):
     """Inspect the loaded model. No args -> the whole structure (node paths, simulations,
     plants, reports + their variables, weather/soil). ``path`` -> that node's editable
@@ -223,6 +246,7 @@ def inspect(session_id: str, path: Optional[str] = None, node_type: Optional[str
     return _model_summary(sess, engine.describe_model(sess.model))
 
 
+@_session_locked
 def edit(session_id: str, node_path: str, changes: dict[str, Any],
          replace: bool = False) -> EditResult:
     """Set arbitrary properties on a node (any manager param, soil layer array, clock,
@@ -262,6 +286,7 @@ def edit(session_id: str, node_path: str, changes: dict[str, Any],
     return EditResult(ok=True, session_id=session_id, applied=applied, notes=notes)
 
 
+@_session_locked
 def add_output(
     session_id: str, variables: Any, report_name: str = "Report",
     events: Optional[list[str]] = None,
@@ -357,10 +382,12 @@ def _build_factor_specs(factors: Any) -> tuple[list[dict[str, str]], Optional[st
     return specs, None
 
 
+@_session_locked
 def run_model(
     session_id: str,
     factors: Optional[list[dict[str, Any]]] = None,
     permutation: bool = True,
+    on_progress: Optional[engine.ProgressFn] = None,
 ) -> RunManifest:
     """Run the loaded model. Returns ONLY a manifest of the result tables (names, row
     counts, columns) — never the data. Pull data deliberately with read_output. Runs are
@@ -369,7 +396,8 @@ def run_model(
     With ``factors`` (a non-empty list of factor objects) it runs a FACTORIAL instead:
     every factor is crossed, and each result table gains a column per factor so read_output
     can aggregate by treatment. The session's current edits are persisted first and
-    inherited by the experiment."""
+    inherited by the experiment. ``on_progress`` (done, total, message) is called at each
+    stage of a factorial run."""
     sess, err = _get_session(session_id)
     if err:
         return RunManifest(ok=False, session_id=session_id, run_id=None, status="failed", error=err)
@@ -387,12 +415,16 @@ def run_model(
                         error=ferr, provenance=_provenance(sess))
                 import os
 
+                engine.report_progress(on_progress, 0, 3, "saving the base model")
                 base = engine.save_model_to(
                     sess.model, os.path.join(sess.scratch_dir, "factorial_base.apsimx"))
+                engine.report_progress(
+                    on_progress, 1, 3, f"running the factorial ({len(specs)} factor(s))")
                 em = engine.run_factorial(
                     base, specs,
                     out_path=os.path.join(sess.scratch_dir, "factorial_exp.apsimx"),
                     permutation=permutation)
+                engine.report_progress(on_progress, 2, 3, "reading results")
                 frame = engine.results_frame(em, None)
                 sess.results_model = em
                 applied = specs
@@ -411,6 +443,8 @@ def run_model(
         run_id = f"{sess.id}-run{sess.n_runs}"
         sess.last_run_id = run_id
     tables = _table_manifest(sess.results_model or sess.model, frame)
+    if applied:
+        engine.report_progress(on_progress, 3, 3, "factorial done")
     notes = ["Only the table manifest is returned. Read data with "
              "read_output(session_id, table=..., mode='summary'|'rows'|'timeseries'|'aggregate')."]
     if applied:
@@ -424,6 +458,7 @@ def run_model(
     )
 
 
+@_session_locked
 def read_output(
     session_id: str,
     table: str = "Report",
@@ -578,6 +613,15 @@ def _page_from_frame(
     )
 
 
+def edit_log(session_id: str) -> dict[str, Any]:
+    """The session's source model and every edit applied so far (the provenance log)."""
+    sess, err = _get_session(session_id)
+    if err:
+        return {"ok": False, "session_id": session_id, "error": err}
+    return {"ok": True, "session_id": session_id, "source": sess.source,
+            "edits": list(sess.edits), "runs": sess.n_runs}
+
+
 def close_model(session_id: str) -> dict[str, Any]:
     """Close a session and clean its scratch dir. Idempotent."""
     closed = REGISTRY.close(session_id)
@@ -611,6 +655,7 @@ def _validate_write_path(path: str, ext: str = ".apsimx") -> tuple[bool, str]:
     return True, p
 
 
+@_session_locked
 def set_weather(
     session_id: str, mode: str = "point", lat: Optional[float] = None,
     lon: Optional[float] = None, start: Optional[int] = None, end: Optional[int] = None,
@@ -657,6 +702,7 @@ def set_weather(
     )
 
 
+@_session_locked
 def set_soil(session_id: str, lat: Optional[float] = None, lon: Optional[float] = None) -> EditResult:
     """Attach a soil profile for a point (SoilGrids/ISRIC global grid) to the loaded model."""
     sess, err = _get_session(session_id)
@@ -677,6 +723,7 @@ def set_soil(session_id: str, lat: Optional[float] = None, lon: Optional[float] 
                       notes=["Soil attached (a coarse global grid, not a paddock survey)."])
 
 
+@_session_locked
 def save_model(session_id: str, path: str) -> dict[str, Any]:
     """Write the current configured model (with every edit applied) to a .apsimx file so it
     can be reopened or shared. Honours APSIM_MCP_UPLOAD_DIR as a write jail."""
@@ -695,6 +742,7 @@ def save_model(session_id: str, path: str) -> dict[str, Any]:
             "note": "current configured model (with all edits) written to disk"}
 
 
+@_session_locked
 def list_variables(session_id: str, node_path: str) -> VariableList:
     """List the reportable member names under a node — the real names (LAI, SWmm, …) so you
     build add_output expressions from real names, not guesses. Get ``node_path`` from
@@ -729,12 +777,14 @@ def run_points(
     source: str, points: Any, variable: str = "Yield", agg: str = "mean",
     source_type: str = "example", start: Optional[int] = None, end: Optional[int] = None,
     with_soil: bool = True, report_name: Optional[str] = None,
+    on_progress: Optional[engine.ProgressFn] = None,
 ) -> PointsResult:
     """Run a base model at many georeferenced points -> one metric per point: a mappable table
     for a choropleth / site map. The base is reloaded fresh per point and each point
     fail-closes on its own. APSIM is a POINT model, so this is many independent site runs, not
     a native spatial grid. ``variable`` must be a column the base model already reports (e.g.
-    'Yield'); add it to the base first if it isn't there. ~10-30 s per point (network-bound)."""
+    'Yield'); add it to the base first if it isn't there. ~10-30 s per point (network-bound).
+    ``on_progress`` (done, total, message) is called before each point."""
     if not isinstance(points, list) or not points:
         return PointsResult(ok=False, variable=variable, agg=agg,
                             error="points must be a non-empty list of {label?, lat, lon}.")
@@ -754,7 +804,8 @@ def run_points(
         source = resolved
     try:
         rows = engine.run_points(source, points, variable, agg=agg, source_type=source_type,
-                                 start=start, end=end, with_soil=with_soil, report_name=report_name)
+                                 start=start, end=end, with_soil=with_soil, report_name=report_name,
+                                 on_progress=on_progress)
     except Exception as e:
         return PointsResult(ok=False, variable=variable, agg=agg,
                             error=f"run_points could not start: {type(e).__name__}: {e}"[:300])
