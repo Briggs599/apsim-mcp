@@ -379,6 +379,64 @@ def list_examples() -> list[dict[str, str]]:
     return out
 
 
+def absolutise_file_name(name: Any, base_dir: str) -> Any:
+    """Join a relative weather file name to ``base_dir``. Absolute paths (POSIX or
+    Windows style), APSIM's ``%root%`` macro, empty values and non-strings come back
+    unchanged. APSIM reads a relative name from the folder of the .apsimx, so once a
+    model is copied to scratch it has to be absolute."""
+    import os
+    import re
+
+    if not isinstance(name, str) or not name.strip():
+        return name
+    s = name.strip()
+    if s.startswith(("%", "/", "\\")) or os.path.isabs(s) or re.match(r"^[A-Za-z]:[\\/]", s):
+        return name
+    return os.path.normpath(os.path.join(base_dir, s))
+
+
+# Weather properties that hold a file name.
+_WEATHER_FILE_PROPS = ("FileName", "ConstantsFile")
+
+
+def _absolutise_weather_files(node: Any, base_dir: str) -> int:
+    """Walk an .apsimx JSON tree in place and absolutise the file names on every
+    Models.Climate.Weather node. Returns how many values changed."""
+    changed = 0
+    if isinstance(node, dict):
+        if str(node.get("$type", "")).split(",")[0].strip() == "Models.Climate.Weather":
+            for prop in _WEATHER_FILE_PROPS:
+                old = node.get(prop)
+                new = absolutise_file_name(old, base_dir)
+                if new != old:
+                    node[prop] = new
+                    changed += 1
+        for child in node.get("Children") or []:
+            changed += _absolutise_weather_files(child, base_dir)
+    return changed
+
+
+def _prepare_source_file(source: str, scratch: str) -> str:
+    """apsimNGpy copies only the .apsimx into scratch, so a weather file named relative
+    to the original model would no longer be found. If the model has such names, write
+    a copy into ``scratch`` with them made absolute and return its path; else return
+    ``source``. A file that is not JSON is passed through for apsimNGpy to handle."""
+    import json
+    import os
+
+    try:
+        with open(source, encoding="utf-8-sig") as fh:
+            tree = json.load(fh)
+    except (OSError, ValueError):
+        return source
+    if not _absolutise_weather_files(tree, os.path.dirname(os.path.abspath(source))):
+        return source
+    patched = os.path.join(scratch, "source.apsimx")
+    with open(patched, "w", encoding="utf-8") as fh:
+        json.dump(tree, fh, indent=2)
+    return patched
+
+
 @_engine_locked
 def load_model(source: str, source_type: str = "example") -> tuple[Any, str]:
     """Load a model into a fresh isolated scratch dir. ``source_type`` is 'example' (a
@@ -395,6 +453,8 @@ def load_model(source: str, source_type: str = "example") -> tuple[Any, str]:
     scratch = os.path.join(_sessions_root(), uuid.uuid4().hex[:12])
     os.makedirs(scratch, exist_ok=True)
     out_path = os.path.join(scratch, "model.apsimx")
+    if source_type == "path":
+        source = _prepare_source_file(source, scratch)
     model = ApsimModel(source, out_path=out_path)  # accepts a short name OR a full path
     return model, scratch
 

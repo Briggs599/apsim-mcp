@@ -304,6 +304,37 @@ def inspect(session_id: str, path: Optional[str] = None, node_type: Optional[str
     return _model_summary(sess, engine.describe_model(sess.model))
 
 
+# Edit keys that name a weather file (apsimNGpy's Weather editor accepts all three).
+_FILE_KEYS = ("FileName", "weather_file", "met_file")
+
+
+def _absolutise_file_changes(sess: Any, changes: dict[str, Any]) -> tuple[dict[str, Any], Optional[str]]:
+    """Make a weather file name in an edit absolute, so it still resolves once the model
+    runs from scratch. A relative name is read from the folder of the model the session
+    was opened from; for a bundled example, from the upload dir or the launch folder.
+    The result must pass the upload jail. Returns ``(changes, error)``."""
+    import os
+
+    if not any(isinstance(changes.get(k), str) for k in _FILE_KEYS):
+        return changes, None
+    src = str(sess.source)
+    if src.lower().endswith(".apsimx") and os.path.isabs(src):
+        base = os.path.dirname(src)
+    else:
+        base = _upload_root() or engine.LAUNCH_CWD
+    out = dict(changes)
+    for k in _FILE_KEYS:
+        v = out.get(k)
+        if not isinstance(v, str) or not v.strip() or v.strip().startswith("%"):
+            continue
+        real = os.path.realpath(engine.absolutise_file_name(os.path.expanduser(v), base))
+        err = _jail_error(real)
+        if err:
+            return changes, f"{k}: {err}"
+        out[k] = real
+    return out, None
+
+
 @_session_locked
 def edit(session_id: str, node_path: str, changes: dict[str, Any],
          replace: bool = False) -> EditResult:
@@ -318,6 +349,10 @@ def edit(session_id: str, node_path: str, changes: dict[str, Any],
     if not isinstance(changes, dict) or not changes:
         return EditResult(ok=False, session_id=session_id,
                           error="changes must be a non-empty object of {property: value}.")
+    changes, ferr = _absolutise_file_changes(sess, changes)
+    if ferr:
+        return EditResult(ok=False, session_id=session_id, error=ferr,
+                          notes=["No change was applied."])
     before = engine.inspect_params_by_path(sess.model, node_path)
     bparams = before.get("Parameters", before) if isinstance(before, dict) else {}
     try:
