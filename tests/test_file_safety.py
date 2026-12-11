@@ -441,3 +441,62 @@ def test_remove_dir_logs_what_it_could_not_delete(monkeypatch, tmp_path, caplog)
         assert session.remove_dir(str(d)) is False
     assert str(d) in caplog.text
     assert session.remove_dir(None) is True
+
+
+# --- N11: a bad APSIM_MCP_WORKDIR is reported, not a crash --------------------
+@pytest.fixture
+def bad_workdir(monkeypatch, tmp_path):
+    blocker = tmp_path / "a_file"
+    blocker.write_text("x")
+    monkeypatch.setenv("APSIM_MCP_WORKDIR", str(blocker / "runs"))  # parent is a file
+    return blocker / "runs"
+
+
+def test_workdir_error_names_the_setting(bad_workdir):
+    with pytest.raises(RuntimeError, match="APSIM_MCP_WORKDIR"):
+        engine.workdir()
+
+
+def test_check_engine_ready_reports_bad_workdir(bad_workdir):
+    reason = engine.check_engine_ready()
+    assert reason and "APSIM_MCP_WORKDIR" in reason
+
+
+def test_low_disk_volumes_survives_bad_workdir(bad_workdir):
+    assert isinstance(engine.low_disk_volumes(0.0), list)
+
+
+def test_doctor_reports_bad_workdir_as_a_row(bad_workdir, monkeypatch):
+    from apsim_mcp import doctor
+
+    monkeypatch.setitem(sys.modules, "apsimNGpy", __import__("types").ModuleType("apsimNGpy"))
+    rows = {label: (ok, detail) for label, ok, detail in doctor.check()}
+    ok, detail = rows["Work dir (APSIM_MCP_WORKDIR)"]
+    assert ok is False and "APSIM_MCP_WORKDIR" in detail
+
+
+def test_ensure_engine_fails_closed_on_bad_workdir(bad_workdir):
+    with pytest.raises(RuntimeError, match="APSIM_MCP_WORKDIR"):
+        engine.ensure_engine()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a drive-letter path is valid on Windows")
+def test_windows_workdir_rejected_off_windows(monkeypatch, launch):
+    monkeypatch.setenv("APSIM_MCP_WORKDIR", r"D:\agr\runs")
+    with pytest.raises(RuntimeError, match="Windows path"):
+        engine.workdir()
+    assert not (launch / r"D:\agr\runs").exists()
+
+
+def test_relative_workdir_is_read_from_launch_folder(monkeypatch, launch):
+    monkeypatch.setenv("APSIM_MCP_WORKDIR", "runs")
+    assert engine.workdir() == str(launch / "runs")
+    monkeypatch.chdir(launch / "runs")  # what ensure_engine does
+    assert engine.workdir() == str(launch / "runs")  # not runs/runs
+
+
+def test_env_example_has_no_active_workdir():
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(root, ".env.example"), encoding="utf-8") as fh:
+        active = [ln for ln in fh if ln.strip() and not ln.lstrip().startswith("#")]
+    assert active == []
