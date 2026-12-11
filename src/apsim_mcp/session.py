@@ -51,6 +51,9 @@ class Session:
     weather_source: Optional[str] = None
     weather_years: Optional[str] = None
     soil_source: Optional[str] = None
+    # Stored runs, oldest first (history.RunRecord). Capped by history.max_runs(); each
+    # run's tables live under scratch_dir/runs/, so closing the session deletes them too.
+    runs: list[Any] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         # One tool at a time per session. fastmcp 4 runs tools in worker threads, so without
