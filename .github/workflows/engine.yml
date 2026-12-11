@@ -1,0 +1,141 @@
+# Runs the engine tests (pytest -m engine) against a real APSIM Next Gen on Linux.
+#
+# APSIM comes from the official Linux installer (.deb) on builds.apsim.info. We use
+# the .deb rather than the apsiminitiative/apsimng Docker image because the image has
+# no Examples folder, and the engine tests open bundled examples by name.
+
+name: Engine tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      apsim_revision:
+        description: "APSIM build number to test against (8065 is APSIM 2026.7.8065.0)"
+        required: false
+        default: ""
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # The APSIM build to test against. 8065 is APSIM 2026.7.8065.0, the version the
+  # maintainer runs on Windows. Bump it to move CI to a newer release.
+  APSIM_REVISION: ${{ inputs.apsim_revision || '8065' }}
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  engine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    # Non-blocking while this job is new: a failure here does not fail the workflow.
+    # Remove this line, and make "engine" a required check, once it has been green
+    # for a while.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      # pythonnet loads the newest .NET runtime it finds. Recent APSIM builds target
+      # .NET 10; older ones target .NET 8. Installing both covers either.
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+
+      # APSIM loads the system SQLite by its unversioned name (libsqlite3.so), which
+      # only the -dev package provides.
+      - name: Install SQLite
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends libsqlite3-dev
+
+      - name: Cache the APSIM installer
+        id: apsim-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/apsim
+          key: apsim-deb-${{ env.APSIM_REVISION }}
+
+      - name: Download APSIM ${{ env.APSIM_REVISION }}
+        if: steps.apsim-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/.cache/apsim
+          curl --fail --location --retry 3 --retry-delay 15 \
+            --output ~/.cache/apsim/apsim.deb \
+            "https://builds.apsim.info/api/nextgen/download/${APSIM_REVISION}/Linux"
+          # Fail here, before caching, if we got an error page instead of a .deb.
+          dpkg-deb --info ~/.cache/apsim/apsim.deb
+
+      # Unpack the .deb instead of `apt install`: the package also depends on the GUI
+      # libraries (gtk-sharp3, zenity), which a headless run does not need. Files land
+      # in the standard place, /usr/local/lib/apsim/<version>/{bin,Examples}.
+      - name: Install APSIM
+        run: |
+          sudo dpkg -x ~/.cache/apsim/apsim.deb /
+          ls /usr/local/lib/apsim/
+          dotnet --list-runtimes
+
+      - name: Install apsim-mcp
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[engine,serve,dev]"
+
+      # Uses our own auto-detection (no APSIM_BIN_PATH set yet), so this step also
+      # checks that a standard Linux install is found. The engine tests skip unless
+      # APSIM_BIN_PATH is set, so we export it for the steps below.
+      - name: Find APSIM
+        run: |
+          bin=$(python -c "from apsim_mcp.engine import find_apsim_bin; print(find_apsim_bin() or '')")
+          if [ -z "$bin" ]; then
+            echo "::error::apsim-mcp did not find the APSIM install under /usr/local/lib/apsim"
+            exit 1
+          fi
+          echo "APSIM bin: $bin"
+          cat "$bin/Models.runtimeconfig.json" || true
+          echo "APSIM_BIN_PATH=$bin" >> "$GITHUB_ENV"
+          echo "APSIM_MCP_WORKDIR=$RUNNER_TEMP/apsim-runs" >> "$GITHUB_ENV"
+
+      - name: apsim-mcp-doctor
+        run: apsim-mcp-doctor
+
+      # The APSIM CLI on its own, so a broken install shows up before the Python layer.
+      - name: Run an example with the APSIM CLI
+        run: |
+          ex=$(dirname "$APSIM_BIN_PATH")/Examples
+          cp "$ex/Wheat.apsimx" "$RUNNER_TEMP/Wheat.apsimx"
+          "$APSIM_BIN_PATH/Models" "$RUNNER_TEMP/Wheat.apsimx"
+
+      - name: Engine tests
+        run: |
+          python -m pytest -m "engine and not network" -v -rs --junitxml=engine-results.xml
+          # These tests skip quietly when the engine is missing. Here it must be present,
+          # so a skip means the setup is broken: fail instead of passing on zero tests.
+          python - <<'EOF'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          root = ET.parse("engine-results.xml").getroot()
+          suite = root if root.tag == "testsuite" else root.find("testsuite")
+          tests, skipped = int(suite.get("tests")), int(suite.get("skipped"))
+          print(f"{tests} engine tests ran, {skipped} skipped")
+          sys.exit(1 if tests == 0 or skipped else 0)
+          EOF
+
+      # NASA POWER and SoilGrids are outside our control, so these may fail for
+      # reasons unrelated to the code. Reported, but never fails the job.
+      - name: Engine tests that need the network
+        continue-on-error: true
+        run: python -m pytest -m "engine and network" -v -rs
