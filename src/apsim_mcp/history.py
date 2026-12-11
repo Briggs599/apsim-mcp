@@ -21,8 +21,9 @@ import os
 import re
 import shutil
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
 from . import engine
 
@@ -259,9 +260,9 @@ def resolve_run(sess: Any, run_id: Any) -> tuple[Optional[RunRecord], Optional[s
     if not runs:
         return None, "no stored runs yet; call run_model first."
     key = str(run_id).strip()
-    if key == "latest":
+    if key.lower() == "latest":
         return runs[-1], None
-    if key == "previous":
+    if key.lower() == "previous":
         if len(runs) < 2:
             return None, "there is no previous run; only one run is stored."
         return runs[-2], None
@@ -291,7 +292,16 @@ def load_table(sess: Any, rec: RunRecord, table: str) -> Any:
         raise KeyError(f"run {rec.run_id} has no table '{table}'; stored tables: {names}")
     if not entry.get("file") or not os.path.isfile(entry["file"]):
         raise FileNotFoundError(f"table '{table}' of run {rec.run_id} was not stored on disk")
-    return _read_frame(entry["file"])
+    # Only read files under this session's own runs/ dir (a pickle can run code on load).
+    root = os.path.realpath(os.path.join(sess.scratch_dir, "runs"))
+    path = os.path.realpath(entry["file"])
+    try:
+        inside = os.path.commonpath([path, root]) == root
+    except ValueError:      # different drives on Windows
+        inside = False
+    if not inside:
+        raise PermissionError(f"stored table for run {rec.run_id} is outside the scratch dir")
+    return _read_frame(path)
 
 
 # ---------------------------------------------------------------------------
@@ -344,10 +354,21 @@ def _num(x: Any) -> Optional[float]:
 
 
 def _key_val(v: Any) -> Any:
+    """A group key as a JSON-safe value: NaN -> None, inf -> 'inf', 80.0 -> 80, a midnight
+    timestamp -> '1990-11-17'."""
     if v is None or isinstance(v, (str, bool, int)):
         return v
     if isinstance(v, float):
-        return None if v != v else (int(v) if v.is_integer() else v)
+        if v != v:
+            return None
+        if v in (float("inf"), float("-inf")):
+            return str(float(v))
+        return int(v) if v.is_integer() else float(v)
+    if hasattr(v, "isoformat") and hasattr(v, "hour"):
+        if v != v:  # NaT
+            return None
+        midnight = (v.hour, v.minute, v.second, getattr(v, "microsecond", 0)) == (0, 0, 0, 0)
+        return v.date().isoformat() if midnight else v.isoformat()
     if hasattr(v, "item"):
         try:
             return _key_val(v.item())
@@ -397,6 +418,13 @@ def _align_key_dtypes(da: Any, db: Any, keys: list[str]) -> None:
     import pandas as pd
 
     for k in keys:
+        dt_a = pd.api.types.is_datetime64_any_dtype(da[k])
+        dt_b = pd.api.types.is_datetime64_any_dtype(db[k])
+        if dt_a and dt_b:
+            continue                # dates stay dates (to_numeric would give nanoseconds)
+        if dt_a or dt_b:
+            da[k], db[k] = da[k].astype(str), db[k].astype(str)
+            continue
         na, nb = pd.to_numeric(da[k], errors="coerce"), pd.to_numeric(db[k], errors="coerce")
         if (na.notna() == da[k].notna()).all() and (nb.notna() == db[k].notna()).all():
             da[k], db[k] = na, nb
@@ -473,7 +501,13 @@ def compare(sess: Any, rec_a: RunRecord, rec_b: RunRecord, variable: str, table:
         return Comparison(ok=False, **base, by=keys, error="variable cannot also be a by column.")
 
     for label, df in (("run_a", da), ("run_b", db)):
-        df[variable] = pd.to_numeric(df[variable], errors="coerce")
+        v = pd.to_numeric(df[variable], errors="coerce")
+        n_inf = int(v.isin([float("inf"), float("-inf")]).sum())
+        if n_inf:
+            v = v.where(~v.isin([float("inf"), float("-inf")]))
+            notes.append(f"{n_inf} infinite value(s) of '{variable}' in {label} were treated "
+                         "as missing.")
+        df[variable] = v
         if not df[variable].notna().any():
             return Comparison(ok=False, **base, by=keys, error=(
                 f"variable '{variable}' has no numeric values in {label}."))
