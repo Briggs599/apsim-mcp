@@ -147,25 +147,45 @@ def _resolve_user_path(path: str) -> str:
     return os.path.normpath(p)
 
 
+def _is_within(child: str, parent: str, pathmod: Any = None) -> bool:
+    """True if ``child`` is ``parent`` or inside it. Compares case-folded paths, so
+    ``d:\\Models\\x`` is inside ``D:\\models`` on Windows. ``pathmod`` is for tests."""
+    import os
+
+    pm = pathmod or os.path
+    c = pm.normcase(pm.normpath(child))
+    r = pm.normcase(pm.normpath(parent))
+    try:
+        return pm.commonpath([c, r]) == r
+    except ValueError:  # different drives on Windows
+        return False
+
+
+def _jail_error(real_path: str) -> Optional[str]:
+    """None if ``real_path`` (already passed through realpath) is allowed, else the error.
+    With APSIM_MCP_UPLOAD_DIR set, the path must sit inside it after symlinks are
+    followed on both sides."""
+    import os
+
+    root = _upload_root()
+    if root is None or _is_within(real_path, os.path.realpath(root)):
+        return None
+    return f"path is outside the allowed uploads dir ({os.environ.get('APSIM_MCP_UPLOAD_DIR')})"
+
+
 def _validate_upload_path(path: str) -> tuple[bool, str]:
     """Sandbox a user-supplied .apsimx path: must exist, be a .apsimx file, and — if
     APSIM_MCP_UPLOAD_DIR is set — resolve INSIDE that directory (no path traversal)."""
     import os
 
-    p = _resolve_user_path(path)
+    p = os.path.realpath(_resolve_user_path(path))
     if not p.lower().endswith(".apsimx"):
         return False, "source must be a path to a .apsimx file"
+    jail_err = _jail_error(p)
+    if jail_err:  # checked before existence, so nothing is said about files outside
+        return False, jail_err
     if not os.path.isfile(p):
         return False, f"no such .apsimx file: {p}"
-    allowed = os.environ.get("APSIM_MCP_UPLOAD_DIR")
-    if allowed:
-        allowed_abs = _upload_root()
-        try:
-            inside = os.path.commonpath([p, allowed_abs]) == allowed_abs
-        except ValueError:  # different drives on Windows
-            inside = False
-        if not inside:
-            return False, f"path is outside the allowed uploads dir ({allowed})"
     return True, p
 
 
@@ -680,18 +700,12 @@ def _validate_write_path(path: str, ext: str = ".apsimx") -> tuple[bool, str]:
     resolve inside it (no traversal). Unlike a read, the file need not already exist."""
     import os
 
-    p = _resolve_user_path(path)
+    p = os.path.realpath(_resolve_user_path(path))
     if not p.lower().endswith(ext):
         return False, f"path must end in {ext}"
-    allowed = os.environ.get("APSIM_MCP_UPLOAD_DIR")
-    if allowed:
-        allowed_abs = _upload_root()
-        try:
-            inside = os.path.commonpath([p, allowed_abs]) == allowed_abs
-        except ValueError:
-            inside = False
-        if not inside:
-            return False, f"path is outside the allowed dir ({allowed})"
+    jail_err = _jail_error(p)
+    if jail_err:
+        return False, jail_err
     return True, p
 
 
@@ -713,7 +727,10 @@ def set_weather(
             if not met_path:
                 return EditResult(ok=False, session_id=session_id,
                                   error="mode='met_file' needs met_path (a .met file).")
-            met_path = _resolve_user_path(met_path)
+            met_path = os.path.realpath(_resolve_user_path(met_path))
+            jail_err = _jail_error(met_path)
+            if jail_err:
+                return EditResult(ok=False, session_id=session_id, error=jail_err)
             if not os.path.isfile(met_path):
                 return EditResult(ok=False, session_id=session_id,
                                   error=f"no such .met file: {met_path}")
