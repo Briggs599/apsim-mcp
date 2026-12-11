@@ -152,6 +152,12 @@ flowchart LR
 
 `save_model` and `read_output(to_file=...)` write files at paths you give. The other tools only write to the work folder.
 
+## Study prompts and skill
+
+The server also offers five ready-made study plans as MCP prompts: `nitrogen_rate_trial`, `sowing_date_comparison`, `yield_at_locations`, `explain_model` and `soil_water_balance`. Each one asks for a few values (crop, site, years) and tells Claude which tools to call and what to check. In Claude Code, type `/mcp__apsim-mcp__nitrogen_rate_trial`. Other clients list them wherever they show MCP prompts.
+
+The Claude Code plugin also adds an `apsim-modelling` skill. It teaches Claude the checks that prevent common wrong answers: keep the clock inside the weather record, know whether a report writes once per harvest or once per day, and state yield units and how many seasons a number comes from.
+
 ## Settings
 
 All settings are optional environment variables. Put them in the `"env"` block of your client config, for example `"env": { "APSIM_MCP_WORKDIR": "C:\\apsim\\runs" }`, or in a `.env` file in the folder the server starts in (see [.env.example](.env.example)).
