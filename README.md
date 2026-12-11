@@ -7,9 +7,9 @@ Run the [APSIM Next Gen](https://www.apsim.info) crop simulator by asking Claude
 [![MCP server](https://img.shields.io/badge/MCP-server-green.svg)](https://modelcontextprotocol.io)
 
 <p align="center">
-  <img src="docs/demo.gif" alt="Claude running a nitrogen-rate trial through apsim-mcp and plotting the yield spread" width="100%">
+  <img src="docs/demo.gif" alt="Replay of an apsim-mcp session: a wheat nitrogen trial at Dalby, QLD, with yield by N rate" width="100%">
 </p>
-<p align="center"><sub>Claude Code running a nitrogen-rate trial through apsim-mcp and plotting the yield spread.</sub></p>
+<p align="center"><sub>Replay of a real session: a wheat nitrogen trial at Dalby, QLD, over 22 seasons on APSIM 2026.7.</sub></p>
 
 ## What you can do
 
