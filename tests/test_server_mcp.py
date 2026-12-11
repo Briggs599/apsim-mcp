@@ -68,7 +68,7 @@ def test_legacy_handshake_still_works():
             return c.protocol_version, len(await c.list_tools())
 
     version, n = run(go())
-    assert version == "2025-11-25" and n == 13
+    assert version == "2025-11-25" and n == len(EXPECTED_HINTS)
 
 
 # --- titles and annotations ------------------------------------------------------------
@@ -80,7 +80,8 @@ EXPECTED_HINTS = {
     "edit": (False, False, False, False),
     "add_output": (False, False, False, False),
     "run_model": (False, False, True, False),
-    "read_output": (False, True, True, False),
+    "read_output": (True, None, None, False),
+    "export_output": (False, False, False, False),
     "set_weather": (False, False, True, True),
     "set_soil": (False, False, True, True),
     "save_model": (False, True, True, False),
@@ -302,3 +303,33 @@ def test_session_edits_resource(reg, monkeypatch):
     body = json.loads(run(go())[0].text)
     assert body["source"] == "Maize"
     assert body["edits"][0]["property"] == "Start" and body["edits"][0]["to"] == "1990-01-01"
+
+
+# --- export_output ------------------------------------------------------------------------
+def test_read_output_has_no_file_writing_argument():
+    assert "to_file" not in run(_tools())["read_output"].input_schema["properties"]
+
+
+def test_export_output_writes_and_refuses_to_overwrite(reg, monkeypatch, tmp_path):
+    pd = pytest.importorskip("pandas")
+    frame = pd.DataFrame({"Yield": [1.0, 2.0]})
+    _wire(monkeypatch, results_frame=lambda m, report_name=None: frame,
+          run_model=lambda m: frame)
+    out = tmp_path / "yield.csv"
+
+    async def go():
+        async with Client(build_server()) as c:
+            sid = (await c.call_tool("open_model", {"source": "Maize"})).structured_content["session_id"]
+            await c.call_tool("run_model", {"session_id": sid})
+            args = {"session_id": sid, "path": str(out)}
+            first = await c.call_tool("export_output", args, raise_on_error=False)
+            again = await c.call_tool("export_output", args, raise_on_error=False)
+            forced = await c.call_tool("export_output", {**args, "overwrite": True},
+                                       raise_on_error=False)
+            return first, again, forced
+
+    first, again, forced = run(go())
+    assert first.is_error is False and first.structured_content["file"] == str(out)
+    assert out.read_text().splitlines() == ["Yield", "1.0", "2.0"]
+    assert again.is_error is True and "overwrite=True" in again.structured_content["error"]
+    assert forced.is_error is False
