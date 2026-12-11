@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import io
 import math
+import threading
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any, Optional, Union
@@ -28,6 +29,11 @@ INSTALL_HINT = ('plot_output needs matplotlib and pandas. Install them with: '
 
 # 1200 x 750 px.
 _WIDTH_IN, _HEIGHT_IN, _DPI = 8.0, 5.0, 150
+# More groups than this do not fit on one chart (boxes, bars or legend entries overlap).
+MAX_GROUPS = 40
+# matplotlib is not thread-safe, and the server runs tools on worker threads, so one chart is
+# drawn at a time.
+_RENDER_LOCK = threading.Lock()
 
 # One palette for every chart. Categorical slots in a fixed order (chosen so neighbours stay
 # apart under colour-vision deficiency); a blue ramp for more than eight ordered groups.
@@ -168,6 +174,11 @@ def render(
 
     Raises PlotError for a request that cannot be drawn and PlotUnavailable when
     matplotlib or pandas is missing."""
+    with _RENDER_LOCK:
+        return _render(frame, kind, y, x, group_by, title, formats)
+
+
+def _render(frame, kind, y, x, group_by, title, formats) -> Chart:
     kind = (kind or "").strip().lower()
     if kind not in KINDS:
         raise PlotError(f"kind must be one of {list(KINDS)}, got {kind!r}.")
@@ -183,6 +194,7 @@ def render(
     try:
         import matplotlib  # noqa: F401
         import pandas as pd
+        from matplotlib.backends.backend_agg import FigureCanvasAgg
         from matplotlib.figure import Figure
     except ImportError as e:
         raise PlotUnavailable(INSTALL_HINT) from e
@@ -213,10 +225,12 @@ def render(
 
     df = frame[list(dict.fromkeys(need))].copy()
     df.columns = [str(c) for c in df.columns]
-    df[y] = pd.to_numeric(df[y], errors="coerce")
+    df[y] = _finite(pd.to_numeric(df[y], errors="coerce"))
     x_is_date = False
     if x:
         x_is_date, df[x] = _coerce_x(pd, df[x], x)
+        if not x_is_date:
+            df[x] = _finite(df[x])
     n_rows = int(len(df))
     df = df.dropna(subset=[y] + ([x] if x else []))
     n_dropped = n_rows - int(len(df))
@@ -224,12 +238,16 @@ def render(
         raise PlotError(f"no numeric values to plot in {y!r}"
                         + (f" against {x!r}" if x else "") + ".")
     if n_dropped:
-        notes.append(f"{n_dropped} row(s) with a missing or non-numeric value were left out.")
+        notes.append(f"{n_dropped} row(s) with a missing, infinite or non-numeric value "
+                     "were left out.")
 
     # Groups, ordered so that numeric levels ("0", "40", "160") sort by value.
     if gb:
         keys = df[gb].astype(object).apply(tuple, axis=1)
         levels = sorted(set(keys), key=lambda t: tuple(sort_key(v) for v in t))
+        if len(levels) > MAX_GROUPS:
+            raise PlotError(f"{len(levels)} groups in {gb}: at most {MAX_GROUPS} fit on one "
+                            "chart. Group by a column with fewer levels.")
         groups = [(lv, df[keys == lv]) for lv in levels]
     else:
         groups = [((), df)]
@@ -237,6 +255,7 @@ def render(
 
     fig = Figure(figsize=(_WIDTH_IN, _HEIGHT_IN), dpi=_DPI, layout="constrained",
                  facecolor="white")
+    FigureCanvasAgg(fig)       # a real canvas, so _titles can measure text before saving
     ax = fig.add_subplot()
     _style_axes(ax)
 
@@ -322,6 +341,11 @@ def _coerce_x(pd: Any, s: Any, name: str) -> tuple[bool, Any]:
         return True, dt
     raise PlotError(f"x column {name!r} is neither numeric nor dates. For categories use "
                     "kind='box' or 'bar' with group_by.")
+
+
+def _finite(s: Any) -> Any:
+    """Numeric series with inf and -inf turned into NaN, so they are dropped like gaps."""
+    return s.where(~s.isin([math.inf, -math.inf]))
 
 
 def _group_label(gb: list[str], level: tuple) -> str:

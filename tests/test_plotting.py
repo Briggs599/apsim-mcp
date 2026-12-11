@@ -307,3 +307,60 @@ def test_png_is_reasonably_small():
                         "ESW": [float(i % 365) for i in range(3650)]})
     c = plotting.render(big, "line", y="ESW")
     assert len(c.images["png"]) < 150_000
+
+
+# --- review fixes ----------------------------------------------------------------
+def test_infinite_values_are_dropped_not_plotted():
+    df = pd.DataFrame({"g": ["a", "a", "b", "b"], "v": [1.0, float("inf"), 3.0, -float("inf")],
+                       "x": [1.0, 2.0, 3.0, float("inf")]})
+    for kind in ("box", "bar", "cdf"):
+        c = plotting.render(df, kind, y="v", group_by="g")
+        assert c.n_points == 2 and c.n_dropped == 2
+        assert all(v is None or abs(v) != float("inf")
+                   for g in c.groups for v in g.values() if isinstance(v, float))
+    c = plotting.render(df, "scatter", y="v", x="x")
+    assert c.n_points == 2 and any("infinite" in n for n in c.notes)
+
+
+def test_too_many_groups_rejected():
+    df = pd.DataFrame({"g": list(range(plotting.MAX_GROUPS + 1)), "v": [1.0] * 41})
+    with pytest.raises(plotting.PlotError, match="at most"):
+        plotting.render(df, "box", y="v", group_by="g")
+    ok = plotting.render(df.head(plotting.MAX_GROUPS), "bar", y="v", group_by="g")
+    assert len(ok.groups) == plotting.MAX_GROUPS
+
+
+def test_title_is_aligned_with_the_axes_label(monkeypatch):
+    # _titles measures the drawn axes and moves the title level with the y-axis label. That
+    # needs a real canvas; without one the title stayed at its starting x of 0.02.
+    seen = {}
+    real = plotting._titles
+
+    def spy(fig, ax, title, sub):
+        real(fig, ax, title, sub)
+        seen["x"] = fig._suptitle.get_position()[0]
+
+    monkeypatch.setattr(plotting, "_titles", spy)
+    plotting.render(_factorial(), "box", y="Yield", group_by="N")
+    assert seen["x"] != 0.02 and 0.0 < seen["x"] < 0.05
+
+
+def test_renders_from_several_threads():
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(4) as pool:
+        charts = list(pool.map(lambda k: plotting.render(_factorial(), k, y="Yield",
+                                                         group_by="N"),
+                               ["box", "bar", "cdf", "box"] * 2))
+    assert all(_png_size(c.images["png"]) == (1200, 750) for c in charts)
+    assert charts[0].images["png"] == charts[3].images["png"]
+
+
+def test_plot_output_group_by_number_after_json_decoding(sid, monkeypatch):
+    # server._coerce_json turns a column named "2020" into the int 2020.
+    frame = pd.DataFrame({"2020": ["a", "b"], "Yield": [1.0, 2.0]})
+    primitives.run_model(sid)
+    monkeypatch.setattr(primitives.engine, "results_frame", lambda m, report_name=None: frame)
+    res = primitives.plot_output(sid, "bar", y="Yield", group_by=2020)
+    assert res.ok, res.error
+    assert res.group_by == ["2020"]
