@@ -536,8 +536,12 @@ def set_soil_web(model: Any, lat: float, lon: float, source: str = "isric") -> N
 
 @_engine_locked
 def save_model_to(model: Any, path: str) -> str:
-    """Write the current (edited) model to a .apsimx file at ``path``; returns the path."""
-    model.save(path)
+    """Write the current (edited) model to a .apsimx file at ``path``; returns the path.
+
+    ``reload=False`` keeps the live model bound to its scratch copy. apsimNGpy's default
+    (``reload=True``) sets ``model.path`` to the saved file, so later edits and runs would
+    rewrite the user's file and put a results ``.db`` next to it."""
+    model.save(path, reload=False)
     return path
 
 
