@@ -33,6 +33,11 @@ GitHub release notes.
 - `glama.json` so the Glama directory knows who maintains the server.
 - A test that keeps the version in `server.json`, `manifest.json` and the plugin manifest in step
   with the package version.
+- `export_output` writes a whole result table to a `.csv` file. It will not replace an existing
+  file unless `overwrite=True`.
+- Read-only MCP resources: `apsim://examples` and `apsim://sessions/{session_id}/edits`.
+- Progress notifications: one per site in `run_points`, one per stage in a factorial
+  `run_model`.
 
 ### Changed
 
@@ -57,5 +62,19 @@ GitHub release notes.
 - Dockerfile: multi-stage build with uv on `python:3.13-slim`, runs as a non-root user, adds OCI
   labels. It has the Python package but not APSIM or .NET, for MCP directories that start the
   server to list its tools.
+- The server uses fastmcp 4. Every tool has a title, correct annotations (reads are read-only),
+  a typed result with a real output schema, and per-argument descriptions. A result with
+  `ok=false` is flagged as an MCP error (`isError: true`); the body is the same.
+- `read_output` no longer takes `to_file`, so it is read-only. Use `export_output`.
+- `select`, `group_by` and `events` take a list or one plain string, e.g. `select="Yield"`.
+
+### Fixed
+
+- Overlapping tool calls are safe. fastmcp 4 runs tools in worker threads, so every tool that
+  touches a session's model now holds that session's lock, and engine calls share one
+  process-wide lock. `close_model` and session expiry wait for a running tool before deleting
+  its scratch folder.
+- `edit` and `add_output` were marked read-only. First reported in the Mage4564/apsim-mcp fork
+  (their B11).
 
 [0.1.0]: https://github.com/Briggs599/apsim-mcp/releases/tag/v0.1.0
