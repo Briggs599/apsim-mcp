@@ -676,6 +676,28 @@ def build_server() -> FastMCP:
             raise ResourceError(log["error"])
         return log
 
+    @mcp.tool(annotations=READ)
+    def n_response(
+        session_id: str, rate_column: str = "N", yield_column: str = "Yield",
+        table: str = "Report", grain_price: Optional[float] = None,
+        n_price: Optional[float] = None, by: Union[list, str, None] = None,
+    ) -> dict:
+        """Answer "how much N should I put on?" from a factorial run over N rates (run_model
+        with an N factor and several seasons first). Fits linear-plateau and
+        quadratic-plateau curves per season and pooled, and returns the agronomic optimum
+        (rate where yield levels off). Give grain_price ($/t) and n_price ($/kg N) to also
+        get the economic optimum N rate (EONR) and margin per rate (grain income minus N
+        cost); never make prices up, ask the user. Per rate it gives P10/P50/P90 yield and
+        margin across seasons and the share of seasons where the next rate step paid.
+        rate_column is the N factor's name, yield_column the yield column in kg/ha; the
+        season is taken from a year or date column (e.g. Clock.Today). `by` splits the
+        analysis by another column (e.g. a cultivar factor). Each group has a ready `text`
+        table; pass on the `caveats` with the numbers."""
+        return primitives.n_response(
+            session_id, rate_column=rate_column, yield_column=yield_column, table=table,
+            grain_price=grain_price, n_price=n_price, by=_coerce_json(by),
+        ).to_dict()
+
     return mcp
 
 
