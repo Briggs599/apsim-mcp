@@ -200,3 +200,29 @@ def test_met_path_inside_jail_is_allowed(reg, jail, monkeypatch):
     (jail / "x.met").write_text("[weather.met.weather]\n")
     sid = _open(monkeypatch)
     assert primitives.set_weather(sid, mode="met_file", met_path="x.met").ok
+
+
+# --- N6: a path passed as source_type='example' must not bypass the jail ------
+@pytest.mark.parametrize("source", ["/etc/x.apsimx", "C:/any/x.apsimx", r"..\up\Wheat",
+                                    "sub/Wheat", "Wheat.APSIMX"])
+def test_open_model_example_rejects_paths(reg, jail, monkeypatch, source):
+    def must_not_load(*a, **k):
+        raise AssertionError("engine.load_model called for a path given as an example")
+
+    _wire(monkeypatch, load_model=must_not_load)
+    ms = primitives.open_model(source, "example")
+    assert ms.ok is False and "source_type='path'" in ms.error
+
+
+def test_run_points_example_rejects_paths(monkeypatch):
+    def must_not_run(*a, **k):
+        raise AssertionError("engine.run_points called for a path given as an example")
+
+    monkeypatch.setattr(primitives.engine, "run_points", must_not_run)
+    r = primitives.run_points("/etc/x.apsimx", [{"lat": 0, "lon": 0}], source_type="example")
+    assert r.ok is False and "source_type='path'" in r.error
+
+
+def test_open_model_example_name_still_loads(reg, monkeypatch):
+    _wire(monkeypatch)
+    assert primitives.open_model("Wheat", "example").ok
