@@ -18,7 +18,7 @@ Detail behind [SKILL.md](SKILL.md). Read the section you need.
 | `run_points` | `source`, `points`, `variable`, `agg`, `start`, `end`, `with_soil` | one value per point | Reloads the base model at every point, so session edits do not apply. Max 60 points, ~10-30 s each. Use `with_soil=false` until the soil fetch is fixed. |
 | `read_output` | `table`, `mode`, `select`, `group_by`, `agg`, `to_file` | stats, rows or a CSV path | `summary` pools all treatments. Max 1000 rows per page. |
 | `save_model` | `path` (`.apsimx`) | path written | Writes the current edited model. |
-| `close_model` | | | Idempotent. |
+| `close_model` | `session_id` | whether a session was closed | Safe to call twice. |
 
 `run_points` and session edits: to run many sites on an edited model, `save_model` it first, then
 call `run_points(source=<saved path>, source_type="path", ...)`.
