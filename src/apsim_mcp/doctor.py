@@ -51,8 +51,8 @@ def check() -> list[tuple[str, bool, str]]:
     # 3. APSIM bin (env/glob, no import)
     bin_path = find_apsim_bin()
     rows.append((
-        "APSIM Next Gen bin", bool(bin_path),
-        bin_path or "not found -> install APSIM Next Gen (registration.apsim.info); "
+        "APSIM Next Gen bin", _bin_detail(bin_path) == bin_path and bool(bin_path),
+        _bin_detail(bin_path) or "not found -> install APSIM Next Gen (registration.apsim.info); "
         "apsimNGpy may still find it via PATH, or set APSIM_BIN_PATH",
     ))
     if bin_path:
@@ -63,15 +63,19 @@ def check() -> list[tuple[str, bool, str]]:
             "by name will fail (the Docker image has none: mount them at /opt/Examples)",
         ))
 
-    # 4. apsimNGpy — the one risky import. SKIP it when disk is low: importing it on a
+    # 4. The engine itself, with the same check the server uses, plus starting .NET (a
+    #    plain `import apsimNGpy` does not). SKIP it when disk is low: loading it on a
     #    near-full disk can hang the whole check (the exact failure this ordering guards).
     if disk_ok:
-        try:
-            import apsimNGpy  # noqa: F401
-            rows.append(("apsimNGpy (engine binding)", True, "installed"))
-        except Exception:
-            rows.append(("apsimNGpy (engine binding)", False,
-                         'not installed -> pip install -e ".[engine,serve]"'))
+        from .engine import check_engine_ready, engine_version
+
+        reason = check_engine_ready(load_clr=True)
+        if reason:
+            rows.append(("apsimNGpy + .NET (engine)", False, reason))
+        else:
+            ver = engine_version()
+            rows.append(("apsimNGpy + .NET (engine)", True,
+                         f"loads; APSIM {ver}" if ver else "loads"))
     else:
         rows.append(("apsimNGpy (engine binding)", False,
                      "SKIPPED -- importing apsimNGpy on a near-full disk can hang; free disk first."))
@@ -86,6 +90,15 @@ def check() -> list[tuple[str, bool, str]]:
     return rows
 
 
+def _bin_detail(bin_path: str | None) -> str | None:
+    """Detail text for the bin row: the path, or why a set path is unusable."""
+    import os
+
+    if bin_path and not os.path.isdir(bin_path):
+        return f"{bin_path} is not a folder -> fix or unset APSIM_BIN_PATH"
+    return bin_path
+
+
 def main() -> None:
     # Load a local .env first so the check reflects what the server will see.
     from .server import load_dotenv
@@ -97,8 +110,9 @@ def main() -> None:
     for label, ok, detail in rows:
         print(f"  [{'OK' if ok else '--'}] {label}: {detail}")
     print("=" * 60)
-    engine_ready = all(ok for label, ok, _ in rows
-                       if label.startswith(("Disk", "apsimNGpy", "APSIM Next Gen")))
+    # The engine row runs the server's own readiness check, so it decides. (The bin row can
+    # be "--" while apsimNGpy's own config still knows where APSIM is.)
+    engine_ready = all(ok for label, ok, _ in rows if label.startswith("apsimNGpy"))
     if engine_ready:
         print("Engine ready. You can open, run and read models.")
     else:
