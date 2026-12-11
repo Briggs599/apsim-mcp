@@ -7,6 +7,7 @@ from __future__ import annotations
 import ntpath
 import os
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -141,6 +142,17 @@ def test_set_weather_relative_met_path_reads_launch_folder(reg, launch, monkeypa
     assert seen["p"] == os.path.realpath(launch / "Dalby.met")
 
 
+def test_export_output_overwrite_check_uses_the_resolved_path(reg, launch, monkeypatch):
+    # A relative path is written under the launch folder, so the "already exists" check
+    # must look there too, not in the engine's cwd.
+    (launch / "out.csv").write_text("old")
+    sid = _open(monkeypatch)
+    page = primitives.export_output(sid, "out.csv")
+    assert not page.ok
+    assert "already exists" in page.error
+    assert (launch / "out.csv").read_text() == "old"
+
+
 # --- N7: the upload jail follows symlinks, ignores case on Windows, leaks nothing --
 @pytest.fixture
 def jail(monkeypatch, tmp_path, launch):
@@ -268,7 +280,7 @@ def test_prepare_source_file_absolutises_relative_weather(tmp_path):
     src.write_text(json.dumps(_apsimx("Dalby.met")), encoding="utf-8-sig")  # BOM on purpose
     out = engine._prepare_source_file(str(src), str(scratch))
     assert os.path.dirname(out) == str(scratch)
-    weather = json.loads(open(out, encoding="utf-8").read())["Children"][0]["Children"][1]
+    weather = json.loads(Path(out).read_text(encoding="utf-8"))["Children"][0]["Children"][1]
     assert weather["FileName"] == str(src_dir / "Dalby.met")
     assert weather["ConstantsFile"] is None
     assert json.loads(src.read_text(encoding="utf-8-sig"))["Children"][0]["Children"][1][
@@ -380,7 +392,7 @@ def test_load_model_path_loads_the_absolutised_copy(fake_apsim, tmp_path):
     model, scratch = engine.load_model(str(src), "path")
     loaded = fake_apsim.calls[0]["model"]
     assert os.path.dirname(loaded) == scratch
-    weather = json.loads(open(loaded).read())["Children"][0]["Children"][1]
+    weather = json.loads(Path(loaded).read_text())["Children"][0]["Children"][1]
     assert weather["FileName"] == str(tmp_path / "Dalby.met")
 
 
