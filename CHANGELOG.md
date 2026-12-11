@@ -115,5 +115,27 @@ GitHub release notes.
 - On Windows without APSIM, the first tool call no longer waits minutes while apsimNGpy searches
   every drive for an install. The server passes apsimNGpy the folder it found, or reports that
   APSIM is not installed.
+- Factor levels come back as numbers, not text, so an N factorial sorts 0, 40, 80, 120.
+- Date columns such as `Clock.Today` come back as dates (`1990-11-17`), not timestamp strings.
+- `summary` and `timeseries` give stats per simulation or treatment instead of pooling every
+  row. `group_by` picks the columns; `group_by=[]` pools. First reported in the
+  Mage4564/apsim-mcp fork (their B10).
+- Results report the provenance of the run that made them, not the live edit log, and say
+  when later edits are not in them.
+- A wrong table name in `read_output` fails and lists the real tables. Pages in `rows`,
+  `timeseries` and `aggregate` modes name their table. An unknown `mode` fails.
+- `select="Yield"` and `group_by="N"` were read one character at a time. `agg` can be one
+  function name such as `"mean"`.
+- inf, NaN and missing values come back as `null`; fastmcp 4 rejected a whole result holding
+  `inf`. Summary stats count inf separately, and text and date columns are no longer counted
+  as missing.
+- `add_output` to a missing report fails up front and lists the reports; a string `events` is
+  one event, and events keep their order. First reported in the Mage4564/apsim-mcp fork (their
+  B5).
+- `edit` rejects a non-number for a property that holds a number, naming it. First reported in
+  the Mage4564/apsim-mcp fork (their B12).
+- Range factors (`0 to 1000 step 1`) count every level toward the 64-treatment cap.
+- The edit log keeps list values as lists. `inspect` and `list_variables` show the engine's
+  error instead of "node not found".
 
 [0.1.0]: https://github.com/Briggs599/apsim-mcp/releases/tag/v0.1.0
