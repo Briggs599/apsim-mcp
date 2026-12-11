@@ -1,0 +1,50 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.Briggs599/apsim-mcp",
+  "title": "APSIM Next Gen",
+  "description": "Drive the APSIM Next Gen crop simulator: open, edit, run and read farming-systems models.",
+  "version": "0.1.0",
+  "websiteUrl": "https://github.com/Briggs599/apsim-mcp",
+  "repository": {
+    "url": "https://github.com/Briggs599/apsim-mcp",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "pypi",
+      "registryBaseUrl": "https://pypi.org",
+      "identifier": "apsim-mcp",
+      "version": "0.1.0",
+      "runtimeHint": "uvx",
+      "runtimeArguments": [
+        {
+          "type": "named",
+          "name": "--with",
+          "value": "apsim-mcp[engine,serve]==0.1.0",
+          "description": "Install the engine and server extras. The bare package has no runtime dependencies.",
+          "isRequired": true
+        }
+      ],
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "APSIM_BIN_PATH",
+          "description": "APSIM Next Gen bin folder. Leave unset to auto-detect a standard install.",
+          "format": "filepath"
+        },
+        {
+          "name": "APSIM_MCP_WORKDIR",
+          "description": "Local folder for runs and scratch files. Not a cloud-synced folder. Defaults to a temp folder.",
+          "format": "filepath"
+        },
+        {
+          "name": "APSIM_MCP_UPLOAD_DIR",
+          "description": "Only read and save your own .apsimx files inside this folder. Unset means no restriction.",
+          "format": "filepath"
+        }
+      ]
+    }
+  ]
+}
