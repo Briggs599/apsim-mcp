@@ -387,3 +387,57 @@ def test_load_model_path_loads_the_absolutised_copy(fake_apsim, tmp_path):
 def test_load_model_example_is_passed_through(fake_apsim):
     engine.load_model("Wheat", "example")
     assert fake_apsim.calls[0]["model"] == "Wheat"
+
+
+# --- B11b: scratch never leaks ------------------------------------------------
+def test_load_model_failure_removes_its_scratch(fake_apsim):
+    fake_apsim.cls.raise_on_init = ValueError("corrupt model")
+    with pytest.raises(ValueError):
+        engine.load_model("Wheat", "example")
+    assert os.listdir(fake_apsim.workdir / "sessions") == []
+
+
+def test_run_points_failed_load_leaves_no_scratch(fake_apsim):
+    fake_apsim.cls.raise_on_init = ValueError("corrupt model")
+    rows = engine.run_points("Wheat", [{"lat": -27.2, "lon": 151.3}], "Yield")
+    assert rows[0]["ok"] is False and "corrupt model" in rows[0]["error"]
+    assert os.listdir(fake_apsim.workdir / "sessions") == []
+
+
+def test_close_all_cleans_every_session(tmp_path):
+    from apsim_mcp.session import SessionRegistry as Reg
+
+    r = Reg()
+    dirs = []
+    for name in ("a", "b"):
+        d = tmp_path / name
+        d.mkdir()
+        dirs.append(d)
+        r.open("m", "src", str(d))
+    assert r.close_all() == 2
+    assert r.count() == 0 and not any(d.exists() for d in dirs)
+
+
+def test_sessions_are_cleaned_at_interpreter_exit(tmp_path):
+    import subprocess
+
+    d = tmp_path / "scratch"
+    d.mkdir()
+    code = ("from apsim_mcp.session import REGISTRY; "
+            f"REGISTRY.open('m', 'src', {str(d)!r})")
+    src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
+    subprocess.run([sys.executable, "-c", code], check=True,
+                   env={**os.environ, "PYTHONPATH": src})
+    assert not d.exists()
+
+
+def test_remove_dir_logs_what_it_could_not_delete(monkeypatch, tmp_path, caplog):
+    from apsim_mcp import session
+
+    d = tmp_path / "locked"
+    d.mkdir()
+    monkeypatch.setattr(session.shutil, "rmtree", lambda *a, **k: None)  # like a Windows lock
+    with caplog.at_level("WARNING", logger="apsim_mcp"):
+        assert session.remove_dir(str(d)) is False
+    assert str(d) in caplog.text
+    assert session.remove_dir(None) is True

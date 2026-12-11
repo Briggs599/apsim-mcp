@@ -447,15 +447,21 @@ def load_model(source: str, source_type: str = "example") -> tuple[Any, str]:
     import os
     import uuid
 
+    from .session import remove_dir
+
     ensure_engine()
     from apsimNGpy.core.apsim import ApsimModel
 
     scratch = os.path.join(_sessions_root(), uuid.uuid4().hex[:12])
     os.makedirs(scratch, exist_ok=True)
-    out_path = os.path.join(scratch, "model.apsimx")
-    if source_type == "path":
-        source = _prepare_source_file(source, scratch)
-    model = ApsimModel(source, out_path=out_path)  # accepts a short name OR a full path
+    try:
+        out_path = os.path.join(scratch, "model.apsimx")
+        if source_type == "path":
+            source = _prepare_source_file(source, scratch)
+        model = ApsimModel(source, out_path=out_path)  # accepts a short name OR a full path
+    except Exception:
+        remove_dir(scratch)  # no session owns it yet, so nobody else would clean it
+        raise
     return model, scratch
 
 
@@ -672,7 +678,8 @@ def run_points(
     ``[{label, lat, lon, <variable>, ok, error, n_rows, soil_ok}]``. ``on_progress`` is
     called as (done, total, message) before each point and once at the end."""
     import os
-    import shutil
+
+    from .session import remove_dir
 
     ensure_engine()  # disk preflight + net timeout once, up front (idempotent per point)
     out: list[dict[str, Any]] = []
@@ -714,8 +721,7 @@ def run_points(
         except Exception as e:
             row["error"] = f"{type(e).__name__}: {e}"[:300]
         finally:
-            if scratch:
-                shutil.rmtree(scratch, ignore_errors=True)
+            remove_dir(scratch)
         out.append(row)
     report_progress(on_progress, len(points), len(points), "all points done")
     return out
