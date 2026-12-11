@@ -14,7 +14,8 @@ pandas is imported lazily: anything that is not a DataFrame passes through uncha
 
 from __future__ import annotations
 
-from typing import Any, Optional, Sequence
+from collections.abc import Sequence
+from typing import Any, Optional
 
 from . import summary
 
@@ -128,7 +129,7 @@ def grouped_stats(
     for key, sub in page:
         if not isinstance(key, tuple):
             key = (key,)
-        g = dict(zip(keys, key))
+        g = dict(zip(keys, key, strict=True))
         rows_covered += int(len(sub))
         for c in columns:
             entries.append({"group": g, **summary.column_stats(c, sub[c].tolist(),
