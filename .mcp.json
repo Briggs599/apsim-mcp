@@ -2,7 +2,7 @@
   "mcpServers": {
     "apsim-mcp": {
       "command": "uv",
-      "args": ["run", "--project", "${CLAUDE_PLUGIN_ROOT}", "--extra", "serve", "apsim-mcp"]
+      "args": ["run", "--project", "${CLAUDE_PLUGIN_ROOT}", "--extra", "serve", "--extra", "engine", "apsim-mcp"]
     }
   }
 }

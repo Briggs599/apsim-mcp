@@ -1,17 +1,16 @@
 {
-  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
   "name": "apsim-mcp",
-  "description": "Single-plugin marketplace for the apsim-mcp APSIM Next Gen MCP server.",
-  "owner": { "name": "Briggs599" },
+  "description": "Single-plugin marketplace for apsim-mcp, an MCP server for the APSIM Next Gen crop simulator.",
+  "owner": {
+    "name": "Braden Riggs",
+    "url": "https://github.com/Briggs599"
+  },
   "plugins": [
     {
       "name": "apsim-mcp",
       "source": "./",
-      "description": "Drive APSIM Next Gen in natural language: open and edit any model, attach weather and soil, run, and read results back.",
-      "version": "0.0.1",
-      "author": { "name": "Briggs599" },
-      "category": "development",
-      "homepage": "https://github.com/Briggs599/apsim-mcp"
+      "description": "Drive APSIM Next Gen in plain language: open and edit any model, attach weather and soil, run, and read the results.",
+      "category": "development"
     }
   ]
 }
