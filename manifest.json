@@ -26,10 +26,6 @@
         "run",
         "--directory",
         "${__dirname}",
-        "--extra",
-        "serve",
-        "--extra",
-        "engine",
         "apsim-mcp"
       ],
       "env": {

@@ -43,16 +43,22 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Information Analysis",
 ]
 
-# Runtime is deliberately thin. The engine (apsimNGpy + pandas, which need a
-# .NET 8 SDK + APSIM binaries) is an OPTIONAL extra so the pure tool logic and
-# its tests install and run WITHOUT the engine.
-dependencies = []
+# Everything the server needs to run models is a core dependency, so `uvx apsim-mcp` and
+# `pip install apsim-mcp` give a working server. apsimNGpy installs without .NET or APSIM,
+# and the engine is imported lazily, so the tests still run on a machine without APSIM.
+dependencies = [
+    "fastmcp>=4.2,<5",
+    "apsimNGpy>=1.5.6",
+    "pandas>=2.1",
+]
 
 [project.optional-dependencies]
-serve = ["fastmcp>=2.0"]
-engine = ["apsimNGpy", "pandas"]
-dev = ["pytest>=8.0", "pytest-cov>=6.0", "ruff>=0.15", "pandas"]
-all = ["fastmcp>=2.0", "apsimNGpy", "pandas", "pytest>=8.0"]
+# `serve` and `engine` are empty now that their packages are core dependencies. They stay
+# so older install commands such as `pip install "apsim-mcp[engine,serve]"` keep working.
+serve = []
+engine = []
+dev = ["pytest>=8.0", "pytest-cov>=6.0", "ruff>=0.15"]
+all = ["pytest>=8.0", "pytest-cov>=6.0", "ruff>=0.15"]
 
 [project.urls]
 Homepage = "https://github.com/Briggs599/apsim-mcp"
