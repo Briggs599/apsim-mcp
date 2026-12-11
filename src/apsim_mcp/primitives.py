@@ -189,6 +189,17 @@ def _validate_upload_path(path: str) -> tuple[bool, str]:
     return True, p
 
 
+def _example_name_error(source: Any) -> Optional[str]:
+    """None if ``source`` looks like a bundled example name. apsimNGpy loads any string
+    ending in .apsimx as a file, so a path passed as an 'example' would skip the upload
+    jail; reject it and point to source_type='path'."""
+    s = str(source)
+    if s.lower().endswith(".apsimx") or "/" in s or "\\" in s:
+        return ("source_type='example' takes a bundled model name such as 'Wheat' (see "
+                "list_models). To open a file, use source_type='path'.")
+    return None
+
+
 def _model_summary(sess: Any, d: dict[str, Any], notes: Optional[list[str]] = None) -> ModelSummary:
     return ModelSummary(
         ok=True,
@@ -237,6 +248,9 @@ def open_model(source: str, source_type: str = "example") -> ModelSummary:
     if source_type not in ("example", "path"):
         return ModelSummary(ok=False, session_id=None, source=source,
                             error="source_type must be 'example' or 'path'")
+    if source_type == "example" and _example_name_error(source):
+        return ModelSummary(ok=False, session_id=None, source=source,
+                            error=_example_name_error(source))
     if source_type == "path":
         ok, resolved = _validate_upload_path(source)
         if not ok:
@@ -855,6 +869,9 @@ def run_points(
     if source_type not in ("example", "path"):
         return PointsResult(ok=False, variable=variable, agg=agg,
                             error="source_type must be 'example' or 'path'.")
+    if source_type == "example" and _example_name_error(source):
+        return PointsResult(ok=False, variable=variable, agg=agg,
+                            error=_example_name_error(source))
     if source_type == "path":
         ok, resolved = _validate_upload_path(source)
         if not ok:
