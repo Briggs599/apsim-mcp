@@ -1,0 +1,92 @@
+{
+  "$schema": "https://raw.githubusercontent.com/modelcontextprotocol/mcpb/main/schemas/mcpb-manifest-v0.4.schema.json",
+  "manifest_version": "0.4",
+  "name": "apsim-mcp",
+  "display_name": "APSIM Next Gen",
+  "version": "0.1.0",
+  "description": "Drive the APSIM Next Gen crop simulator: open, edit, run and read farming-systems models.",
+  "long_description": "Open a bundled APSIM example or your own .apsimx file, inspect and edit any node, attach weather and soil, add outputs, run single runs or factorials, and read the results back. Needs APSIM Next Gen installed on this computer (free for non-commercial use from registration.apsim.info). The optional NASA POWER and SoilGrids fetches send the latitude and longitude you ask for to those services.",
+  "author": {
+    "name": "Braden Riggs",
+    "url": "https://github.com/Briggs599"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Briggs599/apsim-mcp"
+  },
+  "homepage": "https://github.com/Briggs599/apsim-mcp",
+  "documentation": "https://github.com/Briggs599/apsim-mcp#readme",
+  "support": "https://github.com/Briggs599/apsim-mcp/issues",
+  "server": {
+    "type": "uv",
+    "entry_point": "src/apsim_mcp/server.py",
+    "mcp_config": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--directory",
+        "${__dirname}",
+        "--extra",
+        "serve",
+        "--extra",
+        "engine",
+        "apsim-mcp"
+      ],
+      "env": {
+        "APSIM_BIN_PATH": "${user_config.apsim_bin_path}",
+        "APSIM_MCP_WORKDIR": "${user_config.workdir}",
+        "APSIM_MCP_UPLOAD_DIR": "${user_config.upload_dir}"
+      }
+    }
+  },
+  "tools": [
+    { "name": "list_models", "description": "List bundled example models to open." },
+    { "name": "open_model", "description": "Load an example or a .apsimx file and return its structure." },
+    { "name": "inspect", "description": "Show the whole structure, one node's parameters, or every node of a type." },
+    { "name": "edit", "description": "Set properties on a node, such as a manager, a soil layer or the clock." },
+    { "name": "set_weather", "description": "Attach your own .met file, or fetch NASA POWER climate for a point." },
+    { "name": "set_soil", "description": "Fetch a SoilGrids soil profile for a point." },
+    { "name": "list_variables", "description": "List a node's reportable members for building outputs." },
+    { "name": "add_output", "description": "Add report variables so a run produces the outputs you need." },
+    { "name": "run_model", "description": "Run the model, or a factorial when factors are given." },
+    { "name": "run_points", "description": "Run a base model at many latitude/longitude points." },
+    { "name": "read_output", "description": "Summarise, page, resample or aggregate results, or write a CSV." },
+    { "name": "save_model", "description": "Write the configured model to a .apsimx file." },
+    { "name": "close_model", "description": "Close the session and free its scratch files." }
+  ],
+  "keywords": ["apsim", "agronomy", "crop-model", "agriculture", "simulation"],
+  "license": "Apache-2.0",
+  "privacy_policies": [
+    "https://www.nasa.gov/privacy/",
+    "https://isric.org/privacy-and-personal-data"
+  ],
+  "compatibility": {
+    "platforms": ["darwin", "win32", "linux"],
+    "runtimes": {
+      "python": ">=3.11,<3.15"
+    }
+  },
+  "user_config": {
+    "apsim_bin_path": {
+      "type": "directory",
+      "title": "APSIM bin folder",
+      "description": "The bin folder of your APSIM Next Gen install. Leave empty to auto-detect a standard install.",
+      "required": false,
+      "default": ""
+    },
+    "workdir": {
+      "type": "directory",
+      "title": "Working folder",
+      "description": "Where runs and scratch files go. Use a local folder, not OneDrive or Dropbox. Leave empty to use a temp folder.",
+      "required": false,
+      "default": ""
+    },
+    "upload_dir": {
+      "type": "directory",
+      "title": "Your models folder",
+      "description": "If set, your own .apsimx files can only be opened from and saved to this folder. Leave empty for no restriction.",
+      "required": false,
+      "default": ""
+    }
+  }
+}

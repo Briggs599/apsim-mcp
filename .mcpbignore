@@ -1,0 +1,10 @@
+# Files left out of the Claude Desktop bundle (apsim-mcp.mcpb).
+# The bundle only needs what `uv run` uses to build and start the server.
+/*
+!/manifest.json
+!/pyproject.toml
+!/README.md
+!/LICENSE
+!/src
+__pycache__/
+*.pyc
