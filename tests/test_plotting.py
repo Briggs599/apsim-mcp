@@ -22,7 +22,7 @@ def _png_size(data: bytes) -> tuple[int, int]:
     return int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
 
 
-def _factorial() -> "pd.DataFrame":
+def _factorial() -> pd.DataFrame:
     # Factor levels arrive from the engine as strings; plain string order would be 0,160,40,80.
     rows = []
     for n, base in [("0", 1200.0), ("40", 2100.0), ("80", 2600.0), ("160", 2700.0)]:
@@ -31,7 +31,7 @@ def _factorial() -> "pd.DataFrame":
     return pd.DataFrame(rows)
 
 
-def _daily() -> "pd.DataFrame":
+def _daily() -> pd.DataFrame:
     days = pd.date_range("2000-01-01", periods=60, freq="D")
     parts = [pd.DataFrame({"Clock.Today": days.strftime("%Y-%m-%d 00:00:00"),
                            "ESW": [100.0 + i + k for i in range(60)], "N": str(k)})
