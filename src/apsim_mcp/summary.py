@@ -7,7 +7,7 @@ so results match numpy.percentile without the dependency.
 
 from __future__ import annotations
 
-from typing import Sequence
+from collections.abc import Sequence
 
 from .models import ColumnStat
 

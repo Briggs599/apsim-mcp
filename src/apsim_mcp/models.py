@@ -7,8 +7,9 @@ functions; these dataclasses are the return shapes the model sees.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, asdict
+from dataclasses import asdict, dataclass, field
 from typing import Any, Optional
+
 
 # ---------------------------------------------------------------------------
 # The "APSIM over MCP" surface — domain-neutral return shapes.

@@ -19,7 +19,7 @@ dependencies = []
 [project.optional-dependencies]
 serve = ["fastmcp>=2.0"]
 engine = ["apsimNGpy", "pandas"]
-dev = ["pytest>=8.0"]
+dev = ["pytest>=8.0", "pytest-cov>=6.0", "ruff>=0.15", "pandas"]
 all = ["fastmcp>=2.0", "apsimNGpy", "pandas", "pytest>=8.0"]
 
 [project.scripts]
@@ -33,4 +33,19 @@ packages = ["src/apsim_mcp"]
 testpaths = ["tests"]
 markers = [
     "engine: requires an installed APSIM Next Gen engine (apsimNGpy + .NET).",
+]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+ignore = [
+    "E501",    # long lines: we don't run the formatter repo-wide, so leave wrapping to review
+    "UP007",   # Optional[X] / Union[X, Y] -> X | None: valid on 3.10, but a wide rewrite
+    "UP045",   # same as above, for Optional
+    "SIM105",  # try/except/pass reads fine; contextlib.suppress is not clearer
+    "SIM112",  # Windows spells it SystemDrive; env names are case-insensitive there
 ]
