@@ -58,7 +58,8 @@ class _Engine:
 
 @pytest.fixture
 def eng(monkeypatch, tmp_path):
-    reg = SessionRegistry(id_gen=(lambda c=itertools.count(1): f"S{next(c)}"))
+    ids = itertools.count(1)
+    reg = SessionRegistry(id_gen=lambda: f"S{next(ids)}")
     monkeypatch.setattr(primitives, "REGISTRY", reg)
     monkeypatch.delenv("APSIM_MCP_MAX_RUNS", raising=False)
     e = _Engine(str(tmp_path / "scratch"))
@@ -364,3 +365,44 @@ def test_close_model_deletes_snapshots(eng):
     assert primitives.close_model(sid)["closed"] is True
     assert not any(os.path.exists(f) for f in files) and not os.path.exists(eng.scratch)
     assert primitives.list_runs(sid).ok is False
+
+
+# --- review fixes ----------------------------------------------------------------
+def test_compare_by_a_date_column_keeps_dates(two):
+    days = pd.to_datetime(["1990-11-17", "1991-11-20"])
+    a = pd.DataFrame({"Clock.Today": days, "Yield": [1.0, 2.0]})
+    b = pd.DataFrame({"Clock.Today": days, "Yield": [3.0, 2.0]})
+    sid = two(a, b)
+    cmp = primitives.compare_runs(sid, "run1", "run2", "Yield", by=["Clock.Today"])
+    assert cmp.ok, cmp.error
+    assert [r["Clock.Today"] for r in cmp.rows] == ["1990-11-17", "1991-11-20"]
+
+
+def test_compare_infinite_values_do_not_poison_stats(two):
+    import json
+
+    a = _harvests([1000.0, 2000.0, 3000.0], N=[float("inf"), 1.0, 2.0])
+    b = _harvests([1100.0, float("inf"), 3300.0], N=[float("inf"), 1.0, 2.0])
+    sid = two(a, b)
+    cmp = primitives.compare_runs(sid, "run1", "run2", "Yield", by=["N"])
+    assert cmp.ok, cmp.error
+    assert cmp.stats["n_groups"] == 2 and cmp.stats["mean_diff"] == 200.0
+    assert any("infinite" in n for n in cmp.notes)
+    assert cmp.rows[-1]["N"] == "inf"
+    json.dumps(cmp.to_dict(), allow_nan=False)      # no inf or NaN left in the result
+
+
+def test_run_aliases_ignore_case(two):
+    sid = two(_harvests([1, 2, 3]), _harvests([2, 2, 2]))
+    cmp = primitives.compare_runs(sid, "Previous", "LATEST", "Yield")
+    assert cmp.ok and (cmp.run_a, cmp.run_b) == ("S1-run1", "S1-run2")
+
+
+def test_stored_table_outside_scratch_is_not_loaded(two, tmp_path):
+    sid = two(_harvests([1, 2, 3]), _harvests([2, 2, 2]))
+    rec = primitives.REGISTRY.get(sid).runs[0]
+    planted = tmp_path / "elsewhere.pkl"
+    _harvests([9, 9, 9]).to_pickle(planted)
+    rec.tables[0]["file"] = str(planted)
+    page = primitives.read_output(sid, run_id="run1")
+    assert page.ok is False and "outside the scratch dir" in page.error
