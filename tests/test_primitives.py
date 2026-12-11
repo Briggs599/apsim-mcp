@@ -799,6 +799,7 @@ def test_run_points_all_failed_is_not_ok(monkeypatch):
 
 
 @pytest.mark.engine
+@pytest.mark.network
 def test_engine_run_points_maize():
     """A real multi-site run: two points on one base model -> a mappable table. with_soil=False
     to skip the flaky ISRIC fetch and keep it fast."""
