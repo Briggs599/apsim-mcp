@@ -124,19 +124,42 @@ def _session_locked(fn: _F) -> _F:
     return wrapper  # type: ignore[return-value]
 
 
+def _upload_root() -> Optional[str]:
+    """APSIM_MCP_UPLOAD_DIR as an absolute path, or None when it is unset. A relative
+    value is taken from the folder the server was started in."""
+    import os
+
+    allowed = os.environ.get("APSIM_MCP_UPLOAD_DIR")
+    if not allowed:
+        return None
+    return os.path.normpath(os.path.join(engine.LAUNCH_CWD, os.path.expanduser(allowed)))
+
+
+def _resolve_user_path(path: str) -> str:
+    """Make a user-supplied path absolute. A relative path is read from
+    APSIM_MCP_UPLOAD_DIR when it is set, else from the folder the server was started in.
+    The process cwd is not used: once the engine starts it is the engine workdir."""
+    import os
+
+    p = os.path.expanduser(str(path))
+    if not os.path.isabs(p):
+        p = os.path.join(_upload_root() or engine.LAUNCH_CWD, p)
+    return os.path.normpath(p)
+
+
 def _validate_upload_path(path: str) -> tuple[bool, str]:
     """Sandbox a user-supplied .apsimx path: must exist, be a .apsimx file, and — if
     APSIM_MCP_UPLOAD_DIR is set — resolve INSIDE that directory (no path traversal)."""
     import os
 
-    p = os.path.abspath(os.path.expanduser(path))
+    p = _resolve_user_path(path)
     if not p.lower().endswith(".apsimx"):
         return False, "source must be a path to a .apsimx file"
     if not os.path.isfile(p):
         return False, f"no such .apsimx file: {p}"
     allowed = os.environ.get("APSIM_MCP_UPLOAD_DIR")
     if allowed:
-        allowed_abs = os.path.abspath(os.path.expanduser(allowed))
+        allowed_abs = _upload_root()
         try:
             inside = os.path.commonpath([p, allowed_abs]) == allowed_abs
         except ValueError:  # different drives on Windows
@@ -657,12 +680,12 @@ def _validate_write_path(path: str, ext: str = ".apsimx") -> tuple[bool, str]:
     resolve inside it (no traversal). Unlike a read, the file need not already exist."""
     import os
 
-    p = os.path.abspath(os.path.expanduser(path))
+    p = _resolve_user_path(path)
     if not p.lower().endswith(ext):
         return False, f"path must end in {ext}"
     allowed = os.environ.get("APSIM_MCP_UPLOAD_DIR")
     if allowed:
-        allowed_abs = os.path.abspath(os.path.expanduser(allowed))
+        allowed_abs = _upload_root()
         try:
             inside = os.path.commonpath([p, allowed_abs]) == allowed_abs
         except ValueError:
@@ -690,6 +713,7 @@ def set_weather(
             if not met_path:
                 return EditResult(ok=False, session_id=session_id,
                                   error="mode='met_file' needs met_path (a .met file).")
+            met_path = _resolve_user_path(met_path)
             if not os.path.isfile(met_path):
                 return EditResult(ok=False, session_id=session_id,
                                   error=f"no such .met file: {met_path}")

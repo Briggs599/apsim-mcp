@@ -51,6 +51,20 @@ def report_progress(on_progress: Optional[ProgressFn], done: int, total: int, me
         pass
 
 
+def _startup_cwd() -> str:
+    import os
+
+    try:
+        return os.getcwd()
+    except OSError:  # the launch folder was deleted under us
+        return os.path.expanduser("~")
+
+
+# The folder the server was started from. ensure_engine() later changes the process cwd
+# to the workdir, so relative user paths are resolved against this, never os.getcwd().
+LAUNCH_CWD = _startup_cwd()
+
+
 def workdir() -> str:
     """Directory for .apsimx runs AND apsimNGpy's .scratch. MUST NOT be cloud-synced
     (OneDrive/Dropbox corrupts the SQLite results DB mid-run). Override via
