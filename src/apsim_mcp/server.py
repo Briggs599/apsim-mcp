@@ -151,16 +151,18 @@ def build_server() -> Any:
         lon: Optional[float] = None, start: Optional[int] = None,
         end: Optional[int] = None, met_path: Optional[str] = None,
     ) -> dict:
-        """Attach climate to the loaded model. mode='point' fetches real NASA POWER data for
-        lat/lon and aligns the clock to start/end years; mode='met_file' attaches your own
-        .met file. This is how you set 'standard rainfall' or a connected weather source."""
+        """Attach climate to the loaded model. mode='point' downloads daily NASA POWER data for
+        lat/lon; mode='met_file' attaches your own .met file. For a point, give both start and
+        end years (the Clock is then set to that span) or neither (the model's Clock years are
+        downloaded and the Clock is left alone)."""
         return primitives.set_weather(
             session_id, mode=mode, lat=lat, lon=lon, start=start, end=end, met_path=met_path
         ).to_dict()
 
     @mcp.tool(annotations=READ_NET)
     def set_soil(session_id: str, lat: float, lon: float) -> dict:
-        """Attach a soil profile for a point (SoilGrids/ISRIC global grid) to the loaded model."""
+        """Attach a soil profile for lat/lon from ISRIC SoilGrids (a 250 m global grid) to the
+        loaded model. Six layers to 1 m, the depth SoilGrids covers."""
         return primitives.set_soil(session_id, lat=lat, lon=lon).to_dict()
 
     @mcp.tool(annotations=WRITE)
@@ -189,8 +191,10 @@ def build_server() -> Any:
     ) -> dict:
         """Run a base model at MANY georeferenced points and return ONE metric per point — a
         mappable table for a choropleth / site map. points = [{"label": "Ames", "lat": 42.0,
-        "lon": -93.6}, …]. Each point is reloaded fresh, gets NASA POWER weather (+ best-effort
-        SoilGrids soil), runs, and its `variable` column (must be one the base model reports,
+        "lon": -93.6}, …]. Each point is reloaded fresh, gets NASA POWER weather for start-end
+        (both or neither; neither = the base model's Clock years) and a SoilGrids soil for that
+        point (soil_ok/soil_error say if it fell back to the base soil), runs, and its
+        `variable` column (must be one the base model reports,
         e.g. 'Yield') is reduced by `agg` (mean/median/min/max/sum/last). Fail-closes PER POINT.
         APSIM is a point model, so this is many site runs, not native spatial output; ~10–30 s
         per point (network-bound). Render the map from the returned table."""

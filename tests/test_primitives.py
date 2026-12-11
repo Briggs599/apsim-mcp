@@ -91,7 +91,7 @@ def _wire(monkeypatch, **over):
         "run_model": lambda m: _FRAME(),
         "result_tables": lambda m: ["Report"],
         "results_frame": lambda m, report_name=None: _FRAME(),
-        "set_weather_web": lambda m, lat, lon, start=None, end=None, source="nasa": None,
+        "set_weather_web": lambda m, lat, lon, start=None, end=None, source="nasa", out_dir=None: {},
         "set_weather_met": lambda m, met_path: None,
         "set_soil_web": lambda m, lat, lon, source="isric": None,
         "save_model_to": lambda m, path: path,
