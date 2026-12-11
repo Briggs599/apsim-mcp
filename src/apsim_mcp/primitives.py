@@ -19,11 +19,15 @@ apsimNGpy is never imported here.
 
 from __future__ import annotations
 
+import copy
+import datetime as _dt
 import functools
+import math
+import re
 from collections.abc import Callable
 from typing import Any, Optional, TypeVar
 
-from . import engine, summary
+from . import engine, frames, summary
 from .errors import format_error, is_timeout
 from .models import (
     EditResult,
@@ -50,11 +54,24 @@ _NODE_NOISE = frozenset({"Children", "Parent", "Node", "FullPath", "Name", "Enab
 # small helpers
 # ---------------------------------------------------------------------------
 def _json_safe(v: Any) -> Any:
-    """Coerce a pandas/numpy scalar to a JSON-safe value; NaN -> None."""
+    """Coerce a pandas/numpy scalar to a JSON-safe value. NaN, inf, NaT and NA become None
+    (fastmcp rejects a whole result that holds inf). Dates become 'YYYY-MM-DD' at midnight,
+    else ISO 8601."""
     if v is None or isinstance(v, (str, bool, int)):
         return v
     if isinstance(v, float):
-        return None if v != v else v  # NaN
+        return v if math.isfinite(v) else None
+    if summary.is_missing(v):
+        return None
+    if isinstance(v, (_dt.date, _dt.time)):
+        return summary.date_text(v)
+    if type(v).__name__ == "datetime64":  # numpy: .item() may give an int of nanoseconds
+        try:
+            import pandas as pd
+
+            return summary.date_text(pd.Timestamp(v))
+        except Exception:
+            return str(v)
     if hasattr(v, "item"):  # numpy / pandas scalar
         try:
             return _json_safe(v.item())
@@ -91,6 +108,24 @@ def _provenance(sess: Any) -> dict[str, Any]:
             "estimates to validate against local data."
         ],
     ).to_dict()
+
+
+def _results_provenance(sess: Any) -> dict[str, Any]:
+    """Provenance of the results being read: the snapshot taken when the last successful
+    run finished, so edits made after it are not reported as part of it."""
+    snap = getattr(sess, "run_provenance", None)
+    return copy.deepcopy(snap) if snap else _provenance(sess)
+
+
+def _edits_since_run_note(sess: Any) -> list[str]:
+    snap = getattr(sess, "run_provenance", None)
+    if not snap:
+        return []
+    n_new = len(sess.edits) - len(snap.get("edits", []))
+    if n_new <= 0:
+        return []
+    return [f"{n_new} edit(s) were made after this run and are not in these results. "
+            "Call run_model again to include them."]
 
 
 def _get_session(session_id: str) -> tuple[Optional[Any], Optional[str]]:
@@ -489,6 +524,37 @@ def _table_manifest(model: Any, fallback_frame: Any) -> list[dict[str, Any]]:
 
 _MAX_FACTORS = 4
 _MAX_TREATMENTS = 64
+_NUM = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
+_RANGE_RE = re.compile(rf"^\s*({_NUM})\s+to\s+({_NUM})\s+step\s+({_NUM})\s*$", re.IGNORECASE)
+
+
+def _count_levels(items: list[str]) -> tuple[int, Optional[str]]:
+    """Count factor levels. Each item is one level, except APSIM's range syntax
+    'start to end step size', which counts every value in the range."""
+    n = 0
+    for item in items:
+        text = str(item).strip()
+        if not text:
+            continue
+        m = _RANGE_RE.match(text)
+        if m:
+            start, end, step = (float(x) for x in m.groups())
+            if step <= 0 or end < start:
+                return 0, (f"range {text!r} needs start <= end and a positive step.")
+            n += int(math.floor((end - start) / step + 1e-9)) + 1
+        elif re.search(r"\bto\b", text, re.IGNORECASE) and re.search(r"\bstep\b", text,
+                                                                       re.IGNORECASE):
+            return 0, f"could not read the range {text!r}; write it as 'start to end step size'."
+        else:
+            n += 1
+    return n, None
+
+
+def _factor_columns(specs: list[dict[str, str]]) -> list[str]:
+    """The result column each factor adds: its name, or else the last part of the
+    property path (what apsimNGpy uses when no name is given)."""
+    return [fs.get("name") or fs["spec"].split("=", 1)[0].strip().split(".")[-1]
+            for fs in specs]
 
 
 def _build_factor_specs(factors: Any) -> tuple[list[dict[str, str]], Optional[str]]:
@@ -582,6 +648,9 @@ def run_model(
                 applied = specs
                 for fs in specs:
                     sess.log_edit("factor", {"spec": fs["spec"], "name": fs.get("name")})
+            # Snapshot what this run used, so read_output reports it even after later edits.
+            sess.run_provenance = _provenance(sess)
+            sess.run_factor_columns = _factor_columns(applied)
         except Exception as e:
             notes = ["No results were produced; nothing is fabricated. If you just edited "
                      "a soil/clock/manager value — or a factor targets a node that does not "
@@ -612,7 +681,104 @@ def run_model(
                         "group_by=[<factor name>]) compares treatments.")
     return RunManifest(
         ok=True, session_id=session_id, run_id=run_id, status="ok", tables=tables,
-        factors=applied, provenance=_provenance(sess), notes=notes,
+        factors=applied, provenance=copy.deepcopy(sess.run_provenance), notes=notes,
+    )
+
+
+# --- read_output helpers (kept apart so read_output itself stays short) -------------
+_READ_MODES = ("summary", "rows", "timeseries", "aggregate")
+
+
+def _as_list(v: Any) -> Any:
+    """A lone column name becomes a one-item list (not a list of its characters)."""
+    if isinstance(v, str):
+        return [v]
+    if isinstance(v, tuple):
+        return list(v)
+    return v
+
+
+def _read_args_error(mode: str, select: Any, group_by: Any) -> Optional[str]:
+    if mode not in _READ_MODES:
+        return f"mode must be one of: {', '.join(_READ_MODES)} (got {mode!r})."
+    for name, v in (("select", select), ("group_by", group_by)):
+        if v is not None and (not isinstance(v, list) or not all(isinstance(c, str) for c in v)):
+            return f"{name} must be a column name or a list of column names."
+    return None
+
+
+def _tidy_frame(frame: Any) -> tuple[Any, list[str]]:
+    """Numbers and dates that came back from the DataStore as text, converted back."""
+    frame, changed = frames.tidy(frame)
+    bits = []
+    if changed["numeric"]:
+        bits.append(f"{', '.join(changed['numeric'])} as numbers")
+    if changed["dates"]:
+        bits.append(f"{', '.join(changed['dates'])} as dates")
+    if not bits:
+        return frame, []
+    return frame, [f"Read {' and '.join(bits)} (the APSIM DataStore stores them as text)."]
+
+
+def _group_keys_for(frame: Any, group_by: Optional[list[str]], sess: Any,
+                    all_cols: list[str]) -> tuple[list[str], Optional[str]]:
+    """The columns to split summary/timeseries stats by. None means automatic (factor
+    columns of the last run, else SimulationName when there are several); [] means pool."""
+    if group_by is None:
+        return frames.group_keys(frame, getattr(sess, "run_factor_columns", []) or []), None
+    missing = [c for c in group_by if c not in all_cols]
+    if missing:
+        return [], f"group_by columns not in the table: {missing}. Columns: {all_cols}"
+    return list(group_by), None
+
+
+def _numeric_columns(frame: Any, cols: list[str]) -> list[str]:
+    try:
+        from pandas.api import types as pdt
+
+        return [c for c in cols if pdt.is_numeric_dtype(frame[c].dtype)
+                and not pdt.is_bool_dtype(frame[c].dtype)]
+    except Exception:
+        return list(cols)
+
+
+def _grouped_summary_page(
+    frame: Any, table: str, sel: list[str], keys: list[str], all_selected: bool,
+    omitted_cols: list[str], off: int, lim: int, round_to: int, sess: Any,
+    notes: list[str], auto: bool,
+) -> OutputPage:
+    """Summary stats per simulation or treatment instead of pooled over all of them."""
+    stat_cols = [c for c in sel if c not in keys
+                 and not (all_selected and c in frames.BOOKKEEPING)]
+    skipped = [c for c in sel if c not in stat_cols and c not in keys]
+    out = frames.grouped_stats(frame, stat_cols, keys, round_to=round_to, offset=off,
+                               limit=lim, max_entries=_ROW_CAP)
+    n_groups, n_ret = out["n_groups"], out["groups_returned"]
+    has_more = off + n_ret < n_groups
+    n_total = int(len(frame))
+    page_notes = [f"Stats per {', '.join(keys)}: {n_groups} group(s)."]
+    if auto:
+        page_notes[0] += (" The table holds several simulations or treatments, so pooling "
+                          "would mix them. Pass group_by=[] to pool every row.")
+    if skipped:
+        page_notes.append(f"ID columns left out of the per-group stats: {skipped}.")
+    if has_more:
+        page_notes.append(f"groups {off}-{off + n_ret} of {n_groups}; raise offset for more, "
+                          "or select fewer columns.")
+    return OutputPage(
+        ok=True, table=table, mode="summary",
+        columns=[{"name": c, "dtype": str(frame[c].dtype)} for c in keys + stat_cols],
+        summary=_json_safe_deep(out["entries"]),
+        n_total_rows=n_total, n_returned=out["rows_covered"], offset=off, has_more=has_more,
+        elided={"columns_omitted": omitted_cols + skipped,
+                "rows_omitted": n_total - out["rows_covered"],
+                "groups_total": n_groups, "groups_returned": n_ret,
+                "reason": "; ".join(r for r in (
+                    "group pagination" if has_more else "",
+                    "unselected or ID columns" if (omitted_cols or skipped) else "") if r)
+                or "none: every group summarised"},
+        provenance=_results_provenance(sess),
+        notes=notes + page_notes,
     )
 
 
@@ -631,14 +797,22 @@ def read_output(
     to_file: Optional[str] = None,
 ) -> OutputPage:
     """Read results from the last run — summarise-by-default + opt-in detail, bounded and
-    honest about anything elided. ``mode``: 'summary' (per-column stats over ALL rows,
-    the default), 'rows' (raw rows, paginated), 'timeseries' (resampled by a date column),
+    honest about anything elided. In 'summary' and 'timeseries' modes ``group_by`` splits
+    the stats by those columns; when it is left out, a table that holds several simulations
+    or factorial treatments is split by them, and ``group_by=[]`` pools every row.
+    ``offset`` and ``limit`` page rows, or groups in a grouped summary. Numbers stored as
+    text come back as numbers, and dates as 'YYYY-MM-DD'. ``mode``: 'summary' (per-column
+    stats, the default), 'rows' (raw rows, paginated), 'timeseries' (resampled by a date column),
     'aggregate' (group_by + agg). ``select`` chooses columns; None returns all. ``to_file``
     (a .csv path) writes the full selected columns to disk instead — for results too big
     to return, without flooding the context window."""
     sess, err = _get_session(session_id)
     if err:
         return OutputPage(ok=False, table=table, mode=mode, error=err)
+    select, group_by = _as_list(select), _as_list(group_by)
+    arg_err = _read_args_error(mode, select, group_by)
+    if arg_err:
+        return OutputPage(ok=False, table=table, mode=mode, error=arg_err)
     if sess.last_run_id is None:
         return OutputPage(ok=False, table=table, mode=mode,
                           error="no results yet — call run_model first.")
@@ -650,6 +824,7 @@ def read_output(
     if frame is None or not hasattr(frame, "columns"):
         return OutputPage(ok=False, table=table, mode=mode,
                           error=f"table '{table}' has no data (check run_model's manifest for table names).")
+    frame, tidy_notes = _tidy_frame(frame)
 
     all_cols = [str(c) for c in frame.columns]
     if select:
@@ -662,7 +837,7 @@ def read_output(
     lim = max(1, min(int(limit), _ROW_CAP))
     off = max(0, int(offset))
     columns_meta = [{"name": c, "dtype": str(frame[c].dtype)} for c in sel]
-    notes: list[str] = []
+    notes: list[str] = tidy_notes + _edits_since_run_note(sess)
     if missing:
         notes.append(f"requested columns not in the table (ignored): {missing}")
 
@@ -680,12 +855,19 @@ def read_output(
             ok=True, table=table, mode="file", columns=columns_meta, file=resolved,
             n_total_rows=n_total, n_returned=n_total, offset=0, has_more=False,
             elided={"columns_omitted": omitted_cols, "rows_omitted": 0, "reason": "written to file"},
-            provenance=_provenance(sess),
+            provenance=_results_provenance(sess),
             notes=notes + [f"wrote {n_total} rows x {len(sel)} columns to {resolved}"],
         )
 
     # --- summary (default): per-column stats over ALL rows, no truncation of data ---
     if mode == "summary":
+        keys, gerr = _group_keys_for(frame, group_by, sess, all_cols)
+        if gerr:
+            return OutputPage(ok=False, table=table, mode=mode, error=gerr)
+        if keys:
+            return _grouped_summary_page(frame, table, sel, keys, select is None, omitted_cols,
+                                         off, lim, round_to, sess, notes,
+                                         auto=group_by is None)
         summ = [summary.column_stats(c, frame[c].tolist(), round_to=round_to).to_dict() for c in sel]
         return OutputPage(
             ok=True, table=table, mode="summary", columns=columns_meta, summary=summ,
@@ -693,7 +875,7 @@ def read_output(
             elided={"columns_omitted": omitted_cols, "rows_omitted": 0,
                     "reason": "none — summary covers every row" if not omitted_cols
                     else "unselected columns omitted from the summary"},
-            provenance=_provenance(sess),
+            provenance=_results_provenance(sess),
             notes=notes + ["Per-column summary over all rows. Use mode='rows'/'timeseries' "
                            "for the underlying values."],
         )
@@ -704,6 +886,11 @@ def read_output(
             return OutputPage(ok=False, table=table, mode=mode,
                               error="aggregate mode needs group_by (list) and agg ({column: func}).")
         gb = [c for c in group_by if c in all_cols]
+        if isinstance(agg, str):  # one function for every numeric column
+            agg = {c: agg for c in _numeric_columns(frame, sel) if c not in gb}
+        if not isinstance(agg, dict):
+            return OutputPage(ok=False, table=table, mode=mode,
+                              error="agg must be {column: func} or one func name such as 'mean'.")
         aggd = {c: f for c, f in agg.items() if c in all_cols}
         if not gb or not aggd:
             return OutputPage(ok=False, table=table, mode=mode,
@@ -714,7 +901,8 @@ def read_output(
             return OutputPage(ok=False, table=table, mode=mode,
                               error=f"aggregate failed ({type(e).__name__}: {e}).")
         return _page_from_frame(grouped, "aggregate", off, lim, sess,
-                                notes + [f"grouped by {gb}; agg {aggd}"], omitted_cols=[])
+                                notes + [f"grouped by {gb}; agg {aggd}"], omitted_cols=[],
+                                table=table)
 
     # --- timeseries: resample by a date column (mean); raw rows if resample='none' ---
     if mode == "timeseries" and resample and resample != "none":
@@ -722,30 +910,35 @@ def read_output(
         if rule is None:
             return OutputPage(ok=False, table=table, mode=mode,
                               error="resample must be one of: daily, monthly, yearly, seasonal, none.")
-        date_col = next((c for c in all_cols if c.lower().endswith("today") or "date" in c.lower()), None)
+        date_col = frames.date_column(frame, all_cols)
         if date_col is None:
             return OutputPage(ok=False, table=table, mode=mode,
                               error="no date column found to resample on (need e.g. Clock.Today).")
+        keys, gerr = _group_keys_for(frame, group_by, sess, all_cols)
+        if gerr:
+            return OutputPage(ok=False, table=table, mode=mode, error=gerr)
+        values = [c for c in sel if c != date_col and c not in keys
+                  and not (select is None and c in frames.BOOKKEEPING)]
         try:
-            import pandas as pd
-
-            keep = [date_col] + [c for c in sel if c != date_col]
-            df = frame[keep].copy()
-            df[date_col] = pd.to_datetime(df[date_col], errors="coerce")
-            res = df.set_index(date_col).select_dtypes("number").resample(rule).mean().reset_index()
+            res = frames.resample(frame, date_col, values, keys, rule)
         except Exception as e:
             return OutputPage(ok=False, table=table, mode=mode,
                               error=f"timeseries resample failed ({type(e).__name__}: {e}).")
-        return _page_from_frame(res, "timeseries", off, lim, sess,
-                                notes + [f"resampled to {resample} means on {date_col}"], omitted_cols)
+        ts_notes = [f"resampled to {resample} means on {date_col}"]
+        if keys:
+            ts_notes.append(f"one series per {', '.join(keys)}"
+                            + (" (the table holds several simulations or treatments; pass "
+                               "group_by=[] to pool them)" if group_by is None else ""))
+        return _page_from_frame(res, "timeseries", off, lim, sess, notes + ts_notes,
+                                omitted_cols, table=table)
 
     # --- rows (default detail; also timeseries with resample='none') ---
-    return _page_from_frame(frame[sel], "rows", off, lim, sess, notes, omitted_cols)
+    return _page_from_frame(frame[sel], "rows", off, lim, sess, notes, omitted_cols, table=table)
 
 
 def _page_from_frame(
     frame: Any, mode: str, off: int, lim: int, sess: Any,
-    notes: list[str], omitted_cols: list[str],
+    notes: list[str], omitted_cols: list[str], table: str = "",
 ) -> OutputPage:
     """Paginate a (possibly derived) frame into an OutputPage with honest elision."""
     n_total = int(len(frame))
@@ -760,12 +953,12 @@ def _page_from_frame(
     if omitted_cols:
         reason_bits.append("unselected columns")
     return OutputPage(
-        ok=True, table="", mode=mode,
+        ok=True, table=table, mode=mode,
         columns=[{"name": str(c), "dtype": str(frame[c].dtype)} for c in frame.columns],
         rows=rows, n_total_rows=n_total, n_returned=len(rows), offset=off, has_more=has_more,
         elided={"columns_omitted": omitted_cols, "rows_omitted": rows_omitted,
                 "reason": "; ".join(reason_bits) or "none"},
-        provenance=_provenance(sess),
+        provenance=_results_provenance(sess),
         notes=notes + ([f"rows {off}-{off + len(rows)} of {n_total}; raise offset for more."]
                        if has_more else []),
     )

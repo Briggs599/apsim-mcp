@@ -767,15 +767,35 @@ def result_tables(model: Any) -> list[str]:
         return ["Report"]
 
 
+class UnknownTableError(LookupError):
+    """A result table name that the model does not have. ``tables`` lists the real ones."""
+
+    def __init__(self, name: str, tables: list[str]):
+        self.name = name
+        self.tables = list(tables)
+        super().__init__(f"no result table named '{name}'. Tables: {', '.join(self.tables)}")
+
+
+def _known_tables(model: Any) -> Optional[list[str]]:
+    """The model's report (table) names, or None when they cannot be read."""
+    try:
+        return [str(t) for t in model.tables_list]
+    except Exception:
+        return None
+
+
 def results_frame(model: Any, report_name: Optional[str] = None) -> Any:
     """The results DataFrame for a report table (default: the model's combined results).
-    Uses get_simulated_output for a named table, else the .results property."""
-    if report_name:
-        try:
-            return model.get_simulated_output(report_names=[report_name], axis=0)
-        except Exception:
-            pass
-    return model.results
+    Uses get_simulated_output for a named table, else the .results property.
+
+    A table name the model does not have raises :class:`UnknownTableError` listing the real
+    tables. Other read errors propagate. Neither falls back to every table stacked."""
+    if not report_name:
+        return model.results
+    known = _known_tables(model)
+    if known and report_name.lower() not in {t.lower() for t in known}:
+        raise UnknownTableError(report_name, known)
+    return model.get_simulated_output(report_names=[report_name], axis=0)
 
 
 def describe_model(model: Any) -> dict[str, Any]:

@@ -39,6 +39,10 @@ class Session:
     edits: list[dict[str, Any]] = field(default_factory=list)   # append-only edit log
     last_run_id: Optional[str] = None
     n_runs: int = 0
+    # Taken when the last successful run finished: its provenance (edits included) and the
+    # factor columns it added. read_output reports these, not edits made since.
+    run_provenance: Optional[dict[str, Any]] = None
+    run_factor_columns: list[str] = field(default_factory=list)
     # After a factorial run, the ExperimentManager that holds the results (its frames
     # carry a column per factor). None => read results from `model` (a single run).
     results_model: Any = None
