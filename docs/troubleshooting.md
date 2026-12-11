@@ -6,9 +6,16 @@ Start with the setup check. It runs the same checks the server runs before it lo
 uvx --from "apsim-mcp[serve,engine] @ git+https://github.com/Briggs599/apsim-mcp" apsim-mcp-doctor
 ```
 
-From a clone, run `apsim-mcp-doctor` inside your virtual environment instead. Each `--` row names the problem. The sections below explain each one, then cover problems the check can't see.
+From a clone, run `apsim-mcp-doctor` inside your virtual environment instead. Each `--` row names the problem. The sections below explain each one, and cover problems the check can't see.
 
-The server also prints a line to stderr when it starts: `engine warmed in N s` if APSIM loaded, or `engine not warmed (...)` with the reason. Your client's MCP log shows it. In Claude Desktop, that is Settings > Developer, or the `mcp-server-apsim-mcp.log` file in Claude's logs folder.
+The server also writes a line to its log when it starts: `engine warmed in N s` if APSIM loaded, or `engine not warmed (...)` with the reason. In Claude Desktop, open Settings > Developer, or read `mcp-server-apsim-mcp.log` in Claude's logs folder (`%APPDATA%\Claude\logs` on Windows, `~/Library/Logs/Claude` on macOS).
+
+## Claude Desktop doesn't show the apsim-mcp tools
+
+- **Restart fully.** Claude Desktop reads its config only at startup. On Windows, closing the window can leave it running in the system tray; quit it from there.
+- **Use the full path to `uvx`.** Claude Desktop often can't see your terminal's PATH. Find the path with `where uvx` (Command Prompt), `where.exe uvx` (PowerShell) or `which uvx` (macOS), and put it in `"command"`.
+- **Check the JSON.** A missing comma or a single backslash in a Windows path (`C:\Users` must be written `C:\\Users`) stops Claude Desktop from reading the file. Paste it into a JSON checker if you're unsure.
+- **First start timed out.** If the packages weren't cached yet, the first start can take longer than Claude Desktop waits. Run the setup check command above once, then restart Claude Desktop.
 
 ## "APSIM Next Gen is not installed or could not be found"
 
@@ -20,6 +27,10 @@ The server looks for APSIM's `bin` folder in these places, and picks the newest 
 - Your home folder: `~/APSIM*/bin`, `~/.local/lib/apsim*/bin`
 
 If APSIM is somewhere else, set `APSIM_BIN_PATH` to its `bin` folder, for example `C:\Program Files\APSIM2026.7.8065.0\bin`. If APSIM isn't installed, get it from [registration.apsim.info](https://registration.apsim.info).
+
+## APSIM is found but fails to load
+
+APSIM runs on .NET, and each APSIM release needs a matching .NET runtime. The newest release, 2026.12 (build 8148), needs .NET 10. apsim-mcp is tested on APSIM 2026.7. If the setup check passes but every model call fails with a .NET or `clr` error, check that the APSIM GUI itself opens, install the .NET runtime your APSIM version asks for, or try APSIM 2026.7.
 
 ## "the APSIM engine binding (apsimNGpy) is not installed"
 
@@ -85,5 +96,14 @@ A session closes after 30 minutes without a call, and only 8 can be open at once
 ## Weather download fails
 
 - Give both a start and an end year. apsimNGpy needs both for a NASA POWER download.
-- NASA POWER daily data starts in 1981, so start in 1981 or later.
+- NASA POWER daily records start in 1981 and its solar radiation in 1984, so start in 1984 or later.
+- The current year is not complete yet. End at the last full year.
 - The server needs internet access to `power.larc.nasa.gov`. A proxy or firewall that blocks it makes the download fail after `APSIM_MCP_NET_TIMEOUT` seconds.
+
+## Every site gets the same soil
+
+This is a known bug in apsimNGpy 1.5.6, not in your setup. Its SoilGrids download returns the same Iowa soil whatever point you ask for. A fix is in progress. Until then:
+
+- Don't use `set_soil`.
+- Ask for `run_points` with `with_soil=false`. Every site then uses the model's own soil, so differences between sites come from weather only.
+- For a local soil, build it into your `.apsimx` in the APSIM GUI (for example from APSoil) and open that file.

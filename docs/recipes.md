@@ -10,7 +10,7 @@ Worked examples. Each one has a prompt you can paste, the tool calls it usually 
 6. [Run one model at many towns and map it](#6-run-one-model-at-many-towns-and-map-it)
 7. [Your own .apsimx: change the cultivar](#7-your-own-apsimx-change-the-cultivar)
 8. [Your own weather file, then save the model](#8-your-own-weather-file-then-save-the-model)
-9. [Swap in a soil for a point](#9-swap-in-a-soil-for-a-point)
+9. [Check the soil before you trust a run](#9-check-the-soil-before-you-trust-a-run)
 10. [Export everything to CSV](#10-export-everything-to-csv)
 
 ## General tips
@@ -114,26 +114,26 @@ Tips:
 - Call `list_variables` before `add_output`. A name that doesn't exist gives an empty column, not an error.
 - `events=["[Clock].EndOfDay"]` makes the report record every day. It replaces the report's events, so the whole report becomes daily, including columns like Yield. Read your harvest results before you do this, or open a second session for them.
 - `SWmm` is a per-layer array and becomes one column per layer.
-- `resample` gives means (`daily`, `monthly`, `seasonal`, `yearly`). For monthly drainage totals, export the CSV or ask Claude to sum the rows.
+- `resample` gives means (`daily`, `monthly`, `seasonal` for calendar quarters, `yearly`). For monthly drainage totals, export the CSV or ask Claude to sum the rows.
 - Daily output is large (over 4,000 rows for the 11-year Maize run). Shorten the clock or use `to_file` rather than paging rows into the chat.
 - The report name defaults to `Report`. Other models use other names (the Sorghum example has `HarvestReport`), so pass `report_name` when needed.
 
 ## 6. Run one model at many towns and map it
 
-> Run the Wheat example at these towns with 1990 to 2020 weather and give me mean yield per town as a table I can map: Dalby (-27.18, 151.26), Toowoomba (-27.56, 151.95), Goondiwindi (-28.55, 150.31), Chinchilla (-26.74, 150.63), Roma (-26.57, 148.79), St George (-28.04, 148.58), Warwick (-28.21, 152.03), Moree (-29.47, 149.84), Narrabri (-30.33, 149.78), Emerald (-23.53, 148.16).
+> Run the Wheat example at these towns with 1990 to 2020 weather, keeping the example soil, and give me mean yield per town as a table I can map: Dalby (-27.18, 151.26), Toowoomba (-27.56, 151.95), Goondiwindi (-28.55, 150.31), Chinchilla (-26.74, 150.63), Roma (-26.57, 148.79), St George (-28.04, 148.58), Warwick (-28.21, 152.03), Moree (-29.47, 149.84), Narrabri (-30.33, 149.78), Emerald (-23.53, 148.16).
 
 ```text
-run_points(source="Wheat", variable="Yield", agg="mean", start=1990, end=2020,
+run_points(source="Wheat", variable="Yield", agg="mean", start=1990, end=2020, with_soil=False,
   points=[{"label": "Dalby", "lat": -27.18, "lon": 151.26}, ...])
 ```
 
 Tips:
-- `run_points` doesn't need a session. It reopens the base model fresh for each site, fetches NASA POWER weather and a SoilGrids soil, runs it, and reduces `variable` to one number with `agg` (`mean`, `median`, `min`, `max`, `sum`, `last`).
+- `run_points` doesn't need a session. It reopens the base model fresh for each site, downloads NASA POWER weather, runs it, and reduces `variable` to one number with `agg` (`mean`, `median`, `min`, `max`, `sum`, `last`).
+- Pass `with_soil=False`. It is `True` by default, which also downloads a SoilGrids soil per site, and that download is broken for now: apsimNGpy 1.5.6 returns the same Iowa soil for every site. With `False`, every site uses the model's own soil, so the differences come from weather only.
 - Always give `start` and `end`.
 - `variable` must be a column the base model already reports. Wheat and Maize report `Yield`. To map something else, use your own `.apsimx` with that column (`source_type="path"`).
 - Each site takes about 10 to 30 seconds. Ten sites can take five minutes. The limit is 60 per call, but a client may time out well before that.
-- A site that fails returns `ok: false` with the reason, and the other sites still run. `soil_ok: false` means that site ran on the base model's soil.
-- Pass `with_soil=False` to hold soil constant and compare climate only.
+- A site that fails returns `ok: false` with the reason, and the other sites still run.
 - Ask Claude to draw the map from the returned table. The server returns numbers, not images.
 - APSIM is a point model. This is ten separate site runs, not a spatial surface. Compare towns with each other rather than reading the absolute numbers as forecasts.
 
@@ -180,25 +180,22 @@ Tips:
 - `save_model` writes the model with every edit applied. Open it in the APSIM GUI to check it, or reopen it later with `open_model(source_type="path")`.
 - If `APSIM_MCP_UPLOAD_DIR` is set, the save path must be inside it.
 
-## 9. Swap in a soil for a point
+## 9. Check the soil before you trust a run
 
-> Open the Wheat example, set Dalby weather for 1990 to 2020, run it, then replace the soil with SoilGrids for Dalby and run again. How different is median yield?
+> Open the Wheat example and show me its soil: name, layer depths, DUL, LL15 and how much water the crop can use.
 
 ```text
 open_model(source="Wheat")
-set_weather(session_id, mode="point", lat=-27.18, lon=151.26, start=1990, end=2020)
-run_model(session_id)
-read_output(session_id, select=["Yield"])
-set_soil(session_id, lat=-27.18, lon=151.26)
 inspect(session_id, node_type="Models.Soils.Soil")
-run_model(session_id)
-read_output(session_id, select=["Yield"])
+inspect(session_id, path=".Simulations.Simulation.Field.Soil")
+inspect(session_id, path=".Simulations.Simulation.Field.Soil.Physical")
 ```
 
 Tips:
-- SoilGrids is a global grid built from soil maps and models, not a survey of your paddock. Treat it as a starting point.
-- Check the new soil before you trust the run. Ask Claude to inspect the soil's Physical node and show layer depths, DUL and LL15.
-- For Australian work, a model built with an APSoil profile in the APSIM GUI is usually better. Open it with `source_type="path"`.
+- Soil often matters more than anything else you change. Check it before you compare runs or sites.
+- Don't use `set_soil` for now. apsimNGpy 1.5.6 returns the same Iowa soil for any point you ask for. A fix is in progress.
+- For Australian work, build the model with an APSoil profile in the APSIM GUI, then open it with `source_type="path"`.
+- Even once fixed, SoilGrids is a global grid built from soil maps and models, not a survey of your paddock. Treat it as a starting point.
 
 ## 10. Export everything to CSV
 
