@@ -153,6 +153,8 @@ def test_doctor_exits_zero_when_ready(tmp_path, monkeypatch):
 
     _doctor_env(monkeypatch, str(tmp_path / "bin"))
     monkeypatch.setitem(sys.modules, "apsimNGpy", types.ModuleType("apsimNGpy"))
+    monkeypatch.setattr(engine, "check_engine_ready", lambda load_clr=False: None)
+    monkeypatch.setattr(engine, "engine_version", lambda: None)
     with pytest.raises(SystemExit) as exc:
         doctor.main()
     assert exc.value.code == 0

@@ -827,9 +827,8 @@ def run_points(
     deleted so a big grid can't fill the disk. Returns
     ``[{label, lat, lon, <variable>, ok, error, n_rows, soil_ok}]``. ``on_progress`` is
     called as (done, total, message) before each point and once at the end."""
-    from .session import remove_dir
-
     from .errors import format_error
+    from .session import remove_dir
 
     ensure_engine()  # disk preflight + net timeout once, up front (idempotent per point)
     timeout = run_timeout()  # per site, so one stuck site can't hold the whole batch
