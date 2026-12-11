@@ -1486,3 +1486,42 @@ def run_points(
             "point with ok=false failed on its own and did not stop the others.",
         ],
     )
+
+
+# ---------------------------------------------------------------------------
+# analysis on top of a run
+# ---------------------------------------------------------------------------
+def n_response(
+    session_id: str, rate_column: str = "N", yield_column: str = "Yield",
+    table: str = "Report", grain_price: Optional[float] = None,
+    n_price: Optional[float] = None, by: Optional[list[str]] = None,
+):
+    """How much N should go on? Reads the last run's table (a factorial over N rates) and
+    fits linear-plateau and quadratic-plateau response curves per season and pooled. Gives
+    the agronomic optimum, and with grain_price ($/t) and n_price ($/kg N) the economic
+    optimum (EONR) and margin per rate, plus P10/P50/P90 yield and margin per rate and how
+    often the next rate step paid. The maths is in :mod:`nresponse`."""
+    from . import nresponse
+
+    sess, err = _get_session(session_id)
+    if err:
+        return nresponse.NResponseResult(ok=False, session_id=session_id, table=table, error=err)
+    if sess.last_run_id is None:
+        return nresponse.NResponseResult(
+            ok=False, session_id=session_id, table=table,
+            error="no results yet: run_model with an N factor first.")
+    try:
+        frame = engine.results_frame(sess.results_model or sess.model, table)
+    except Exception as e:
+        return nresponse.NResponseResult(
+            ok=False, session_id=session_id, table=table,
+            error=f"could not read table '{table}' ({type(e).__name__}: {e}).")
+    res = nresponse.analyse_frame(frame, rate_column=rate_column, yield_column=yield_column,
+                                  grain_price=grain_price, n_price=n_price, by=by)
+    res.session_id = session_id
+    res.table = table
+    res.provenance = _provenance(sess)
+    if res.ok and sess.results_model is None:
+        res.notes.append("The last run was not a factorial. For a response curve, run_model "
+                         "with factors=[{'name': 'N', 'path': ..., 'values': [0, 40, 80, ...]}].")
+    return res
