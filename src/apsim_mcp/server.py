@@ -131,6 +131,23 @@ _STATIONS_SCHEMA = {
     },
     "required": ["ok", "stations"],
 }
+_SOILS_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "ok": {"type": "boolean"},
+        "lat": {"type": "number"},
+        "lon": {"type": "number"},
+        "radius_km": {"type": "number"},
+        "soils": {"type": "array", "items": {"type": "object"},
+                  "description": "Nearest first: name, distance_km, order, layers, depth, "
+                                 "crops and PAWC per crop."},
+        "source": {"type": "string"},
+        "query": {"type": "string", "description": "The APSoil request that was made."},
+        "notes": {"type": "array", "items": {"type": "string"}},
+        "error": {"type": "string"},
+    },
+    "required": ["ok"],
+}
 _CLOSE_SCHEMA = {
     "type": "object",
     "properties": {
@@ -627,17 +644,47 @@ def build_server() -> FastMCP:
         return primitives.find_weather_stations(query=query, lat=lat, lon=lon, limit=limit)
 
     @mcp.tool(title="Attach soil", annotations=FETCH)
-    def set_soil(session_id: str, lat: float, lon: float) -> EditResult:
-        """Attach a soil profile for a point from ISRIC SoilGrids (a 250 m global grid). The
-        profile has six layers to 1 m, the depth SoilGrids covers. For deep-rooted crops a
-        measured soil is better.
+    def set_soil(
+        session_id: str, lat: Optional[float] = None, lon: Optional[float] = None,
+        source: Literal["isric", "apsoil"] = "isric", soil_name: Optional[str] = None,
+        fraction_full: Optional[float] = None,
+    ) -> EditResult:
+        """Replace the loaded model's soil.
+
+        source='isric' (default): ISRIC SoilGrids at lat/lon, a 250 m global grid. Six
+        layers to 1 m, the depth SoilGrids covers, with generic crop values.
+        source='apsoil': a soil characterised in the field, from APSoil (mostly Australia),
+        with measured crop lower limits. Pass soil_name (a full name from find_soils) or
+        lat/lon for the nearest soil within 30 km. Fails, and changes nothing, if the soil
+        has no LL/KL/XF for a crop the model grows. Starting water keeps the model's
+        fraction full unless you pass fraction_full.
 
         Args:
             session_id: The id from open_model.
             lat: Latitude in decimal degrees.
             lon: Longitude in decimal degrees.
+            source: 'isric' (SoilGrids) or 'apsoil' (APSoil).
+            soil_name: For source='apsoil', a full soil name from find_soils.
+            fraction_full: For source='apsoil', starting water from 0 (LL15) to 1 (DUL).
         """
-        return primitives.set_soil(session_id, lat=lat, lon=lon)
+        return primitives.set_soil(
+            session_id, lat=lat, lon=lon, source=source, soil_name=soil_name,
+            fraction_full=fraction_full,
+        )
+
+    @mcp.tool(title="Find APSoil soils", annotations=READ_NET, output_schema=_SOILS_SCHEMA)
+    def find_soils(lat: float, lon: float, radius_km: float = 30, limit: int = 10) -> dict:
+        """List APSoil soils near a point, closest first: full name, distance (km), soil
+        order, layers, depth, the crops each has LL/KL/XF for, and PAWC (mm) per crop. Use
+        it before set_soil(source='apsoil', soil_name=...) to pick a soil. No session needed.
+
+        Args:
+            lat: Latitude in decimal degrees.
+            lon: Longitude in decimal degrees.
+            radius_km: How far to search.
+            limit: How many soils to return (at most 50).
+        """
+        return primitives.find_soils(lat, lon, radius_km=radius_km, limit=limit)
 
     @mcp.tool(title="Set starting soil water and N", annotations=CHANGE)
     def set_initial_conditions(
