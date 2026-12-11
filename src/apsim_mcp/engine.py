@@ -70,12 +70,28 @@ def workdir() -> str:
     (OneDrive/Dropbox corrupts the SQLite results DB mid-run). Override via
     APSIM_MCP_WORKDIR; otherwise a temp subdir."""
     import os
+    import re
     import tempfile
 
-    wd = os.environ.get("APSIM_MCP_WORKDIR") or os.path.join(
-        tempfile.gettempdir(), "apsim_mcp_runs"
-    )
-    os.makedirs(wd, exist_ok=True)
+    raw = os.environ.get("APSIM_MCP_WORKDIR")
+    if raw:
+        raw = os.path.expanduser(raw)
+        if os.name != "nt" and re.match(r"^[A-Za-z]:[\\/]", raw):
+            raise RuntimeError(
+                f"APSIM_MCP_WORKDIR={raw} is a Windows path, but this is not Windows. "
+                "Set it to a local folder on this machine, or remove it to use a temp folder.")
+        # A relative value is read from the launch folder; never from os.getcwd(),
+        # which is the workdir itself once the engine has started.
+        wd = os.path.normpath(os.path.join(LAUNCH_CWD, raw))
+    else:
+        wd = os.path.join(tempfile.gettempdir(), "apsim_mcp_runs")
+    try:
+        os.makedirs(wd, exist_ok=True)
+    except OSError as e:
+        raise RuntimeError(
+            f"cannot create the work folder {wd} ({type(e).__name__}: {e}). Set "
+            "APSIM_MCP_WORKDIR to a local folder you can write to, or remove it to use a "
+            "temp folder.") from e
     return wd
 
 
@@ -165,7 +181,11 @@ def low_disk_volumes(min_gb: float) -> list[tuple[str, float]]:
     import shutil
     import tempfile
 
-    candidates = [workdir(), tempfile.gettempdir()]
+    candidates = [tempfile.gettempdir()]
+    try:
+        candidates.insert(0, workdir())
+    except Exception:
+        pass  # a bad workdir is reported by check_engine_ready / doctor, not here
     sysdrive = os.environ.get("SystemDrive")
     if sysdrive:
         candidates.append(sysdrive + os.sep)
@@ -195,8 +215,8 @@ def _pin_scratch_dirs() -> None:
     launcher's TEMP=D:\\...) is left alone. Best-effort; never raises."""
     import os
 
-    wd = workdir()
     try:
+        wd = workdir()
         dot = os.path.join(wd, "dotnet")
         os.makedirs(dot, exist_ok=True)
     except Exception:
@@ -225,6 +245,10 @@ def check_engine_ready() -> Optional[str]:
     fail-closes with an actionable message instead of a raw ImportError/FileNotFoundError.
     Refuses up front when disk is critically low, since that HANGS the CLR import rather than
     raising (no try/except can unstick a wedged native import)."""
+    try:
+        workdir()
+    except Exception as e:  # e.g. APSIM_MCP_WORKDIR on a drive this machine lacks
+        return str(e)
     # 0. Disk preflight FIRST — before the CLR-loading apsimNGpy import that a full disk
     #    hangs. low_disk_volumes uses only stdlib shutil, so this step can never hang.
     min_free = min_free_gb()

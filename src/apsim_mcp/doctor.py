@@ -36,13 +36,17 @@ def check() -> list[tuple[str, bool, str]]:
     rows.append(("Disk free", disk_ok, disk_detail))
 
     # 2. Work dir (env/glob, no import)
-    wd = workdir()
-    synced = any(s in wd.lower() for s in ("onedrive", "dropbox", "google drive"))
-    rows.append((
-        "Work dir (APSIM_MCP_WORKDIR)", not synced,
-        wd + (" -- WARNING: looks cloud-synced; the results DB can corrupt mid-run. "
-              "Set APSIM_MCP_WORKDIR to a LOCAL dir." if synced else " (local; ok)"),
-    ))
+    try:
+        wd = workdir()
+    except Exception as e:
+        rows.append(("Work dir (APSIM_MCP_WORKDIR)", False, str(e)))
+    else:
+        synced = any(s in wd.lower() for s in ("onedrive", "dropbox", "google drive"))
+        rows.append((
+            "Work dir (APSIM_MCP_WORKDIR)", not synced,
+            wd + (" -- WARNING: looks cloud-synced; the results DB can corrupt mid-run. "
+                  "Set APSIM_MCP_WORKDIR to a LOCAL dir." if synced else " (local; ok)"),
+        ))
 
     # 3. APSIM bin (env/glob, no import)
     bin_path = find_apsim_bin()
