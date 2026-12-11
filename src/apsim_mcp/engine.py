@@ -727,12 +727,12 @@ def inspect_params(model: Any, model_type: str, name: Optional[str] = None) -> d
 
 
 def inspect_params_by_path(model: Any, path: str) -> dict[str, Any]:
-    """A node's parameters addressed by APSIM path. {} on failure."""
-    try:
-        res = model.inspect_model_parameters_by_path(path)
-        return dict(res) if isinstance(res, dict) else {"value": res}
-    except Exception:
+    """A node's parameters addressed by APSIM path. Raises on engine errors (a bad path,
+    a node type apsimNGpy cannot read) so the caller can show the real reason."""
+    res = model.inspect_model_parameters_by_path(path)
+    if res is None:
         return {}
+    return dict(res) if isinstance(res, dict) else {"value": res}
 
 
 @_engine_locked
@@ -751,10 +751,18 @@ def add_report_vars(
 ) -> None:
     """Add report variables (any APSIM reporting expression, e.g.
     '[Soil].SoilWater.Drainage as drainage') to a report node so arbitrary outputs are
-    produced. Raises on failure."""
+    produced. Raises on failure.
+
+    ``events`` keep their order. apsimNGpy passes a list of events through ``set()``, which
+    scrambles it, but splits a single string on new lines after that, so the events go in
+    as one newline-joined string."""
     kw: dict[str, Any] = {"variable_spec": list(variables), "report_name": report_name}
     if events:
-        kw["set_event_names"] = list(events)
+        if isinstance(events, str):
+            events = [events]
+        ordered = list(dict.fromkeys(str(e).strip() for e in events if str(e).strip()))
+        if ordered:
+            kw["set_event_names"] = "\n".join(ordered)
     model.add_report_variable(**kw)
 
 

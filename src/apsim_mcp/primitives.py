@@ -301,6 +301,39 @@ def _edit_failure(
     )
 
 
+def _is_number(v: Any) -> bool:
+    """True for a finite number or text that reads as one ('80', ' 1.5e3 ')."""
+    if isinstance(v, bool) or v is None:
+        return False
+    if isinstance(v, (int, float)):
+        return math.isfinite(v)
+    if isinstance(v, str):
+        try:
+            return math.isfinite(float(v.strip()))
+        except ValueError:
+            return False
+    return False
+
+
+def _check_numeric_changes(current: Any, changes: dict[str, Any]) -> Optional[str]:
+    """Reject a non-numeric value for a property whose current value is a number (for
+    example a manager's ``Amount``). apsimNGpy stores manager values as text, so 'abc'
+    would be accepted now and only fail later, inside the run."""
+    if not isinstance(current, dict):
+        return None
+    bad = []
+    for k, v in changes.items():
+        if k not in current or isinstance(v, (list, tuple, dict)):
+            continue
+        old = current[k]
+        if _is_number(old) and not _is_number(v):
+            bad.append(f"{k} (current value {_json_safe(old)!r}, got {_json_safe(v)!r})")
+    if not bad:
+        return None
+    return ("these properties hold numbers, so the new value must be a number: "
+            + "; ".join(bad) + ".")
+
+
 # ---------------------------------------------------------------------------
 # primitive tools
 # ---------------------------------------------------------------------------
@@ -382,7 +415,14 @@ def inspect(session_id: str, path: Optional[str] = None, node_type: Optional[str
                         notes=["names of that node type; use one where a model_name / cultivar "
                                "is asked for."])
     if path:
-        params = engine.inspect_params_by_path(sess.model, path)
+        try:
+            params = engine.inspect_params_by_path(sess.model, path)
+        except Exception as e:
+            return NodeInfo(
+                ok=False, session_id=session_id, node_path=path,
+                error=f"could not inspect '{path}' ({type(e).__name__}: {e})"[:400]
+                + ". Call inspect with no path for the model tree.",
+            )
         if not params:
             return NodeInfo(
                 ok=False, session_id=session_id, node_path=path,
@@ -445,8 +485,15 @@ def edit(session_id: str, node_path: str, changes: dict[str, Any],
     if ferr:
         return EditResult(ok=False, session_id=session_id, error=ferr,
                           notes=["No change was applied."])
-    before = engine.inspect_params_by_path(sess.model, node_path)
+    try:
+        before = engine.inspect_params_by_path(sess.model, node_path)
+    except Exception:
+        before = {}  # the edit itself reports a bad path; 'from' is just left out
     bparams = before.get("Parameters", before) if isinstance(before, dict) else {}
+    type_err = _check_numeric_changes(bparams, changes)
+    if type_err:
+        return EditResult(ok=False, session_id=session_id, error=type_err,
+                          notes=["No change was applied."])
 
     # Send one property per engine call, so if property 3 of 4 fails we know (and log)
     # that 1 and 2 were applied. Cultivar and report edits are the exception: their
@@ -460,9 +507,9 @@ def edit(session_id: str, node_path: str, changes: dict[str, Any],
         except Exception as e:
             return _edit_failure(session_id, node_path, changes, batch, applied, together, e)
         for k, v in batch.items():
-            entry: dict[str, Any] = {"target": node_path, "property": k, "to": _json_safe(v)}
+            entry: dict[str, Any] = {"target": node_path, "property": k, "to": _json_safe_deep(v)}
             if isinstance(bparams, dict) and k in bparams:
-                entry["from"] = _json_safe(bparams[k])
+                entry["from"] = _json_safe_deep(bparams[k])
             applied.append(entry)
             sess.log_edit(node_path, {"property": k, "from": entry.get("from"), "to": entry["to"]})
     notes = ["Edit recorded. APSIM checks physical consistency at run time, not now — "
@@ -492,11 +539,26 @@ def add_output(
     if not isinstance(variables, list) or not variables:
         return EditResult(ok=False, session_id=session_id,
                           error="variables must be a non-empty list of APSIM report expressions.")
+    if isinstance(events, str):
+        events = [events]  # not list("[Clock].EndOfDay"), one event per character
+    if events is not None and (not isinstance(events, list)
+                               or not all(isinstance(e, str) for e in events)):
+        return EditResult(ok=False, session_id=session_id,
+                          error="events must be a list of APSIM event names, e.g. "
+                          '["[Clock].EndOfDay"].')
+    reports = engine.list_of_type(sess.model, "Models.Report")
+    if reports and report_name not in reports:
+        return EditResult(ok=False, session_id=session_id,
+                          error=f"no report named '{report_name}'. Reports in this model: "
+                          f"{', '.join(reports)}.")
     try:
         engine.add_report_vars(sess.model, variables, report_name=report_name, events=events)
     except Exception as e:
-        return EditResult(ok=False, session_id=session_id,
-                          error=f"add_output failed: {format_error(e, limit=800)}")
+        msg = f"add_output failed: {format_error(e, limit=800)}"
+        if "NoneType" in str(e):
+            msg = (f"add_output failed: no report named '{report_name}' was found. "
+                   f"{format_error(e, limit=600)}")
+        return EditResult(ok=False, session_id=session_id, error=msg)
     sess.log_edit(report_name, {"added_variables": list(variables), "events": events})
     return EditResult(
         ok=True, session_id=session_id,
@@ -578,14 +640,18 @@ def _build_factor_specs(factors: Any) -> tuple[list[dict[str, str]], Optional[st
             spec = str(raw).strip()
             if "=" not in spec:
                 return [], f"factor {i} spec must look like '[Node].Property = v1, v2': {spec!r}."
-            n_levels = len([v for v in spec.split("=", 1)[1].split(",") if v.strip()])
+            n_levels, lerr = _count_levels(spec.split("=", 1)[1].split(","))
+            if lerr:
+                return [], f"factor {i}: {lerr}"
         else:
             path, values = f.get("path"), f.get("values")
             if not path or not isinstance(values, list) or not values:
                 return [], (f"factor {i} needs either 'spec' or both 'path' and a "
                             "non-empty 'values' list.")
             spec = f"{str(path).strip()} = " + ", ".join(str(v) for v in values)
-            n_levels = len(values)
+            n_levels, lerr = _count_levels([str(v) for v in values])
+            if lerr:
+                return [], f"factor {i}: {lerr}"
         if n_levels < 1:
             return [], f"factor {i} has no levels."
         treatments *= n_levels
@@ -1124,7 +1190,7 @@ def list_variables(session_id: str, node_path: str) -> VariableList:
         info = engine.inspect_params_by_path(sess.model, node_path)
     except Exception as e:
         return VariableList(ok=False, node_path=node_path,
-                            error=f"could not inspect '{node_path}': {type(e).__name__}: {e}"[:200])
+                            error=f"could not inspect '{node_path}': {type(e).__name__}: {e}"[:400])
     params = info.get("Parameters", info) if isinstance(info, dict) else {}
     names = sorted(k for k in params if k not in _NODE_NOISE)
     last = node_path.rstrip(".").split(".")[-1]
@@ -1135,7 +1201,8 @@ def list_variables(session_id: str, node_path: str) -> VariableList:
         notes.insert(0, f"{len(names)} member(s) under '{last}'. Add one to a report via "
                         f'add_output, e.g. "{example} as {names[0].lower()}".')
     return VariableList(ok=bool(names), node_path=node_path, variables=names,
-                        example=example, notes=notes)
+                        example=example, notes=notes,
+                        error=None if names else f"no reportable members found under '{node_path}'.")
 
 
 def run_points(
