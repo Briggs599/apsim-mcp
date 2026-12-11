@@ -333,8 +333,8 @@ Sites: {pts_json}
 
 1. Call `list_models(filter="{crop}")` and pick the base {crop} example. If there is none, stop
    and tell me which crops are available.
-2. Open it with `open_model` and check its report with `inspect(session_id)`. `run_points` needs
-   a column named `Yield` in the report it reads.
+2. Open it with `open_model` and check its report with `inspect(session_id)`. `run_points` reads
+   one column by name, and this plan uses `Yield`.
    - If `Yield` is there, note its expression and unit, then `close_model`.
    - If not, add one, e.g. `add_output(session_id, ["[{crop}].Grain.Total.Wt*10 as Yield"])`
      (kg/ha), save it with `save_model(session_id, <path>.apsimx)`, and use that file below with
@@ -348,12 +348,13 @@ Sites: {pts_json}
    {minutes} minute(s): each site downloads weather and runs on its own.
 6. Check every site: `ok` and `n_rows` (seasons with a harvest). List failed sites
    with their error. Do not drop them silently.
-7. Answer with a table: site, lat, lon, mean yield and seasons. Rank the sites. If I want a map, draw it from this table.
+7. Answer with a table: site, lat, lon, mean yield and seasons. Rank the sites. If I want a
+   map, draw it from this table. `run_points` returns one number per site, so there is no
+   spread per site. Say so. If I want the spread at one site, run that site with `run_model`.
 8. Add these caveats: each site is a separate point run on NASA POWER weather (a coarse grid,
-   weakest on rainfall), so compare sites relative to each other rather than reading the
-   numbers as expected paddock yields. Every site uses the example's soil. Management is the
-   example's at every site, which may not
-   suit all of them (sowing window, cultivar).
+   weakest on rainfall), so compare sites with each other rather than reading the numbers as
+   expected paddock yields. Every site uses the example's soil and the example's management
+   (sowing window, cultivar), which may not suit all of them.
 
 {_reporting()}"""
 
