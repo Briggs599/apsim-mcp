@@ -834,6 +834,9 @@ def build_server() -> FastMCP:
             raise ResourceError(log["error"])
         return log
 
+    from .prompts import register_prompts  # step-by-step study plans (MCP prompts)
+    register_prompts(mcp)
+
     return mcp
 
 
