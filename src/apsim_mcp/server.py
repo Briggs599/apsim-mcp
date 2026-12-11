@@ -119,6 +119,18 @@ _PLOT_SCHEMA = {
     },
     "required": ["ok", "session_id", "kind", "table"],
 }
+_STATIONS_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "ok": {"type": "boolean"},
+        "stations": {"type": "array", "items": {"type": "object"},
+                     "description": "[{id, name, lat, lon, state, elevation_m, distance_km?}]"},
+        "n_found": {"type": "integer"},
+        "notes": {"type": "array", "items": {"type": "string"}},
+        "error": {"type": "string"},
+    },
+    "required": ["ok", "stations"],
+}
 _CLOSE_SCHEMA = {
     "type": "object",
     "properties": {
@@ -563,7 +575,8 @@ def build_server() -> FastMCP:
         session_id: str, mode: Literal["point", "met_file"] = "point",
         lat: Optional[float] = None, lon: Optional[float] = None,
         start: Optional[int] = None, end: Optional[int] = None,
-        met_path: Optional[str] = None,
+        met_path: Optional[str] = None, source: Literal["nasa", "silo"] = "nasa",
+        station: Union[str, int, None] = None,
     ) -> EditResult:
         """Attach weather to the loaded model: daily NASA POWER data for a point, or your own
         .met file. For a point, give both start and end years (every Clock is then set to
@@ -571,17 +584,47 @@ def build_server() -> FastMCP:
         Clock is left alone). NASA POWER daily data starts in 1981, so a Clock that starts
         earlier needs explicit years. The download goes to the session's scratch folder.
 
+        For Australian sites use source='silo': SILO is the Queensland Government's climate
+        record (daily from 1889, about 5 km grid) and the usual choice for Australian APSIM
+        work. With lat/lon it uses the grid cell; with station (a BoM number, e.g. 41023 for
+        Dalby) it uses that station's record. With no years it takes the last 30 complete
+        years, and every Clock is set to the dates in the file. Needs SILO_EMAIL set on the
+        server.
+
         Args:
             session_id: The id from open_model.
-            mode: 'point' to download NASA POWER data, 'met_file' to use a .met file.
+            mode: 'point' to download data for a place, 'met_file' to use a .met file.
             lat: Latitude for mode='point'.
             lon: Longitude for mode='point'.
-            start: First year, 1981 or later. Give start and end, or neither.
+            start: First year. For NASA POWER, 1981 or later. Give start and end, or neither.
             end: Last year.
             met_path: Path to a .met file for mode='met_file'.
+            source: 'nasa' (NASA POWER, worldwide) or 'silo' (SILO, Australia only).
+            station: A SILO station number, e.g. 41023. Implies source='silo'. Find one with
+                find_weather_stations.
         """
         return primitives.set_weather(
-            session_id, mode=mode, lat=lat, lon=lon, start=start, end=end, met_path=met_path)
+            session_id, mode=mode, lat=lat, lon=lon, start=start, end=end, met_path=met_path,
+            source=source, station=station)
+
+    @mcp.tool(title="Find weather stations", annotations=READ_NET,
+              output_schema=_STATIONS_SCHEMA)
+    def find_weather_stations(
+        query: Optional[str] = None, lat: Optional[float] = None,
+        lon: Optional[float] = None, limit: int = 10,
+    ) -> dict:
+        """Find Australian weather stations in SILO (Bureau of Meteorology sites). Pass a
+        station's id to set_weather(station=...). No SILO_EMAIL needed.
+
+        Args:
+            query: A name to search, e.g. 'Dalby' (SILO uses up to 10 characters), or a
+                station number, which lists stations within 50 km of it.
+            lat: Latitude. With lon alone, lists the nearest stations with distance_km;
+                with query, sorts the matches by distance.
+            lon: Longitude.
+            limit: How many stations to return (1-100).
+        """
+        return primitives.find_weather_stations(query=query, lat=lat, lon=lon, limit=limit)
 
     @mcp.tool(title="Attach soil", annotations=FETCH)
     def set_soil(session_id: str, lat: float, lon: float) -> EditResult:
@@ -699,10 +742,12 @@ def build_server() -> FastMCP:
         source_type: Literal["example", "path"] = "example",
         start: Optional[int] = None, end: Optional[int] = None,
         with_soil: bool = True, report_name: Optional[str] = None,
+        weather_source: Literal["nasa", "silo"] = "nasa",
     ) -> PointsResult:
         """Run one base model at many sites and return one number per site, ready to map.
-        Each site gets a fresh copy of the model, NASA POWER weather for start-end (both or
-        neither; neither means the base model's Clock years) and, if with_soil, a SoilGrids
+        Each site gets a fresh copy of the model, NASA POWER (or SILO) weather for start-end
+        (both or neither; neither means the base model's Clock years for NASA POWER, the
+        last 30 complete years for SILO) and, if with_soil, a SoilGrids
         soil for that site. soil_ok and soil_error say when a site fell back to the base
         soil. A site that fails gets ok=false and does not stop the others.
         APSIM is a point model, so this is many separate runs. Expect 10-30 s per site;
@@ -718,11 +763,13 @@ def build_server() -> FastMCP:
             end: Last weather year.
             with_soil: Fetch SoilGrids soil for each site (default true).
             report_name: The report table to read. Default: the first table.
+            weather_source: 'nasa' (NASA POWER) or 'silo' (SILO grid, Australian sites
+                only; needs SILO_EMAIL on the server).
         """
         return primitives.run_points(
             source, points, variable=variable, agg=agg, source_type=source_type,
             start=start, end=end, with_soil=with_soil, report_name=report_name,
-            on_progress=_progress(ctx),
+            on_progress=_progress(ctx), weather_source=weather_source,
         )
 
     # --- resources (read-only) -----------------------------------------------------------

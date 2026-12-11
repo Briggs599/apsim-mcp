@@ -88,6 +88,7 @@ EXPECTED_HINTS = {
     "compare_runs": (True, None, None, False),
     "n_response": (True, None, None, False),
     "set_initial_conditions": (False, False, False, False),
+    "find_weather_stations": (True, None, None, True),
     "set_weather": (False, False, True, True),
     "set_soil": (False, False, True, True),
     "save_model": (False, True, True, False),
