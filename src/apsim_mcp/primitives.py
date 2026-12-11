@@ -613,6 +613,22 @@ def _page_from_frame(
     )
 
 
+@_session_locked
+def export_output(
+    session_id: str, path: str, table: str = "Report", select: Optional[list[str]] = None,
+    overwrite: bool = False,
+) -> OutputPage:
+    """Write every row of a result table (or the selected columns) to a .csv file. Refuses to
+    replace an existing file unless ``overwrite`` is True. Uses read_output's to_file path."""
+    import os
+
+    target = os.path.abspath(os.path.expanduser(path))
+    if not overwrite and os.path.exists(target):
+        return OutputPage(ok=False, table=table, mode="file",
+                          error=f"{target} already exists; pass overwrite=True to replace it.")
+    return read_output(session_id, table=table, select=select, to_file=path)
+
+
 def edit_log(session_id: str) -> dict[str, Any]:
     """The session's source model and every edit applied so far (the provenance log)."""
     sess, err = _get_session(session_id)

@@ -45,6 +45,7 @@ Usual workflow:
 3. Change the model with edit, set_weather, set_soil and add_output.
 4. run_model (pass factors for a factorial). It returns only a list of result tables.
 5. read_output, starting with mode='summary'. Use mode='aggregate' with group_by to compare treatments.
+   export_output writes a whole table to a .csv file.
 6. save_model to keep the configured model, and close_model when you are done.
 
 Pitfalls:
@@ -124,6 +125,9 @@ FETCH = ToolAnnotations(read_only_hint=False, destructive_hint=False,
 # Runs the model and replaces the session's previous results.
 RUN = ToolAnnotations(read_only_hint=False, destructive_hint=False,
                       idempotent_hint=True, open_world_hint=False)
+# Writes a new file. Refuses to replace an existing one unless asked (overwrite=True).
+EXPORT = ToolAnnotations(read_only_hint=False, destructive_hint=False,
+                         idempotent_hint=False, open_world_hint=False)
 # Overwrites a file on disk or throws away session state.
 DESTRUCTIVE = ToolAnnotations(read_only_hint=False, destructive_hint=True,
                               idempotent_hint=True, open_world_hint=False)
@@ -346,16 +350,17 @@ def build_server() -> FastMCP:
         return primitives.run_model(
             session_id, factors=factors, permutation=permutation, on_progress=_progress(ctx))
 
-    @mcp.tool(title="Read results", annotations=DESTRUCTIVE)
+    @mcp.tool(title="Read results", annotations=READ)
     def read_output(
         session_id: str, table: str = "Report", select: Optional[list[str]] = None,
         mode: Literal["summary", "rows", "timeseries", "aggregate"] = "summary",
         group_by: Optional[list[str]] = None, agg: Optional[dict[str, str]] = None,
         resample: Literal["none", "daily", "monthly", "yearly", "seasonal"] = "none",
-        limit: int = 200, offset: int = 0, to_file: Optional[str] = None,
+        limit: int = 200, offset: int = 0,
     ) -> OutputPage:
         """Read results from the last run. Start with the summary. The reply always says
-        what was left out (columns, rows).
+        what was left out (columns, rows). To save a whole table to a file, use
+        export_output.
 
         Args:
             session_id: The id from open_model.
@@ -369,13 +374,30 @@ def build_server() -> FastMCP:
             resample: Period for timeseries mode.
             limit: Rows per page (max 1000).
             offset: First row of the page.
-            to_file: A .csv path. Writes every row of the selected columns there instead of
-                returning them, and overwrites an existing file.
         """
         return primitives.read_output(
             session_id, table=table, select=select, mode=mode, group_by=group_by, agg=agg,
-            resample=resample, limit=limit, offset=offset, to_file=to_file,
+            resample=resample, limit=limit, offset=offset,
         )
+
+    @mcp.tool(title="Export results to CSV", annotations=EXPORT)
+    def export_output(
+        session_id: str, path: str, table: str = "Report", select: Optional[list[str]] = None,
+        overwrite: bool = False,
+    ) -> OutputPage:
+        """Write every row of a result table to a .csv file, for results too big to read
+        inline. Will not replace an existing file unless overwrite is true. If
+        APSIM_MCP_UPLOAD_DIR is set, the path must be inside it.
+
+        Args:
+            session_id: The id from open_model.
+            path: Where to write the .csv file.
+            table: A table name from run_model's result.
+            select: Columns to write. Default: all.
+            overwrite: Replace the file if it already exists.
+        """
+        return primitives.export_output(
+            session_id, path, table=table, select=select, overwrite=overwrite)
 
     @mcp.tool(title="Attach weather", annotations=FETCH)
     def set_weather(
