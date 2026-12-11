@@ -4,6 +4,10 @@ All notable changes to apsim-mcp are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+When you cut a release, replace "Unreleased" in the version heading with the release date
+(YYYY-MM-DD), then push a `v<version>` tag. The release workflow copies that section into the
+GitHub release notes.
+
 ## [0.1.0] - Unreleased
 
 ### Added
@@ -19,14 +23,33 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   fails the job.
 - `apsim-mcp-doctor` has an "APSIM examples" row and exits with code 1 when the engine is not
   ready.
+- PyPI release workflow (`.github/workflows/release.yml`). Pushing a `v*` tag runs the tests,
+  builds the sdist and wheel, publishes to PyPI with Trusted Publishing, creates a GitHub release
+  with these notes and the Claude Desktop bundle, and publishes `server.json` to the MCP Registry.
+- `server.json` for the MCP Registry as `io.github.Briggs599/apsim-mcp`, with the PyPI package and
+  its environment variables.
+- `manifest.json` and `.mcpbignore` for a Claude Desktop extension (MCPB, `uv` server type). It
+  asks for the APSIM bin folder, a working folder and a models folder in Claude Desktop's settings.
+- `glama.json` so the Glama directory knows who maintains the server.
+- A test that keeps the version in `server.json`, `manifest.json` and the plugin manifest in step
+  with the package version.
 
 ### Changed
 
-- Python 3.11 or newer is required. fastmcp 4 and pythonnet 3.2 need it.
 - The `dev` extra now includes ruff, pytest-cov and pandas, so the DataFrame tests run.
 - Finding APSIM: a folder counts only if it holds `Models.dll`, the newest install wins by
   version number (2026.10 beats 2026.7), and the Linux .deb, macOS app, Docker image and
   Windows per-user layouts are found. The Examples folder beside `bin` is checked first, which
   needs no .NET.
+- Version 0.1.0. The version now lives only in `src/apsim_mcp/__init__.py`; `pyproject.toml`
+  reads it from there.
+- Python 3.11 to 3.14 is supported (`requires-python = ">=3.11,<3.15"`). Python 3.10 is dropped:
+  it reached end of life in October 2026, and fastmcp 4 and pythonnet 3.2 need 3.11.
+- Package metadata: SPDX licence expression, author, classifiers, keywords, and Homepage, Issues
+  and Changelog links.
+- The Claude Code plugin now installs the engine extra as well as the server extra, so it can run
+  models when APSIM is installed. Plugin and marketplace manifests updated to the current schema.
+- Dockerfile: multi-stage build with uv on `python:3.13-slim`, runs as a non-root user, adds OCI
+  labels. It still installs the server only, for MCP directories that list the tools.
 
 [0.1.0]: https://github.com/Briggs599/apsim-mcp/releases/tag/v0.1.0

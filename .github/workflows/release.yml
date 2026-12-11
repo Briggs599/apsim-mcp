@@ -1,0 +1,167 @@
+# Release apsim-mcp when a version tag is pushed, e.g. `git tag v0.1.0 && git push origin v0.1.0`.
+#
+# One-time setup on GitHub and PyPI:
+# 1. On PyPI, add a trusted publisher for project "apsim-mcp": owner Briggs599, repository
+#    apsim-mcp, workflow release.yml, environment pypi. (For the first release, add it as a
+#    "pending publisher".) No API token is needed.
+# 2. In the GitHub repo settings, create an environment named "pypi". Restricting it to tags
+#    matching v* is a good idea.
+# The MCP Registry step signs in with this workflow's GitHub OIDC token, so it needs no secret.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Test and build
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Check the tag matches the package version
+        id: version
+        run: |
+          version="$(PYTHONPATH=src python3 -c 'import apsim_mcp; print(apsim_mcp.__version__)')"
+          if [ "v${version}" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match package version ${version}"
+            exit 1
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+      # The pure tests need no APSIM engine. They also check that server.json, manifest.json
+      # and the plugin manifest carry the same version as the package.
+      - name: Run tests
+        run: uv run --python 3.13 --extra serve --extra dev python -m pytest -q
+
+      - name: Build sdist and wheel
+        run: uv build
+
+      - name: Check the package metadata
+        run: uvx twine check --strict dist/*
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "lts/*"
+
+      - name: Build the Claude Desktop bundle
+        run: |
+          npx -y @anthropic-ai/mcpb@2.1.2 validate manifest.json
+          npx -y @anthropic-ai/mcpb@2.1.2 pack . "bundle/apsim-mcp-${{ steps.version.outputs.version }}.mcpb"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bundle
+          path: bundle/
+
+  pypi:
+    name: Publish to PyPI
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/apsim-mcp/${{ needs.build.outputs.version }}/
+    permissions:
+      id-token: write # Trusted Publishing
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  github-release:
+    name: GitHub release
+    needs: [build, pypi]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - uses: actions/download-artifact@v8
+        with:
+          name: bundle
+          path: bundle/
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          # Release notes: the CHANGELOG section for this version, without its heading.
+          awk -v v="$VERSION" '
+            $0 ~ "^## \\[" v "\\]" { on = 1; next }
+            on && /^## \[/ { exit }
+            on && /^\[[^]]+\]: / { exit }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          if [ -s notes.md ] && grep -q '[^[:space:]]' notes.md; then
+            notes=(--notes-file notes.md)
+          else
+            notes=(--generate-notes)
+          fi
+          prerelease=()
+          case "$VERSION" in *a*|*b*|*rc*|*dev*) prerelease=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* bundle/*.mcpb \
+            --title "apsim-mcp $VERSION" "${notes[@]}" "${prerelease[@]}" --verify-tag
+
+  mcp-registry:
+    name: Publish to the MCP Registry
+    needs: [build, pypi]
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write # GitHub OIDC sign-in to the registry
+      contents: read
+    env:
+      MCP_PUBLISHER_VERSION: v1.8.26
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # The registry checks the PyPI page for the mcp-name marker, so wait until PyPI serves it.
+      - name: Wait for the PyPI release
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS "https://pypi.org/pypi/apsim-mcp/${VERSION}/json" > /dev/null; then exit 0; fi
+            sleep 10
+          done
+          echo "::error::apsim-mcp ${VERSION} did not appear on PyPI"
+          exit 1
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Download and verify mcp-publisher
+        run: |
+          set -euo pipefail
+          archive="mcp-publisher_linux_amd64.tar.gz"
+          base_url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl --fail --location --silent --show-error --output "$archive" "$base_url/$archive"
+          curl --fail --location --silent --show-error --output "$archive.sigstore.json" "$base_url/$archive.sigstore.json"
+          cosign verify-blob \
+            --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "$archive"
+          tar xzf "$archive" mcp-publisher
+          rm -f "$archive" "$archive.sigstore.json"
+
+      - name: Publish server.json
+        run: |
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish
