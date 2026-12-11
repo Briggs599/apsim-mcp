@@ -198,14 +198,40 @@ def test_read_output_list_and_dict_args_as_json_strings(reg, monkeypatch):
     assert [row["Yield"] for row in r.structured_content["rows"]] == [1.5, 4.0]
 
 
+def test_select_and_group_by_take_a_plain_string(reg, monkeypatch):
+    pd = pytest.importorskip("pandas")
+    frame = pd.DataFrame({"N": [0, 0, 80, 80], "Yield": [1.0, 2.0, 3.0, 5.0]})
+    _wire(monkeypatch, results_frame=lambda m, report_name=None: frame,
+          run_model=lambda m: frame)
+
+    async def go():
+        async with Client(build_server()) as c:
+            sid = (await c.call_tool("open_model", {"source": "Maize"})).structured_content["session_id"]
+            await c.call_tool("run_model", {"session_id": sid})
+            rows = await c.call_tool("read_output", {
+                "session_id": sid, "mode": "rows", "select": "Yield"}, raise_on_error=False)
+            agg = await c.call_tool("read_output", {
+                "session_id": sid, "mode": "aggregate", "group_by": "N",
+                "agg": {"Yield": "mean"}}, raise_on_error=False)
+            return rows, agg
+
+    rows, agg = run(go())
+    assert rows.is_error is False, rows.content
+    assert [c["name"] for c in rows.structured_content["columns"]] == ["Yield"]
+    assert agg.is_error is False, agg.content
+    assert [row["Yield"] for row in agg.structured_content["rows"]] == [1.5, 4.0]
+
+
 def test_add_output_takes_a_plain_expression_or_a_json_list(reg, monkeypatch):
     seen = []
     _wire(monkeypatch, add_report_vars=lambda m, v, report_name="Report", events=None:
           seen.append((list(v), events)))
     run(_open_and("add_output", {"variables": "[Clock].Today", "events": '["[Clock].EndOfDay"]'}))
     run(_open_and("add_output", {"variables": '["[Wheat].Leaf.LAI", "[Clock].Today"]'}))
+    run(_open_and("add_output", {"variables": "[Clock].Today", "events": "[Clock].EndOfDay"}))
     assert seen == [(["[Clock].Today"], ["[Clock].EndOfDay"]),
-                    (["[Wheat].Leaf.LAI", "[Clock].Today"], None)]
+                    (["[Wheat].Leaf.LAI", "[Clock].Today"], None),
+                    (["[Clock].Today"], ["[Clock].EndOfDay"])]
 
 
 def test_edit_changes_as_json_string(reg, monkeypatch):

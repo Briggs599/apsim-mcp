@@ -133,6 +133,12 @@ DESTRUCTIVE = ToolAnnotations(read_only_hint=False, destructive_hint=True,
                               idempotent_hint=True, open_world_hint=False)
 
 
+def _as_list(v: Union[list[str], str, None]) -> Optional[list[str]]:
+    """A column or event list may come as one plain string, e.g. select="Yield". Wrap it, so
+    it is never read one character at a time."""
+    return [v] if isinstance(v, str) else v
+
+
 def _coerce_json(v: Any) -> Any:
     """Some MCP clients send list and dict arguments as JSON strings (seen for factors,
     select, group_by, agg, events). Parse a string back into JSON. Non-strings pass through,
@@ -311,7 +317,7 @@ def build_server() -> FastMCP:
     @mcp.tool(title="Add report outputs", annotations=CHANGE)
     def add_output(
         session_id: str, variables: Union[list[str], str], report_name: str = "Report",
-        events: Optional[list[str]] = None,
+        events: Union[list[str], str, None] = None,
     ) -> EditResult:
         """Add variables to a report so the next run outputs them. Any APSIM reporting
         expression works, e.g. '[Soil].SoilWater.Drainage as drainage'. A per-layer soil
@@ -324,7 +330,7 @@ def build_server() -> FastMCP:
             events: When the report writes a row, e.g. ["[Clock].EndOfDay"] for a daily
                 time series instead of one row per harvest.
         """
-        return primitives.add_output(session_id, variables, report_name, events)
+        return primitives.add_output(session_id, variables, report_name, _as_list(events))
 
     @mcp.tool(title="Run the model", annotations=RUN)
     def run_model(
@@ -352,9 +358,9 @@ def build_server() -> FastMCP:
 
     @mcp.tool(title="Read results", annotations=READ)
     def read_output(
-        session_id: str, table: str = "Report", select: Optional[list[str]] = None,
+        session_id: str, table: str = "Report", select: Union[list[str], str, None] = None,
         mode: Literal["summary", "rows", "timeseries", "aggregate"] = "summary",
-        group_by: Optional[list[str]] = None, agg: Optional[dict[str, str]] = None,
+        group_by: Union[list[str], str, None] = None, agg: Optional[dict[str, str]] = None,
         resample: Literal["none", "daily", "monthly", "yearly", "seasonal"] = "none",
         limit: int = 200, offset: int = 0,
     ) -> OutputPage:
@@ -365,25 +371,26 @@ def build_server() -> FastMCP:
         Args:
             session_id: The id from open_model.
             table: A table name from run_model's result.
-            select: Columns to return. Default: all.
+            select: Columns to return, e.g. ["Yield", "N"] or "Yield". Default: all.
             mode: 'summary' (stats per column over all rows), 'rows' (raw rows, paged),
                 'timeseries' (rows resampled by the date column) or 'aggregate'
                 (group_by plus agg).
-            group_by: Columns to group by in aggregate mode, e.g. ["N"].
+            group_by: Columns to group by in aggregate mode, e.g. ["N"] or "N".
             agg: Column to function in aggregate mode, e.g. {"Yield": "mean"}.
             resample: Period for timeseries mode.
             limit: Rows per page (max 1000).
             offset: First row of the page.
         """
         return primitives.read_output(
-            session_id, table=table, select=select, mode=mode, group_by=group_by, agg=agg,
+            session_id, table=table, select=_as_list(select), mode=mode,
+            group_by=_as_list(group_by), agg=agg,
             resample=resample, limit=limit, offset=offset,
         )
 
     @mcp.tool(title="Export results to CSV", annotations=EXPORT)
     def export_output(
-        session_id: str, path: str, table: str = "Report", select: Optional[list[str]] = None,
-        overwrite: bool = False,
+        session_id: str, path: str, table: str = "Report",
+        select: Union[list[str], str, None] = None, overwrite: bool = False,
     ) -> OutputPage:
         """Write every row of a result table to a .csv file, for results too big to read
         inline. Will not replace an existing file unless overwrite is true. If
@@ -393,11 +400,11 @@ def build_server() -> FastMCP:
             session_id: The id from open_model.
             path: Where to write the .csv file.
             table: A table name from run_model's result.
-            select: Columns to write. Default: all.
+            select: Columns to write, as a list or one name. Default: all.
             overwrite: Replace the file if it already exists.
         """
         return primitives.export_output(
-            session_id, path, table=table, select=select, overwrite=overwrite)
+            session_id, path, table=table, select=_as_list(select), overwrite=overwrite)
 
     @mcp.tool(title="Attach weather", annotations=FETCH)
     def set_weather(
