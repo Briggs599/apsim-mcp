@@ -27,7 +27,7 @@ import re
 from collections.abc import Callable
 from typing import Any, Optional, TypeVar
 
-from . import engine, frames, summary
+from . import engine, frames, history, summary
 from .errors import format_error, is_timeout
 from .models import (
     EditResult,
@@ -738,6 +738,7 @@ def run_model(
         sess.n_runs += 1
         run_id = f"{sess.id}-run{sess.n_runs}"
         sess.last_run_id = run_id
+        history.record_run(sess, run_id, applied, sess.results_model or sess.model, frame)
     tables = _table_manifest(sess.results_model or sess.model, frame)
     if applied:
         engine.report_progress(on_progress, 3, 3, "factorial done")
@@ -864,6 +865,7 @@ def read_output(
     offset: int = 0,
     round_to: int = 4,
     to_file: Optional[str] = None,
+    run_id: Optional[str] = None,
 ) -> OutputPage:
     """Read results from the last run — summarise-by-default + opt-in detail, bounded and
     honest about anything elided. In 'summary' and 'timeseries' modes ``group_by`` splits
@@ -874,7 +876,8 @@ def read_output(
     stats, the default), 'rows' (raw rows, paginated), 'timeseries' (resampled by a date column),
     'aggregate' (group_by + agg). ``select`` chooses columns; None returns all. ``to_file``
     (a .csv path) writes the full selected columns to disk instead — for results too big
-    to return, without flooding the context window."""
+    to return, without flooding the context window. ``run_id`` reads an older stored run
+    (see list_runs); the default is the latest run."""
     sess, err = _get_session(session_id)
     if err:
         return OutputPage(ok=False, table=table, mode=mode, error=err)
@@ -885,8 +888,19 @@ def read_output(
     if sess.last_run_id is None:
         return OutputPage(ok=False, table=table, mode=mode,
                           error="no results yet — call run_model first.")
+    old_run, latest_id = None, sess.last_run_id
+    if run_id is not None:
+        old_run, rerr = history.resolve_run(sess, run_id)
+        if rerr:
+            return OutputPage(ok=False, table=table, mode=mode, error=rerr)
+        if history.is_latest(sess, old_run):
+            old_run = None
     try:
-        frame = engine.results_frame(sess.results_model or sess.model, table)
+        if old_run is not None:
+            frame = history.load_table(sess, old_run, table)
+            sess = history.RunView(sess, old_run)  # provenance describes that run
+        else:
+            frame = engine.results_frame(sess.results_model or sess.model, table)
     except Exception as e:
         return OutputPage(ok=False, table=table, mode=mode,
                           error=f"could not read table '{table}' ({type(e).__name__}: {e}).")
@@ -909,6 +923,8 @@ def read_output(
     notes: list[str] = tidy_notes + _edits_since_run_note(sess)
     if missing:
         notes.append(f"requested columns not in the table (ignored): {missing}")
+    if old_run is not None:
+        notes.append(f"read from stored run {old_run.run_id}, not the latest ({latest_id}).")
 
     # --- export: write the full selected columns (ALL rows) to CSV, bypassing the row cap ---
     if to_file:
@@ -1069,6 +1085,7 @@ def plot_output(
     title: Optional[str] = None,
     to_file: Optional[str] = None,
     overwrite: bool = False,
+    run_id: Optional[str] = None,
 ):
     """Draw a chart of a results table from the last run and return it as PNG bytes.
 
@@ -1079,7 +1096,7 @@ def plot_output(
     ``to_file`` (a .png or .svg path) also saves the chart, under the same write rules as
     export_output: inside APSIM_MCP_UPLOAD_DIR when it is set, and never over an existing
     file unless ``overwrite`` is True. The table is read the same way as read_output, so
-    factorial results work."""
+    factorial results work. ``run_id`` plots an older stored run (see list_runs)."""
     from . import plotting
     from .models import PlotResult
 
@@ -1096,6 +1113,13 @@ def plot_output(
         return fail(err)
     if sess.last_run_id is None:
         return fail("no results yet. Call run_model first.")
+    old_run = None
+    if run_id is not None:
+        old_run, rerr = history.resolve_run(sess, run_id)
+        if rerr:
+            return fail(rerr)
+        if history.is_latest(sess, old_run):
+            old_run = None
 
     fmt = None
     resolved = None
@@ -1113,7 +1137,10 @@ def plot_output(
             return fail(f"{resolved} already exists; pass overwrite=True to replace it.")
 
     try:
-        frame = engine.results_frame(sess.results_model or sess.model, table)
+        if old_run is not None:
+            frame = history.load_table(sess, old_run, table)
+        else:
+            frame = engine.results_frame(sess.results_model or sess.model, table)
     except Exception as e:
         return fail(f"could not read table '{table}': {format_error(e, limit=800)}")
     if frame is None or not hasattr(frame, "columns"):
@@ -1129,6 +1156,8 @@ def plot_output(
         return fail(f"plot failed ({type(e).__name__}: {e}).")
 
     notes = list(chart.notes)
+    if old_run is not None:
+        notes.append(f"plotted stored run {old_run.run_id}, not the latest ({sess.last_run_id}).")
     if resolved:
         try:
             with open(resolved, "wb") as fh:
@@ -1151,6 +1180,49 @@ def close_model(session_id: str) -> dict[str, Any]:
         "note": "session closed and scratch cleaned" if closed
         else "no such session (already closed or expired)",
     }
+
+
+# ---------------------------------------------------------------------------
+# run history (logic in history.py)
+# ---------------------------------------------------------------------------
+@_session_locked
+def list_runs(session_id: str) -> history.RunList:
+    """List the runs stored for a session, oldest first: run id, time, factors, tables with
+    row counts, and the edits made since the previous run. A session keeps the last 20 runs
+    (APSIM_MCP_MAX_RUNS); older ones are deleted."""
+    sess, err = _get_session(session_id)
+    if err:
+        return history.RunList(ok=False, session_id=session_id, error=err)
+    return history.list_runs(sess)
+
+
+@_session_locked
+def compare_runs(
+    session_id: str, run_a: str, run_b: str, variable: str, table: str = "Report",
+    by: Optional[list[str]] = None, agg: str = "mean",
+) -> history.Comparison:
+    """Compare one output variable between two stored runs, for example a baseline and a
+    later sowing date. Rows are grouped by ``by`` and reduced with ``agg`` in each run, then
+    matched. Each row gives a, b, diff (b - a) and pct_change; ``stats`` gives the mean
+    difference and how many groups went up or down. With ``by`` omitted, rows are matched
+    on the factor columns both runs share plus a year (from a year column or a date such as
+    Clock.Today). Run ids can be full ('S1-run2'), short ('run2' or '2'), 'latest' or
+    'previous'."""
+    sess, err = _get_session(session_id)
+    if err:
+        return history.Comparison(ok=False, session_id=session_id, run_a=run_a, run_b=run_b,
+                                  table=table, variable=variable, agg=agg, error=err)
+    rec_a, ea = history.resolve_run(sess, run_a)
+    rec_b, eb = history.resolve_run(sess, run_b)
+    if ea or eb:
+        return history.Comparison(ok=False, session_id=session_id, run_a=run_a, run_b=run_b,
+                                  table=table, variable=variable, agg=agg, error=ea or eb)
+    try:
+        return history.compare(sess, rec_a, rec_b, variable, table=table, by=by, agg=agg)
+    except Exception as e:
+        return history.Comparison(ok=False, session_id=session_id, run_a=rec_a.run_id,
+                                  run_b=rec_b.run_id, table=table, variable=variable, agg=agg,
+                                  error=f"compare failed: {format_error(e, limit=800)}")
 
 
 # ---------------------------------------------------------------------------

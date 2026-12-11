@@ -26,6 +26,7 @@ from pydantic import Field, TypeAdapter
 from typing_extensions import TypedDict
 
 from apsim_mcp import __version__, engine, primitives
+from apsim_mcp.history import Comparison, RunList
 from apsim_mcp.models import (
     EditResult,
     ExampleList,
@@ -422,7 +423,7 @@ def build_server() -> FastMCP:
         group_by: Union[list[str], str, None] = None,
         agg: Union[dict[str, str], str, None] = None,
         resample: Literal["none", "daily", "monthly", "yearly", "seasonal"] = "none",
-        limit: int = 200, offset: int = 0,
+        limit: int = 200, offset: int = 0, run_id: Optional[str] = None,
     ) -> OutputPage:
         """Read results from the last run. Start with the summary. The reply always says
         what was left out (columns, rows). To save a whole table to a file, use
@@ -444,11 +445,13 @@ def build_server() -> FastMCP:
             resample: Period for timeseries mode.
             limit: Rows per page (max 1000).
             offset: First row of the page.
+            run_id: Read an older run of this session (see list_runs), e.g. 'run1' or
+                'previous'. Default: the latest run.
         """
         return primitives.read_output(
             session_id, table=table, select=_as_list(select), mode=mode,
             group_by=_as_list(group_by), agg=agg,
-            resample=resample, limit=limit, offset=offset,
+            resample=resample, limit=limit, offset=offset, run_id=run_id,
         )
 
     @mcp.tool(title="Plot results", annotations=EXPORT, output_schema=_PLOT_SCHEMA)
@@ -456,7 +459,7 @@ def build_server() -> FastMCP:
         session_id: str, kind: Literal["line", "box", "scatter", "bar", "cdf"], y: str,
         x: Optional[str] = None, group_by: Union[list[str], str, None] = None,
         table: str = "Report", title: Optional[str] = None, to_file: Optional[str] = None,
-        overwrite: bool = False,
+        overwrite: bool = False, run_id: Optional[str] = None,
     ) -> ToolResult:
         """Draw a chart of results from the last run and show it in the chat as an image.
         Use this instead of writing chart code or SVG by hand. Returns the PNG and a short
@@ -484,16 +487,55 @@ def build_server() -> FastMCP:
             to_file: Also save the chart to this .png or .svg path. If
                 APSIM_MCP_UPLOAD_DIR is set, the path must be inside it.
             overwrite: Replace to_file if it already exists.
+            run_id: Plot an older run of this session (see list_runs). Default: the latest.
         """
         res = primitives.plot_output(
             session_id, kind=kind, y=y, x=x, group_by=group_by, table=table, title=title,
-            to_file=to_file, overwrite=overwrite,
+            to_file=to_file, overwrite=overwrite, run_id=run_id,
         )
         content: list[Any] = [TextContent(type="text", text=res.summary_text())]
         if res.ok:
             content.append(ImageContent(type="image", mimeType="image/png",
                                         data=base64.b64encode(res.image).decode("ascii")))
         return ToolResult(content=content, structured_content=res.to_dict())
+
+    @mcp.tool(title="List stored runs", annotations=READ)
+    def list_runs(session_id: str) -> RunList:
+        """List the runs stored in this session, oldest first: run_id, time, factors, tables
+        with row counts, and the edits made since the previous run. Use the run ids with
+        read_output(run_id=...), plot_output(run_id=...) or compare_runs. A session keeps
+        its last 20 runs.
+
+        Args:
+            session_id: The id from open_model.
+        """
+        return primitives.list_runs(session_id)
+
+    @mcp.tool(title="Compare two runs", annotations=READ)
+    def compare_runs(
+        session_id: str, run_a: str, run_b: str, variable: str, table: str = "Report",
+        by: Union[list[str], str, None] = None,
+        agg: Literal["mean", "median", "sum", "min", "max", "first", "last"] = "mean",
+    ) -> Comparison:
+        """Compare one output variable between two runs of this session, e.g. a baseline and
+        a run with a later sowing date. Returns one row per group with a, b, diff (b - a) and
+        pct_change, plus stats (mean_a, mean_b, mean_diff, median_diff, n_b_greater,
+        n_b_less) and the edits that differ between the two runs. At most 100 rows; the
+        stats cover every matched group.
+
+        Args:
+            session_id: The id from open_model.
+            run_a: The baseline run: 'S1-run2', 'run2', '2', 'latest' or 'previous'.
+            run_b: The run to compare with run_a.
+            variable: The output column to compare, e.g. 'Yield'.
+            table: A table name from run_model's result.
+            by: Columns to match rows on, e.g. ["year"] or "N". Default: the factor columns
+                both runs share, plus the year (from a year column or a date such as
+                Clock.Today).
+            agg: How to reduce each group in each run before matching.
+        """
+        return primitives.compare_runs(
+            session_id, run_a, run_b, variable, table=table, by=_as_list(by), agg=agg)
 
     @mcp.tool(title="Export results to CSV", annotations=EXPORT)
     def export_output(
