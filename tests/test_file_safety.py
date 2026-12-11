@@ -226,3 +226,164 @@ def test_run_points_example_rejects_paths(monkeypatch):
 def test_open_model_example_name_still_loads(reg, monkeypatch):
     _wire(monkeypatch)
     assert primitives.open_model("Wheat", "example").ok
+
+
+# --- B2: relative weather file names survive the copy to scratch --------------
+@pytest.mark.parametrize("name, expected", [
+    ("Dalby.met", os.path.join("/models", "Dalby.met")),
+    ("../met/Dalby.met", os.path.join("/met", "Dalby.met")),
+    ("/abs/Dalby.met", "/abs/Dalby.met"),
+    (r"D:\met\Dalby.met", r"D:\met\Dalby.met"),
+    ("%root%/Examples/WeatherFiles/Dalby.met", "%root%/Examples/WeatherFiles/Dalby.met"),
+    ("", ""),
+    (None, None),
+])
+def test_absolutise_file_name(name, expected):
+    assert engine.absolutise_file_name(name, "/models") == expected
+
+
+def _apsimx(weather_file):
+    """A minimal .apsimx tree shaped like APSIM's own JSON."""
+    return {
+        "$type": "Models.Core.Simulations, Models", "Name": "Simulations",
+        "Children": [{
+            "$type": "Models.Core.Simulation, Models", "Name": "Simulation",
+            "Children": [
+                {"$type": "Models.Clock, Models", "Name": "Clock", "Children": []},
+                {"$type": "Models.Climate.Weather, Models", "Name": "Weather",
+                 "FileName": weather_file, "ConstantsFile": None, "Children": []},
+            ],
+        }],
+    }
+
+
+def test_prepare_source_file_absolutises_relative_weather(tmp_path):
+    import json
+
+    src_dir = tmp_path / "models"
+    src_dir.mkdir()
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    src = src_dir / "farm.apsimx"
+    src.write_text(json.dumps(_apsimx("Dalby.met")), encoding="utf-8-sig")  # BOM on purpose
+    out = engine._prepare_source_file(str(src), str(scratch))
+    assert os.path.dirname(out) == str(scratch)
+    weather = json.loads(open(out, encoding="utf-8").read())["Children"][0]["Children"][1]
+    assert weather["FileName"] == str(src_dir / "Dalby.met")
+    assert weather["ConstantsFile"] is None
+    assert json.loads(src.read_text(encoding="utf-8-sig"))["Children"][0]["Children"][1][
+        "FileName"] == "Dalby.met"  # the user's file is untouched
+
+
+def test_prepare_source_file_leaves_absolute_and_root_alone(tmp_path):
+    import json
+
+    for name in ("%root%/Examples/WeatherFiles/Dalby.met", str(tmp_path / "x.met")):
+        src = tmp_path / "m.apsimx"
+        src.write_text(json.dumps(_apsimx(name)))
+        assert engine._prepare_source_file(str(src), str(tmp_path)) == str(src)
+
+
+def test_prepare_source_file_passes_non_json_through(tmp_path):
+    src = tmp_path / "m.apsimx"
+    src.write_text("<xml/>")
+    assert engine._prepare_source_file(str(src), str(tmp_path)) == str(src)
+
+
+def _open_path(monkeypatch, path, **over):
+    _wire(monkeypatch, **over)
+    ms = primitives.open_model(str(path), "path")
+    assert ms.ok, ms.error
+    return ms.session_id
+
+
+def test_edit_weather_file_name_is_made_absolute(reg, launch, monkeypatch, tmp_path):
+    models = tmp_path / "models"
+    models.mkdir()
+    (models / "farm.apsimx").write_text("{}")
+    seen = {}
+    sid = _open_path(monkeypatch, models / "farm.apsimx",
+                     edit_by_path=lambda m, path, changes, replace=False: seen.update(changes))
+    er = primitives.edit(sid, ".Simulations.Simulation.Weather", {"FileName": "Emerald.met"})
+    assert er.ok, er.error
+    expected = os.path.realpath(models / "Emerald.met")
+    assert seen["FileName"] == expected
+    assert er.applied[0]["to"] == expected
+    assert reg.get(sid).edits[-1]["to"] == expected
+
+
+def test_edit_weather_file_name_for_example_uses_launch_folder(reg, launch, monkeypatch):
+    seen = {}
+    sid = _open(monkeypatch,
+                edit_by_path=lambda m, path, changes, replace=False: seen.update(changes))
+    er = primitives.edit(sid, ".Simulations.Simulation.Weather", {"weather_file": "x.met"})
+    assert er.ok, er.error
+    assert seen["weather_file"] == os.path.realpath(launch / "x.met")
+
+
+def test_edit_weather_file_name_outside_jail_rejected(reg, jail, monkeypatch, tmp_path):
+    def must_not_edit(*a, **k):
+        raise AssertionError("edit_by_path called for a file outside the jail")
+
+    sid = _open(monkeypatch, edit_by_path=must_not_edit)
+    er = primitives.edit(sid, ".Simulations.Simulation.Weather",
+                         {"FileName": str(tmp_path / "x.met")})
+    assert er.ok is False and "outside the allowed" in er.error
+
+
+def test_edit_non_file_properties_untouched(reg, launch, monkeypatch):
+    seen = {}
+    sid = _open(monkeypatch,
+                edit_by_path=lambda m, path, changes, replace=False: seen.update(changes))
+    assert primitives.edit(sid, ".Simulations.Simulation.Clock", {"Start": "1990-01-01"}).ok
+    assert seen == {"Start": "1990-01-01"}
+
+
+@pytest.fixture
+def fake_apsim(monkeypatch, tmp_path):
+    """Install a fake ``apsimNGpy.core.apsim`` whose ``ApsimModel`` records its inputs
+    (real signature: ``ApsimModel(model, out_path=AUTO_PATH, set_wd=None, **kwargs)``),
+    and point the engine at a temp workdir with no readiness checks."""
+    import types
+
+    calls: list[dict] = []
+
+    class ApsimModel:
+        raise_on_init: Exception | None = None
+
+        def __init__(self, model, out_path=None, set_wd=None, **kwargs):
+            calls.append({"model": model, "out_path": out_path})
+            if ApsimModel.raise_on_init is not None:
+                raise ApsimModel.raise_on_init
+            self.path = out_path
+
+    pkg = types.ModuleType("apsimNGpy")
+    core = types.ModuleType("apsimNGpy.core")
+    apsim = types.ModuleType("apsimNGpy.core.apsim")
+    apsim.ApsimModel = ApsimModel
+    pkg.core = core
+    core.apsim = apsim
+    monkeypatch.setitem(sys.modules, "apsimNGpy", pkg)
+    monkeypatch.setitem(sys.modules, "apsimNGpy.core", core)
+    monkeypatch.setitem(sys.modules, "apsimNGpy.core.apsim", apsim)
+    monkeypatch.setattr(engine, "ensure_engine", lambda: None)
+    wd = tmp_path / "wd"
+    monkeypatch.setenv("APSIM_MCP_WORKDIR", str(wd))
+    return types.SimpleNamespace(cls=ApsimModel, calls=calls, workdir=wd)
+
+
+def test_load_model_path_loads_the_absolutised_copy(fake_apsim, tmp_path):
+    import json
+
+    src = tmp_path / "farm.apsimx"
+    src.write_text(json.dumps(_apsimx("Dalby.met")))
+    model, scratch = engine.load_model(str(src), "path")
+    loaded = fake_apsim.calls[0]["model"]
+    assert os.path.dirname(loaded) == scratch
+    weather = json.loads(open(loaded).read())["Children"][0]["Children"][1]
+    assert weather["FileName"] == str(tmp_path / "Dalby.met")
+
+
+def test_load_model_example_is_passed_through(fake_apsim):
+    engine.load_model("Wheat", "example")
+    assert fake_apsim.calls[0]["model"] == "Wheat"
