@@ -1120,6 +1120,20 @@ def set_soil_web(model: Any, lat: float, lon: float, source: str = "isric") -> d
             "depth_mm": SOILGRIDS_MAX_DEPTH_MM, "layers_mm": list(SOILGRIDS_LAYERS_MM)}
 
 
+def soil_nodes(model: Any) -> list[dict[str, Optional[str]]]:
+    """Full paths of the nodes that hold a soil's starting state, one record per Soil:
+    ``{soil, physical, water, no3, nh4}`` (None where a node is missing). Built from
+    ``list_of_type`` so it needs nothing beyond the existing inspect calls."""
+    from .initial import group_soil_nodes
+
+    return group_soil_nodes(
+        list_of_type(model, "Models.Soils.Soil", fullpath=True),
+        list_of_type(model, "Models.Soils.Physical", fullpath=True),
+        list_of_type(model, "Models.Soils.Water", fullpath=True),
+        list_of_type(model, "Models.Soils.Solute", fullpath=True),
+    )
+
+
 # NOTE: structural node add/remove (apsimNGpy add_model / remove_model) is intentionally
 # NOT exposed: both are broken in APSIM 2026.7 — add_model raises on a removed .NET API
 # (FindDescendant) and remove_model silently no-ops. Revisit when the binding is fixed.

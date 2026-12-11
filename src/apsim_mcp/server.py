@@ -30,6 +30,7 @@ from apsim_mcp.history import Comparison, RunList
 from apsim_mcp.models import (
     EditResult,
     ExampleList,
+    InitialConditionsResult,
     ModelSummary,
     NodeInfo,
     NodeList,
@@ -594,6 +595,38 @@ def build_server() -> FastMCP:
             lon: Longitude in decimal degrees.
         """
         return primitives.set_soil(session_id, lat=lat, lon=lon)
+
+    @mcp.tool(title="Set starting soil water and N", annotations=CHANGE)
+    def set_initial_conditions(
+        session_id: str, water_fraction_full: Optional[float] = None,
+        water_mm: Optional[float] = None, nitrate_kg_ha: Optional[float] = None,
+        ammonium_kg_ha: Optional[float] = None, depth_cm: Optional[float] = None,
+        filled_from: Literal["top", "evenly"] = "top",
+    ) -> InitialConditionsResult:
+        """Set the soil's starting water and mineral N from what a grower knows at sowing,
+        instead of editing per-layer arrays by hand. Writes Water.InitialValues and the
+        NO3/NH4 InitialValues of every soil in the model, logs them as edits, and returns the
+        per-layer values with total mm PAW and kg N/ha. Nothing is written if a value is out
+        of range. These are start values: APSIM applies them once, on the Clock start date,
+        not again each season in a multi-year run.
+
+        Args:
+            session_id: The id from open_model.
+            water_fraction_full: 0-1 of plant available water capacity, e.g. 0.6 for "60%
+                full". Use this or water_mm, not both.
+            water_mm: mm of plant available water above LL15, up to the soil's capacity.
+            nitrate_kg_ha: Nitrate N in kg N/ha, e.g. 80 from a soil test.
+            ammonium_kg_ha: Ammonium N in kg N/ha.
+            depth_cm: Limit every change to the top of the profile, e.g. 90 for a 0-90 cm
+                soil test. Deeper layers keep their values. Default: the whole profile.
+            filled_from: 'top' fills layers to DUL from the surface down; 'evenly' gives
+                every layer the same fraction.
+        """
+        return primitives.set_initial_conditions(
+            session_id, water_fraction_full=water_fraction_full, water_mm=water_mm,
+            nitrate_kg_ha=nitrate_kg_ha, ammonium_kg_ha=ammonium_kg_ha, depth_cm=depth_cm,
+            filled_from=filled_from,
+        )
 
     @mcp.tool(title="Save model to file", annotations=DESTRUCTIVE, output_schema=_SAVE_SCHEMA)
     def save_model(session_id: str, path: str) -> dict:
