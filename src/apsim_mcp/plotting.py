@@ -18,8 +18,9 @@ from __future__ import annotations
 
 import io
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Any, Optional, Sequence, Union
+from typing import Any, Optional, Union
 
 KINDS = ("line", "box", "scatter", "bar", "cdf")
 INSTALL_HINT = ('plot_output needs matplotlib and pandas. Install them with: '
@@ -180,8 +181,8 @@ def render(
             raise PlotError(f"format must be png or svg, got {fmt!r}.")
 
     try:
-        import pandas as pd
         import matplotlib  # noqa: F401
+        import pandas as pd
         from matplotlib.figure import Figure
     except ImportError as e:
         raise PlotUnavailable(INSTALL_HINT) from e
@@ -328,7 +329,7 @@ def _group_label(gb: list[str], level: tuple) -> str:
         return "all"
     if len(gb) == 1:
         return _level(level[0])
-    return ", ".join(f"{g}={_level(v)}" for g, v in zip(gb, level))
+    return ", ".join(f"{g}={_level(v)}" for g, v in zip(gb, level, strict=True))
 
 
 def _titles(fig: Any, ax: Any, title: str, sub: str) -> None:
@@ -377,7 +378,7 @@ def _thousands(axis: Any, values: Any) -> None:
         whole = bool(((values % 1) == 0).all())
     except Exception:
         return
-    if whole and 1000 <= vmin and vmax <= 2999:
+    if whole and vmin >= 1000 and vmax <= 2999:
         axis.set_major_locator(MaxNLocator(integer=True))
         axis.set_major_formatter(FuncFormatter(lambda v, _p: f"{v:.0f}"))
     elif max(abs(vmin), abs(vmax)) >= 1000:
@@ -406,7 +407,7 @@ def _r(v: Any) -> Optional[float]:
 def _draw_lines(ax, groups, labels, x, y) -> list[dict[str, Any]]:
     out = []
     colours = _colours(len(groups))
-    for (_, g), lab, c in zip(groups, labels, colours):
+    for (_, g), lab, c in zip(groups, labels, colours, strict=True):
         g = g.sort_values(x)
         few = len(g) <= 60       # sparse series (one value a year): show each point
         ax.plot(g[x], g[y], color=c, linewidth=1.4, solid_joinstyle="round",
@@ -420,7 +421,7 @@ def _draw_lines(ax, groups, labels, x, y) -> list[dict[str, Any]]:
 def _draw_scatter(ax, groups, labels, x, y) -> list[dict[str, Any]]:
     out = []
     colours = _colours(len(groups))
-    for (_, g), lab, c in zip(groups, labels, colours):
+    for (_, g), lab, c in zip(groups, labels, colours, strict=True):
         ax.scatter(g[x], g[y], s=30, color=c, edgecolors="white", linewidths=0.7,
                    alpha=0.9, label=lab, zorder=3)
         out.append({"group": lab, "n": int(len(g)), "mean": _r(g[y].mean())})
@@ -443,12 +444,12 @@ def _draw_box(ax, groups, labels, y) -> list[dict[str, Any]]:
     )
     # Every value as a dot, jittered sideways (fixed seed: the same data draws the same chart).
     rng = np.random.default_rng(0)
-    for p, d in zip(pos, data):
+    for p, d in zip(pos, data, strict=True):
         if len(d) <= 500:
             jit = rng.uniform(-width * 0.3, width * 0.3, size=len(d))
             ax.scatter(p + jit, d, s=12, color=c, alpha=0.45, linewidths=0, zorder=3)
     out = []
-    for p, d, lab in zip(pos, data, labels):
+    for p, d, lab in zip(pos, data, labels, strict=True):
         med = float(np.median(d))
         if len(data) <= 12:
             ax.annotate(_fmt(med), (p + width / 2, med), xytext=(4, 0),
@@ -467,7 +468,7 @@ def _draw_bar(ax, groups, labels, y) -> list[dict[str, Any]]:
     pos = list(range(len(means)))
     width = 0.5 if len(means) > 1 else 0.3
     ax.bar(pos, means, width=width, color=_SERIES[0], zorder=2)
-    for p, m in zip(pos, means):
+    for p, m in zip(pos, means, strict=True):
         ax.annotate(_fmt(m), (p, m), xytext=(0, 3 if m >= 0 else -3),
                     textcoords="offset points", ha="center",
                     va="bottom" if m >= 0 else "top", fontsize=8.5, color=_INK)
@@ -475,7 +476,7 @@ def _draw_bar(ax, groups, labels, y) -> list[dict[str, Any]]:
     ax.axhline(0, color=_RULE, linewidth=0.8, zorder=1)
     ax.margins(y=0.08)
     return [{"group": lab, "n": int(len(g)), "mean": _r(m)}
-            for (_, g), lab, m in zip(groups, labels, means)]
+            for (_, g), lab, m in zip(groups, labels, means, strict=True)]
 
 
 def _draw_cdf(ax, groups, labels, y) -> list[dict[str, Any]]:
@@ -486,7 +487,7 @@ def _draw_cdf(ax, groups, labels, y) -> list[dict[str, Any]]:
 
     out = []
     colours = _colours(len(groups))
-    for (_, g), lab, c in zip(groups, labels, colours):
+    for (_, g), lab, c in zip(groups, labels, colours, strict=True):
         v = np.sort(g[y].to_numpy(dtype=float))[::-1]
         n = len(v)
         p = np.arange(1, n + 1) / (n + 1) * 100.0
