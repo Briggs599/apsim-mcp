@@ -29,32 +29,52 @@ def workdir() -> str:
 # a normal install needs NO configuration (time-to-first-use). Covers Windows, macOS and
 # Linux (flat and version-nested layouts) plus user-local installs.
 _BIN_GLOBS = [
-    # Windows
+    # Windows (machine-wide and per-user installers)
     r"C:\Program Files\APSIM*\bin",
     r"C:\Program Files (x86)\APSIM*\bin",
+    "~/AppData/Local/Programs/APSIM*/bin",
     # macOS (.dmg app bundle)
     "/Applications/APSIM*.app/Contents/Resources/bin",
-    # Linux (.deb / tarball) — flat and <version>-nested layouts
-    "/usr/local/lib/apsim*/bin",
+    # Linux .deb from builds.apsim.info: /usr/local/lib/apsim/<version>/bin
     "/usr/local/lib/apsim/*/bin",
+    "/usr/local/lib/apsim*/bin",
     "/usr/local/APSIM*/bin",
     "/opt/apsim*/bin",
     "/opt/APSIM*/bin",
+    # Official Docker image (apsiminitiative/apsimng): binaries sit directly in /opt/apsim
+    "/opt/apsim",
     # user-local (any OS)
     "~/APSIM*/bin",
     "~/.local/lib/apsim*/bin",
 ]
 
 
+def _is_apsim_bin(path: str) -> bool:
+    """True if ``path`` holds the APSIM engine (Models.dll). This skips a leftover bin
+    folder after an uninstall, and any unrelated /opt/apsim* folder."""
+    import os
+
+    return os.path.isfile(os.path.join(path, "Models.dll"))
+
+
+def _version_key(path: str) -> tuple:
+    """Sort key: the last dotted version number in the path, compared as numbers, so
+    2026.10.8100.0 sorts after 2026.7.8065.0. Paths with no version sort first."""
+    import re
+
+    found = re.findall(r"\d+(?:\.\d+)+", path)
+    return (tuple(int(x) for x in found[-1].split(".")) if found else (), path)
+
+
 def _newest(paths: list[str]) -> Optional[str]:
-    """Pick the last path by name (newest version for APSIM<ver> dirs). None if empty."""
-    return sorted(paths)[-1] if paths else None
+    """Pick the path with the highest APSIM version. None if empty."""
+    return max(paths, key=_version_key) if paths else None
 
 
 def find_apsim_bin() -> Optional[str]:
-    """The APSIM Next Gen bin directory: APSIM_BIN_PATH if set, else auto-detected from
-    a standard install. None if nothing is found (apsimNGpy may still locate it via its
-    own config / the APSIM env var / PATH)."""
+    """The APSIM Next Gen bin directory: APSIM_BIN_PATH if set, else the newest standard
+    install that has Models.dll in it. None if nothing is found (apsimNGpy may still
+    locate it via its own config / the APSIM env var / PATH)."""
     import glob
     import os
 
@@ -63,8 +83,9 @@ def find_apsim_bin() -> Optional[str]:
         return env
     hits: list[str] = []
     for pat in _BIN_GLOBS:
-        hits.extend(g for g in glob.glob(os.path.expanduser(pat)) if os.path.isdir(g))
-    return _newest(hits)
+        hits.extend(os.path.normpath(g) for g in glob.glob(os.path.expanduser(pat))
+                    if _is_apsim_bin(g))
+    return _newest(sorted(set(hits)))
 
 
 def min_free_gb() -> float:
@@ -254,10 +275,29 @@ def _sessions_root() -> str:
     return root
 
 
-def examples_dir() -> Optional[str]:
-    """Directory holding the bundled APSIM example .apsimx files, or None."""
+def examples_beside_bin(bin_path: Optional[str]) -> Optional[str]:
+    """The Examples folder next to an APSIM bin folder, or None. Every official layout
+    puts it there: <install>/bin + <install>/Examples on Windows and the Linux .deb,
+    Contents/Resources/{bin,Examples} on macOS. apsimNGpy looks in the same place when
+    it opens an example by name. The Docker image ships no Examples; mount them at
+    /opt/Examples (beside /opt/apsim)."""
     import os
 
+    if not bin_path:
+        return None
+    cand = os.path.join(os.path.dirname(bin_path.rstrip("/\\")), "Examples")
+    return cand if os.path.isdir(cand) else None
+
+
+def examples_dir() -> Optional[str]:
+    """Directory holding the bundled APSIM example .apsimx files, or None. Checks beside
+    the bin folder first, which needs no engine import; falls back to apsimNGpy's own
+    setting (which loads .NET)."""
+    import os
+
+    found = examples_beside_bin(find_apsim_bin())
+    if found:
+        return found
     try:
         from apsimNGpy.core.base_data import EXAMPLES_DATA
 
@@ -265,11 +305,6 @@ def examples_dir() -> Optional[str]:
             return str(EXAMPLES_DATA)
     except Exception:
         pass
-    bin_path = find_apsim_bin()
-    if bin_path:
-        cand = os.path.join(os.path.dirname(bin_path.rstrip("/\\")), "Examples")
-        if os.path.isdir(cand):
-            return cand
     return None
 
 
