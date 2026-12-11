@@ -364,3 +364,21 @@ def test_plot_output_group_by_number_after_json_decoding(sid, monkeypatch):
     res = primitives.plot_output(sid, "bar", y="Yield", group_by=2020)
     assert res.ok, res.error
     assert res.group_by == ["2020"]
+
+
+def test_plot_output_to_file_symlink_cannot_leave_the_jail(sid, tmp_path, monkeypatch):
+    import os
+
+    jail = tmp_path / "jail"
+    jail.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    try:
+        os.symlink(outside, jail / "link", target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks not available")
+    monkeypatch.setenv("APSIM_MCP_UPLOAD_DIR", str(jail))
+    primitives.run_model(sid)
+    res = primitives.plot_output(sid, "box", y="Yield", to_file=str(jail / "link" / "x.png"))
+    assert res.ok is False and "outside the allowed dir" in res.error
+    assert not (outside / "x.png").exists()
