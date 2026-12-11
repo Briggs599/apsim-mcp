@@ -1058,6 +1058,84 @@ def edit_log(session_id: str) -> dict[str, Any]:
             "edits": list(sess.edits), "runs": sess.n_runs}
 
 
+@_session_locked
+def plot_output(
+    session_id: str,
+    kind: str,
+    y: str,
+    x: Optional[str] = None,
+    group_by: Optional[list[str]] = None,
+    table: str = "Report",
+    title: Optional[str] = None,
+    to_file: Optional[str] = None,
+):
+    """Draw a chart of a results table from the last run and return it as PNG bytes.
+
+    ``kind``: 'line' (y over x, x defaults to the date column), 'box' (spread of y per
+    group, medians marked), 'scatter' (y against x), 'bar' (mean of y per group) or 'cdf'
+    (probability of exceeding each y value, one curve per group). ``group_by`` names one
+    or more columns, such as a factor; number-like levels ("0", "80", "160") sort by value.
+    ``to_file`` (a .png or .svg path) also saves the chart, under the same write rules as
+    save_model. The table is read the same way as read_output, so factorial results work."""
+    from . import plotting
+    from .models import PlotResult
+
+    if isinstance(group_by, str):
+        group_by = [group_by]
+    gb = list(group_by or [])
+
+    def fail(msg: str) -> PlotResult:
+        return PlotResult(ok=False, session_id=session_id, kind=kind, table=table, y=y, x=x,
+                          group_by=gb, error=msg)
+
+    sess, err = _get_session(session_id)
+    if err:
+        return fail(err)
+    if sess.last_run_id is None:
+        return fail("no results yet. Call run_model first.")
+
+    fmt = None
+    resolved = None
+    if to_file:
+        low = to_file.lower()
+        fmt = "svg" if low.endswith(".svg") else "png" if low.endswith(".png") else None
+        if fmt is None:
+            return fail("to_file must end in .png or .svg")
+        ok2, resolved = _validate_write_path(to_file, ext="." + fmt)
+        if not ok2:
+            return fail(resolved)
+
+    try:
+        frame = engine.results_frame(sess.results_model or sess.model, table)
+    except Exception as e:
+        return fail(f"could not read table '{table}' ({type(e).__name__}: {e}).")
+    if frame is None or not hasattr(frame, "columns"):
+        return fail(f"table '{table}' has no data (check run_model's manifest for table names).")
+
+    formats = ("png",) if fmt in (None, "png") else ("png", "svg")
+    try:
+        chart = plotting.render(frame, kind, y=y, x=x, group_by=gb, title=title,
+                                formats=formats)
+    except (plotting.PlotError, plotting.PlotUnavailable) as e:
+        return fail(str(e))
+    except Exception as e:
+        return fail(f"plot failed ({type(e).__name__}: {e}).")
+
+    notes = list(chart.notes)
+    if resolved:
+        try:
+            with open(resolved, "wb") as fh:
+                fh.write(chart.images[fmt])
+        except Exception as e:
+            return fail(f"could not write {resolved} ({type(e).__name__}: {e}).")
+    return PlotResult(
+        ok=True, session_id=session_id, kind=chart.kind, table=table, y=chart.y, x=chart.x,
+        group_by=chart.group_by, title=chart.title, n_points=chart.n_points,
+        n_dropped=chart.n_dropped, groups=chart.groups, file=resolved, notes=notes,
+        image=chart.images["png"],
+    )
+
+
 def close_model(session_id: str) -> dict[str, Any]:
     """Close a session and clean its scratch dir. Idempotent."""
     closed = REGISTRY.close(session_id)
