@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from typing import Annotated, Any, Literal, Optional, Union
 
 import anyio.from_thread
@@ -225,19 +226,54 @@ def _progress(ctx: Context) -> engine.ProgressFn:
     return send
 
 
-def load_dotenv(path: str = ".env") -> None:
-    """Best-effort: load KEY=VALUE lines from a .env file into os.environ (no
-    third-party dependency). Existing env vars win; missing file is a no-op. Lets a
-    local `.env` 'just work' without every launcher passing an env block."""
-    if not os.path.exists(path):
-        return
-    with open(path, encoding="utf-8") as fh:
-        for line in fh:
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            key, val = line.split("=", 1)
-            os.environ.setdefault(key.strip(), val.strip().strip('"').strip("'"))
+def _dotenv_candidates() -> list[str]:
+    """Where to look for .env: the folder the server was started in, then the project
+    root (the plugin starts the server with `uv run --project <root>`, which does not
+    change the cwd). The project root is only used when it holds pyproject.toml."""
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    out = [os.path.join(engine.LAUNCH_CWD, ".env")]
+    if os.path.isfile(os.path.join(root, "pyproject.toml")):
+        out.append(os.path.join(root, ".env"))
+    return out
+
+
+def _parse_dotenv_line(line: str) -> Optional[tuple[str, str]]:
+    """``KEY=value`` -> (key, value), or None for blanks and comments. Accepts a leading
+    ``export``, quoted values, and ``KEY=value  # note`` (the comment is dropped)."""
+    line = line.strip()
+    if line.startswith("export "):
+        line = line[len("export "):].lstrip()
+    if not line or line.startswith("#") or "=" not in line:
+        return None
+    key, val = (part.strip() for part in line.split("=", 1))
+    if not key:
+        return None
+    if val[:1] in ("'", '"'):
+        end = val.find(val[0], 1)
+        val = val[1:end] if end != -1 else val[1:]
+    else:
+        m = re.search(r"\s#", val)
+        if m:
+            val = val[:m.start()].rstrip()
+    return key, val
+
+
+def load_dotenv(path: Optional[str] = None) -> None:
+    """Best-effort: load KEY=VALUE lines from .env into os.environ (no third-party
+    dependency). Existing env vars win, and the first file found wins over later ones.
+    A missing file is a no-op. With no ``path``, looks in the launch folder and then the
+    project root. Reads files saved with a BOM (Windows Notepad)."""
+    seen: set[str] = set()
+    for p in [path] if path else _dotenv_candidates():
+        real = os.path.realpath(p)
+        if real in seen or not os.path.isfile(p):
+            continue
+        seen.add(real)
+        with open(p, encoding="utf-8-sig") as fh:
+            for line in fh:
+                kv = _parse_dotenv_line(line)
+                if kv:
+                    os.environ.setdefault(*kv)
 
 
 def build_server() -> FastMCP:
