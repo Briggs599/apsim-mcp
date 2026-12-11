@@ -217,8 +217,8 @@ with N rates of {rate_text} kg N/ha. Use the apsim-mcp tools and follow these st
 {_open_crop_steps(crop)}
 3. Call `set_weather(session_id, mode="point", lat={_num(la)}, lon={_num(lo)}, start={s}, \
 end={e})`. This sets the clock to 1 Jan {s} to 31 Dec {e}. {_weather_notes(s, e)}
-4. Keep the example soil unless I ask for another. If you call `set_soil`, say it is a coarse
-   SoilGrids profile and not a paddock soil.
+4. Keep the example soil and say so. Do not call `set_soil`: in apsimNGpy 1.5.6 it ignores the
+   coordinates and returns the same Iowa soil everywhere.
 5. Check the report with `inspect(session_id)`: it should fire at harvest and have a yield
    column. Note the yield expression and its unit (`Grain.Total.Wt*10` is kg/ha).
 6. Run the factorial:
@@ -340,19 +340,19 @@ Sites: {pts_json}
      (kg/ha), save it with `save_model(session_id, <path>.apsimx)`, and use that file below with
      `source_type="path"`.
 3. Weather years: {_weather_notes(s, e)}
-4. Decide on soil and tell me: `with_soil=true` gives each site a SoilGrids profile (coarse,
-   and it can fail at some sites); `with_soil=false` keeps the example soil everywhere, so
-   differences between sites are climate only.
+4. Use `with_soil=false`, which keeps the example soil everywhere, so differences between
+   sites are climate only. Tell me that. Do not use `with_soil=true`: the SoilGrids fetch in
+   apsimNGpy 1.5.6 ignores the coordinates and gives every site the same Iowa soil.
 5. Call `run_points(source=<example name or saved path>, points=<the sites above>,
-   variable="Yield", agg="mean", start={s}, end={e}, with_soil=<your choice>)`. Expect about
+   variable="Yield", agg="mean", start={s}, end={e}, with_soil=false)`. Expect about
    {minutes} minute(s): each site downloads weather and runs on its own.
-6. Check every site: `ok`, `n_rows` (seasons with a harvest), and `soil_ok`. List failed sites
+6. Check every site: `ok` and `n_rows` (seasons with a harvest). List failed sites
    with their error. Do not drop them silently.
-7. Answer with a table: site, lat, lon, mean yield, seasons, and whether the site got its own
-   soil. Rank the sites. If I want a map, draw it from this table.
+7. Answer with a table: site, lat, lon, mean yield and seasons. Rank the sites. If I want a map, draw it from this table.
 8. Add these caveats: each site is a separate point run on NASA POWER weather (a coarse grid,
    weakest on rainfall), so compare sites relative to each other rather than reading the
-   numbers as expected paddock yields. Management is the example's at every site, which may not
+   numbers as expected paddock yields. Every site uses the example's soil. Management is the
+   example's at every site, which may not
    suit all of them (sowing window, cultivar).
 
 {_reporting()}"""

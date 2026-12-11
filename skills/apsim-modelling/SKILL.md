@@ -23,8 +23,8 @@ For tool argument shapes, node paths, variables, units and error fixes, see
    - `inspect(session_id, node_type="Models.Manager")` for the management scripts.
    - `inspect(session_id, path=<manager path>)` for a script's parameters and current values.
    - `inspect(session_id, node_type="Models.PMF.Cultivar")` for valid cultivar names.
-4. `set_weather` and `set_soil` if the user gave a location. Skip them if the user's own file
-   already has the weather and soil they want.
+4. `set_weather` if the user gave a location. Skip it if the user's own file already has the
+   weather they want. Do not use `set_soil` for now (see Soil below).
 5. `list_variables(session_id, node_path)` to find real output names. Do not guess them.
 6. `add_output(session_id, variables, report_name, events)` for anything the shipped report lacks.
 7. `run_model(session_id)` or `run_model(session_id, factors=[...])`. It returns a table
@@ -41,6 +41,8 @@ and re-apply the edits listed in the last provenance block.
 **Clock inside the weather record.** APSIM stops if the clock runs past the weather data.
 - `set_weather(mode="point", lat, lon, start, end)` sets every clock to 1 Jan `start` to 31 Dec
   `end`. Always pass both years.
+- A freshly opened example keeps its own clock and weather file. The Wheat example runs from
+  1900 and gives 77 harvests before you change anything.
 - With `mode="met_file"`, the clock is not changed. Read the clock with `inspect` and, if needed,
   `edit` it (`Start`, `End` as `"YYYY-MM-DD"`) so it sits inside the file's dates.
 - NASA POWER daily data starts in 1981 and its solar radiation in 1984. Use 1984 or later unless
@@ -56,7 +58,8 @@ and re-apply the edits listed in the last provenance block.
   second session for the daily run.
 - Daily output over many years is thousands of rows: aggregate it or use `to_file`.
 - A daily flux in a harvest report (drainage, rain) is that one day's value, not a season
-  total. For season or annual totals use `sum of ... from ... to ...` (see reference.md).
+  total. For annual totals, report daily with a `[Clock].Today.Year as year` column and sum
+  by year with `read_output(mode="aggregate")`.
 
 **Yield units.** `Grain.Total.Wt` is g/m². The examples report `[Wheat].Grain.Total.Wt*10 as
 Yield`, which is kg/ha. Divide by 1000 for t/ha. Check the expression in the report (it is in the
@@ -77,20 +80,23 @@ So the number of seasons can be lower than the number of years, and can differ b
 treatments. Always report how many seasons each result is based on. A yield near zero is a real
 crop failure and belongs in the statistics; a missing year is a season that was never sown.
 
-**Factorials.** `run_model(factors=[{"name": "N", "path": "[SowingFertiliser].Script.Amount",
+**Factorials.** `run_model(factors=[{"name": "N", "path": "[Fertilise at sowing].Script.Amount",
 "values": [0, 40, 80]}])`. Rules:
-- The path is `[<manager name>].Script.<parameter>`. Take the manager name from `inspect`.
+- The path is `[<manager name>].Script.<parameter>`. Manager names can contain spaces. Take
+  them from `inspect`; in the Wheat example they are `Sow using a variable rule`,
+  `Fertilise at sowing` and `Harvest`.
 - Up to 4 factors and 64 treatments. Each factor gets a result column named by `name`.
 - Compare treatments with `read_output(mode="aggregate", group_by=["N"], agg={"Yield": "mean"})`,
   then again with `agg={"Yield": "count"}` for the season count. `summary` mode pools every
   treatment together and is wrong for a factorial.
 - Factor values can come back as text. Sort them as numbers when you present them.
 
-**Soil.** `set_soil` uses SoilGrids, a 250 m global grid estimated from covariates. It is fine for
-"what might happen in this region" and not good enough for a paddock decision. For a real paddock
-use a measured or local soil (in Australia, APSoil or the SLGA-derived profiles) in the user's own
-`.apsimx`, and say which soil you used. If a run fails after `set_soil`, report the engine's
-message; it often means the soil has no parameters for that crop.
+**Soil.** Do not rely on `set_soil` for now. The SoilGrids fetch in apsimNGpy 1.5.6 ignores the
+latitude and longitude and always returns the same Iowa soil, so a "local" soil from it is not
+local. The same applies to `run_points` with `with_soil=true`. Keep the example's soil and say so,
+or better, use a measured or local soil (in Australia, APSoil or an SLGA-derived profile) in the
+user's own `.apsimx`. Always say which soil the numbers come from. Even when fixed, SoilGrids is
+a coarse 250 m global grid: fine for a regional look, not for a paddock decision.
 
 ## Reporting results
 
@@ -117,11 +123,13 @@ with numbers from memory.
 User: "How does wheat yield respond to nitrogen at Dalby, 1990 to 2023?"
 
 1. `list_models("Wheat")`, `open_model("Wheat")`.
-2. `inspect(sid, node_type="Models.Manager")` shows the fertiliser manager; `inspect(sid,
-   path=<its path>)` shows `Amount`. Note the sowing rule's window and conditions.
+2. `inspect(sid, node_type="Models.Manager")` lists `Sow using a variable rule`,
+   `Fertilise at sowing` and `Harvest`. `inspect(sid, path=".Simulations.Simulation.Field.Fertilise
+   at sowing")` shows `Amount` ("160.0"). The sowing rule sows Hartog between 1-may and 10-jul
+   once its rain and soil water conditions are met.
 3. `set_weather(sid, mode="point", lat=-27.18, lon=151.26, start=1990, end=2023)`.
-4. `run_model(sid, factors=[{"name": "N", "path": "[SowingFertiliser].Script.Amount",
-   "values": [0, 40, 80, 120, 160]}])`, with the manager name you found in step 2.
+4. `run_model(sid, factors=[{"name": "N", "path": "[Fertilise at sowing].Script.Amount",
+   "values": [0, 40, 80, 120, 160]}])`.
 5. `read_output(sid, table="Report", mode="aggregate", group_by=["N"], agg={"Yield": "mean"})`,
    then `agg={"Yield": "count"}`, then `mode="rows"` with `select=["N", "Yield"]` for the spread.
 
