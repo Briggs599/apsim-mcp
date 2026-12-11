@@ -27,7 +27,7 @@ import re
 from collections.abc import Callable
 from typing import Any, Optional, TypeVar
 
-from . import engine, frames, history, initial, summary
+from . import engine, frames, history, initial, silo, summary
 from .errors import format_error, is_timeout
 from .models import (
     EditResult,
@@ -1247,10 +1247,11 @@ def _validate_write_path(path: str, ext: str = ".apsimx") -> tuple[bool, str]:
 def set_weather(
     session_id: str, mode: str = "point", lat: Optional[float] = None,
     lon: Optional[float] = None, start: Optional[int] = None, end: Optional[int] = None,
-    met_path: Optional[str] = None,
+    met_path: Optional[str] = None, source: str = "nasa", station: Any = None,
 ) -> EditResult:
     """Attach climate to the loaded model: daily NASA POWER data for a point, or a
-    user-supplied .met file.
+    user-supplied .met file. ``source='silo'`` or a ``station`` number uses SILO,
+    Australia's official climate record, instead (see _set_weather_silo).
 
     Point mode: give both start and end years, or neither. With neither, the model's
     Clock years are downloaded and the Clock is left as it is. With both, every Clock is
@@ -1259,6 +1260,11 @@ def set_weather(
     sess, err = _get_session(session_id)
     if err:
         return EditResult(ok=False, session_id=session_id, error=err)
+    if source not in ("nasa", "silo"):
+        return EditResult(ok=False, session_id=session_id,
+                          error="source must be 'nasa' or 'silo'.")
+    if mode == "point" and (source == "silo" or station not in (None, "")):
+        return _set_weather_silo(sess, lat, lon, start, end, station)
     notes: list[str] = []
     entry: dict[str, Any] = {"target": "weather"}
     try:
@@ -1428,14 +1434,15 @@ def run_points(
     source: str, points: Any, variable: str = "Yield", agg: str = "mean",
     source_type: str = "example", start: Optional[int] = None, end: Optional[int] = None,
     with_soil: bool = True, report_name: Optional[str] = None,
-    on_progress: Optional[engine.ProgressFn] = None,
+    on_progress: Optional[engine.ProgressFn] = None, weather_source: str = "nasa",
 ) -> PointsResult:
     """Run a base model at many georeferenced points -> one metric per point: a mappable table
     for a choropleth / site map. The base is reloaded fresh per point and each point
     fail-closes on its own. APSIM is a POINT model, so this is many independent site runs, not
     a native spatial grid. ``variable`` must be a column the base model already reports (e.g.
     'Yield'); add it to the base first if it isn't there. ~10-30 s per point (network-bound).
-    ``on_progress`` (done, total, message) is called before each point."""
+    ``on_progress`` (done, total, message) is called before each point.
+    ``weather_source='silo'`` uses SILO gridded data (Australia only) instead of NASA POWER."""
     if not isinstance(points, list) or not points:
         return PointsResult(ok=False, variable=variable, agg=agg,
                             error="points must be a non-empty list of {label?, lat, lon}.")
@@ -1451,6 +1458,13 @@ def run_points(
     if source_type == "example" and _example_name_error(source):
         return PointsResult(ok=False, variable=variable, agg=agg,
                             error=_example_name_error(source))
+    if weather_source not in ("nasa", "silo"):
+        return PointsResult(ok=False, variable=variable, agg=agg,
+                            error="weather_source must be 'nasa' or 'silo'.")
+    no_email = silo.email_problem() if weather_source == "silo" else None
+    if no_email:
+        return PointsResult(ok=False, variable=variable, agg=agg, error=no_email)
+    hook = _silo_point_weather(start, end) if weather_source == "silo" else None
     if source_type == "path":
         ok, resolved = _validate_upload_path(source)
         if not ok:
@@ -1463,12 +1477,14 @@ def run_points(
     try:
         rows = engine.run_points(source, points, variable, agg=agg, source_type=source_type,
                                  start=start, end=end, with_soil=with_soil, report_name=report_name,
-                                 on_progress=on_progress)
+                                 on_progress=on_progress,
+                                 **({"weather": hook} if hook else {}))
     except Exception as e:
         return PointsResult(ok=False, variable=variable, agg=agg,
                             error=f"run_points could not start: {format_error(e, limit=800)}")
     n_ok = sum(1 for r in rows if r.get("ok"))
     n_soil = sum(1 for r in rows if r.get("soil_ok"))
+    wx = "SILO DataDrill" if hook else "NASA POWER"
     spans = sorted({r["weather_years"] for r in rows if r.get("weather_years")})
     soil_note = (f"a SoilGrids soil for its own lat/lon at {n_soil}/{len(rows)} points (0-100 "
                  "cm; the rest ran on the base model's soil, see soil_error)"
@@ -1476,16 +1492,16 @@ def run_points(
     return PointsResult(
         ok=n_ok > 0, variable=variable, agg=agg, points=rows,
         provenance={"model_source": source, "engine": _engine_label(),
-                    "weather_source": "NASA POWER",
+                    "weather_source": wx,
                     "weather_years": ", ".join(spans) or None,
                     "soil_source": "ISRIC SoilGrids 2.0 at each point, 0-100 cm"
                     if with_soil else None},
         notes=[
-            f"{n_ok}/{len(rows)} points ran. Each = NASA POWER climate + {soil_note}; APSIM "
+            f"{n_ok}/{len(rows)} points ran. Each = {wx} climate + {soil_note}; APSIM "
             "model estimates, not measurements — map RELATIVE differences, not absolute values.",
             "APSIM is a point model: this is many independent site runs, not a spatial grid. A "
             "point with ok=false failed on its own and did not stop the others.",
-        ],
+        ] + ([silo.ATTRIBUTION] if hook else []),
     )
 
 
@@ -1729,3 +1745,112 @@ def set_initial_conditions(
     return InitialConditionsResult(ok=True, session_id=session_id,
                                    soils=[p["report"] for p in plans],
                                    applied=applied, notes=notes)
+
+
+# ---------------------------------------------------------------------------
+# SILO (Australian climate)
+# ---------------------------------------------------------------------------
+def _set_weather_silo(sess: Any, lat: Optional[float], lon: Optional[float],
+                      start: Optional[int], end: Optional[int], station: Any) -> EditResult:
+    """Download a SILO .met (DataDrill at lat/lon, or PatchedPoint for a station), attach it,
+    and set the clock to the days the file covers."""
+    import os
+
+    sid = sess.id
+    has_station = station not in (None, "")
+    if not has_station and (lat is None or lon is None):
+        return EditResult(ok=False, session_id=sid,
+                          error="source='silo' needs lat and lon, or a station number "
+                                "(find one with find_weather_stations).")
+    try:
+        dl = silo.fetch_met(os.path.join(sess.scratch_dir, "weather"), lat=lat, lon=lon,
+                            station=station if has_station else None,
+                            start_year=start, end_year=end)
+    except silo.SiloError as e:
+        return EditResult(ok=False, session_id=sid, error=f"SILO weather failed: {e}")
+    try:
+        engine.set_weather_met(sess.model, dl.path)
+    except Exception as e:
+        return EditResult(ok=False, session_id=sid, error=silo.redact(
+            f"set_weather failed attaching the SILO file: {format_error(e, limit=800)}"))
+    n_clocks = engine.align_clock(sess.model, dl.start.isoformat(), dl.finish.isoformat())
+    entry = {"source": dl.label, "years": dl.years, "start": dl.start.isoformat(),
+             "end": dl.finish.isoformat(), "file": os.path.basename(dl.path),
+             "attribution": silo.ATTRIBUTION}
+    if dl.dataset == "DataDrill" and dl.info.latitude is not None:
+        entry["grid_cell"] = [dl.info.latitude, dl.info.longitude]
+    sess.weather_source, sess.weather_years = silo.redact(dl.label), dl.years
+    sess.log_edit("weather", entry)
+    notes = list(dl.notes)
+    if n_clocks:
+        notes.append(f"Clock set to {dl.start.isoformat()} .. {dl.finish.isoformat()} to "
+                     "match the SILO file.")
+    else:
+        notes.append("Could not find a Clock to align. Set its Start/End with edit so the "
+                     f"run stays inside {dl.start.isoformat()} .. {dl.finish.isoformat()}.")
+    notes.append(f"tav {dl.info.tav} and amp {dl.info.amp} come from SILO's full record.")
+    notes.append(silo.ATTRIBUTION)
+    applied = {"target": "weather", "source": dl.label, "years": dl.years}
+    return EditResult(ok=True, session_id=sid, applied=[applied], notes=notes)
+
+
+def _silo_point_weather(start: Optional[int], end: Optional[int]) -> Any:
+    """The per-point weather step run_points uses for SILO: DataDrill, attach, align."""
+    def attach(model: Any, lat: float, lon: float, scratch: str) -> dict[str, Any]:
+        dl = silo.fetch_met(scratch, lat=lat, lon=lon, start_year=start, end_year=end)
+        engine.set_weather_met(model, dl.path)
+        if not engine.align_clock(model, dl.start.isoformat(), dl.finish.isoformat()):
+            raise RuntimeError("SILO weather attached but no Clock could be set to "
+                               f"{dl.start.isoformat()} .. {dl.finish.isoformat()}")
+        return {"years": dl.years, "label": dl.label}
+    return attach
+
+
+def find_weather_stations(query: Optional[str] = None, lat: Optional[float] = None,
+                          lon: Optional[float] = None, limit: int = 10) -> dict[str, Any]:
+    """Find SILO weather stations (Australian Bureau of Meteorology sites).
+
+    ``query`` text searches station names ('Dalby'); a number lists stations near that
+    station. ``lat``/``lon`` alone lists the nearest stations; with ``query`` it sorts the
+    name matches by distance. Returns ``{ok, stations: [{id, name, lat, lon, state,
+    elevation_m, distance_km?}], notes}``. No email needed."""
+    try:
+        limit = max(1, min(int(limit), 100))
+    except (TypeError, ValueError):
+        return {"ok": False, "stations": [], "error": "limit must be a whole number."}
+    q = (str(query).strip() if query is not None else "")
+    has_point = lat is not None and lon is not None
+    if (lat is None) != (lon is None):
+        return {"ok": False, "stations": [], "error": "give both lat and lon, or neither."}
+    if has_point and not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return {"ok": False, "stations": [], "error": f"lat/lon out of range: {lat}, {lon}"}
+    if not q and not has_point:
+        return {"ok": False, "stations": [],
+                "error": "give a name to search (query='Dalby'), a station number, or lat/lon."}
+    notes: list[str] = []
+    try:
+        if q.isdigit():
+            found = silo.stations_near_station(q, radius_km=50)
+            notes.append(f"Stations within 50 km of station {silo.normalise_station(q)}.")
+        elif q:
+            found = silo.search_stations(q)
+            frag = silo.name_fragment(q)
+            if frag != q:
+                notes.append(f"SILO searches at most 10 characters with no spaces, so the "
+                             f"search used '{frag}'.")
+        else:
+            found = silo.nearest_stations(lat, lon, limit=limit)
+        if has_point and q:
+            found = silo.nearest_stations(lat, lon, limit=len(found) or limit, stations=found)
+    except silo.SiloError as e:
+        return {"ok": False, "stations": [], "error": f"SILO station search failed: {e}"}
+    if has_point and not silo.in_grid(lat, lon):
+        notes.append("That point is outside Australia; SILO only covers Australia.")
+    n = len(found)
+    if n > limit:
+        notes.append(f"Showing {limit} of {n} stations.")
+    if not found:
+        notes.append("No stations matched. Try a shorter name, or search by lat/lon.")
+    else:
+        notes.append("Use one with set_weather(session_id, station=<id>).")
+    return {"ok": True, "stations": found[:limit], "n_found": n, "notes": notes}

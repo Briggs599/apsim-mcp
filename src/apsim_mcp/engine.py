@@ -916,7 +916,8 @@ def check_power_years(start: int, end: int, how: str) -> None:
     if start < NASA_POWER_FIRST_YEAR:
         raise ValueError(
             f"NASA POWER daily data starts in {NASA_POWER_FIRST_YEAR}; {where}. Pass start "
-            f"and end years from {NASA_POWER_FIRST_YEAR} on, e.g. start=1990, end=2020.")
+            f"and end years from {NASA_POWER_FIRST_YEAR} on, e.g. start=1990, end=2020, or "
+            "use source='silo' for an Australian site (SILO starts in 1889).")
     if end > last:
         raise ValueError(
             f"NASA POWER has complete years only up to {last}; {where}. Pass an end year of "
@@ -1189,7 +1190,7 @@ def run_points(
     source: str, points: list[dict[str, Any]], variable: str, agg: str = "mean",
     source_type: str = "example", start: Optional[int] = None, end: Optional[int] = None,
     with_soil: bool = True, report_name: Optional[str] = None,
-    on_progress: Optional[ProgressFn] = None,
+    on_progress: Optional[ProgressFn] = None, weather: Optional[Any] = None,
 ) -> list[dict[str, Any]]:
     """Run a base model at many georeferenced points, one reduced metric per point, for a
     mappable table. The base is reloaded fresh per point (a bad point can't poison its
@@ -1200,7 +1201,9 @@ def run_points(
     reason; it never stops the batch. Per-point scratch is deleted so a big grid can't fill
     the disk. Returns ``[{label, lat, lon, <variable>, ok, error, n_rows, weather_years,
     soil_ok, soil_error}]``. ``on_progress`` is called as (done, total, message) before
-    each point and once at the end."""
+    each point and once at the end. ``weather``, if given, replaces the NASA POWER step: it
+    is called as ``weather(model, lat, lon, scratch)``, must attach climate and align the
+    Clock, and returns ``{"years": "YYYY-YYYY", ...}`` (used for SILO)."""
     from .errors import format_error
     from .session import remove_dir
 
@@ -1227,11 +1230,15 @@ def run_points(
             if not (-90 <= latf <= 90 and -180 <= lonf <= 180):
                 raise ValueError(f"lat/lon out of range: {lat}, {lon}")
             model, scratch = load_model(source, source_type)
-            wx = set_weather_web(model, latf, lonf, start=start, end=end, out_dir=scratch)
-            row["weather_years"] = f"{wx['start']}-{wx['end']}"
-            if wx.get("clock_aligned") is False:
-                raise RuntimeError(f"weather attached but the Clock was not aligned: "
-                                   f"{wx.get('clock_error')}")
+            if weather is not None:
+                wx = weather(model, latf, lonf, scratch) or {}
+                row["weather_years"] = wx.get("years")
+            else:
+                wx = set_weather_web(model, latf, lonf, start=start, end=end, out_dir=scratch)
+                row["weather_years"] = f"{wx['start']}-{wx['end']}"
+                if wx.get("clock_aligned") is False:
+                    raise RuntimeError(f"weather attached but the Clock was not aligned: "
+                                       f"{wx.get('clock_error')}")
             if with_soil:
                 try:
                     set_soil_web(model, latf, lonf)
@@ -1261,3 +1268,18 @@ def run_points(
         out.append(row)
     report_progress(on_progress, len(points), len(points), "all points done")
     return out
+
+
+@_engine_locked
+def align_clock(model: Any, start: str, end: str) -> int:
+    """Set every Clock to run from ``start`` to ``end`` (ISO dates, e.g. '1990-01-01'), so
+    the simulation covers exactly the days in an attached weather file. Returns how many
+    clocks were set; 0 means none was found or the edit failed."""
+    n = 0
+    try:
+        for clock in [str(c) for c in model.inspect_model("Models.Clock", fullpath=False)]:
+            model.edit_model(model_type="Models.Clock", model_name=clock, Start=start, End=end)
+            n += 1
+    except Exception:
+        return n
+    return n

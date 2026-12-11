@@ -1,0 +1,8 @@
+Number|Station name                             |Latitude|Longitud|Stat|Elevat.|Distance (km)
+ 15526|FINKE POST OFFICE                        |-25.5833|134.5667|NT  |  267.0|  0.0
+ 41023|DALBY POST OFFICE                        |-27.1836|151.2636|QLD |  343.8|1676.2
+ 41522|DALBY AIRPORT                            |-27.1550|151.2650|QLD |  344.0|1676.9
+ 41529|TOOWOOMBA AIRPORT                        |-27.5425|151.9134|QLD |  641.0|1745.0
+ 41038|GOONDIWINDI POST OFFICE                  |-28.5486|150.3075|QLD |  217.0|1585.3
+ 40004|AMBERLEY AMO                             |-27.6297|152.7111|QLD |   24.0|1820.6
+ 10111|NORTHAM                                  |-31.6508|116.6586|WA  |  170.0|1840.1
