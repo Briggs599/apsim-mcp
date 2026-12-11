@@ -287,3 +287,19 @@ class PointsResult:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+@dataclass
+class InitialConditionsResult:
+    """What ``set_initial_conditions`` returns: per soil, the starting water and mineral N
+    now in the model, layer by layer, with totals (mm of plant available water, kg N/ha)."""
+
+    ok: bool
+    session_id: Optional[str]
+    soils: list[dict[str, Any]] = field(default_factory=list)   # [{soil, water?, nitrate?, ammonium?}]
+    applied: list[dict[str, Any]] = field(default_factory=list)  # [{target, property, from, to}]
+    notes: list[str] = field(default_factory=list)
+    error: Optional[str] = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
