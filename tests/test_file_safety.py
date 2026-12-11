@@ -500,3 +500,66 @@ def test_env_example_has_no_active_workdir():
     with open(os.path.join(root, ".env.example"), encoding="utf-8") as fh:
         active = [ln for ln in fh if ln.strip() and not ln.lstrip().startswith("#")]
     assert active == []
+
+
+# --- N12: .env is found from the project root and parsed like a shell would ---
+_ENV_KEYS = ("APSIM_T_BOM", "APSIM_T_COMMENT", "APSIM_T_EXPORT", "APSIM_T_QUOTED",
+             "APSIM_T_HASH_IN_QUOTES", "APSIM_T_WIN")
+
+
+@pytest.fixture
+def clean_env(monkeypatch):
+    for k in _ENV_KEYS:  # setenv then delenv: monkeypatch restores "absent" afterwards
+        monkeypatch.setenv(k, "x")
+        monkeypatch.delenv(k)
+
+
+def test_load_dotenv_handles_bom_comments_and_export(tmp_path, clean_env):
+    from apsim_mcp import server
+
+    env = tmp_path / ".env"
+    env.write_text(
+        "APSIM_T_BOM=first\n"
+        "APSIM_T_COMMENT=600  # seconds\n"
+        "export APSIM_T_EXPORT=yes\n"
+        "APSIM_T_QUOTED=\"a b\"\n"
+        "APSIM_T_HASH_IN_QUOTES='x # y'\n"
+        "APSIM_T_WIN=D:\\my_models\n"
+        "# APSIM_T_IGNORED=1\n",
+        encoding="utf-8-sig",  # Notepad-style BOM before the first key
+    )
+    server.load_dotenv(str(env))
+    assert os.environ["APSIM_T_BOM"] == "first"
+    assert os.environ["APSIM_T_COMMENT"] == "600"
+    assert os.environ["APSIM_T_EXPORT"] == "yes"
+    assert os.environ["APSIM_T_QUOTED"] == "a b"
+    assert os.environ["APSIM_T_HASH_IN_QUOTES"] == "x # y"
+    assert os.environ["APSIM_T_WIN"] == "D:\\my_models"
+    assert "APSIM_T_IGNORED" not in os.environ
+
+
+def test_load_dotenv_existing_env_wins(tmp_path, clean_env, monkeypatch):
+    from apsim_mcp import server
+
+    monkeypatch.setenv("APSIM_T_BOM", "from-shell")
+    env = tmp_path / ".env"
+    env.write_text("APSIM_T_BOM=from-file\n")
+    server.load_dotenv(str(env))
+    assert os.environ["APSIM_T_BOM"] == "from-shell"
+
+
+def test_dotenv_candidates_include_launch_folder_and_project_root(monkeypatch, tmp_path):
+    from apsim_mcp import server
+
+    monkeypatch.setattr(engine, "LAUNCH_CWD", str(tmp_path))
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    assert server._dotenv_candidates() == [str(tmp_path / ".env"), os.path.join(root, ".env")]
+
+
+def test_load_dotenv_default_reads_launch_folder(monkeypatch, tmp_path, clean_env):
+    from apsim_mcp import server
+
+    (tmp_path / ".env").write_text("APSIM_T_EXPORT=launch\n")
+    monkeypatch.setattr(engine, "LAUNCH_CWD", str(tmp_path))
+    server.load_dotenv()
+    assert os.environ["APSIM_T_EXPORT"] == "launch"
