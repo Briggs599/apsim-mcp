@@ -4,6 +4,10 @@ signatures (apsimNGpy 1.5.6), so no engine is needed.
 """
 from __future__ import annotations
 
+import ntpath
+import os
+import sys
+
 import pytest
 
 from apsim_mcp import engine, primitives
@@ -111,7 +115,7 @@ def test_save_model_relative_path_lands_in_upload_dir(reg, launch, monkeypatch, 
     monkeypatch.setenv("APSIM_MCP_UPLOAD_DIR", str(up))
     out = primitives.save_model(sid, "out.apsimx")
     assert out["ok"], out
-    assert out["path"] == str(up / "out.apsimx")
+    assert out["path"] == os.path.realpath(up / "out.apsimx")
 
 
 def test_open_model_relative_path_reads_launch_folder(reg, launch, monkeypatch):
@@ -125,7 +129,7 @@ def test_open_model_relative_path_reads_launch_folder(reg, launch, monkeypatch):
     _wire(monkeypatch, load_model=load)
     ms = primitives.open_model("m.apsimx", "path")
     assert ms.ok, ms.error
-    assert seen["source"] == str(launch / "m.apsimx")
+    assert seen["source"] == os.path.realpath(launch / "m.apsimx")
 
 
 def test_set_weather_relative_met_path_reads_launch_folder(reg, launch, monkeypatch):
@@ -134,4 +138,65 @@ def test_set_weather_relative_met_path_reads_launch_folder(reg, launch, monkeypa
     sid = _open(monkeypatch, set_weather_met=lambda m, met_path: seen.update(p=met_path))
     er = primitives.set_weather(sid, mode="met_file", met_path="Dalby.met")
     assert er.ok, er.error
-    assert seen["p"] == str(launch / "Dalby.met")
+    assert seen["p"] == os.path.realpath(launch / "Dalby.met")
+
+
+# --- N7: the upload jail follows symlinks, ignores case on Windows, leaks nothing --
+@pytest.fixture
+def jail(monkeypatch, tmp_path, launch):
+    j = tmp_path / "jail"
+    j.mkdir()
+    monkeypatch.setenv("APSIM_MCP_UPLOAD_DIR", str(j))
+    return j
+
+
+def test_is_within_ignores_case_on_windows_paths():
+    assert primitives._is_within(r"d:\my_models\x.apsimx", r"D:\my_models", ntpath)
+    assert primitives._is_within(r"D:\My_Models\sub\x.apsimx", r"d:\my_models", ntpath)
+    assert not primitives._is_within(r"D:\my_models2\x.apsimx", r"D:\my_models", ntpath)
+    assert not primitives._is_within(r"C:\my_models\x.apsimx", r"D:\my_models", ntpath)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks need admin rights on Windows")
+def test_symlink_inside_jail_cannot_escape(reg, jail, monkeypatch, tmp_path):
+    secret = tmp_path / "outside"
+    secret.mkdir()
+    (secret / "m.apsimx").write_text("{}")
+    (jail / "link").symlink_to(secret, target_is_directory=True)
+
+    def must_not_load(*a, **k):
+        raise AssertionError("engine.load_model called for a path outside the jail")
+
+    _wire(monkeypatch, load_model=must_not_load)
+    ms = primitives.open_model(str(jail / "link" / "m.apsimx"), "path")
+    assert ms.ok is False and "outside the allowed" in ms.error
+    sid = _open(monkeypatch)
+    out = primitives.save_model(sid, str(jail / "link" / "new.apsimx"))
+    assert out["ok"] is False and "outside" in out["error"]
+
+
+def test_jail_check_runs_before_existence_check(reg, jail, monkeypatch, tmp_path):
+    _wire(monkeypatch)
+    missing = primitives.open_model(str(tmp_path / "missing.apsimx"), "path")
+    (tmp_path / "exists.apsimx").write_text("{}")
+    present = primitives.open_model(str(tmp_path / "exists.apsimx"), "path")
+    # Same answer whether or not the outside file exists.
+    assert missing.ok is False and present.ok is False
+    assert "outside the allowed" in missing.error and "outside the allowed" in present.error
+
+
+def test_met_path_is_jailed(reg, jail, monkeypatch, tmp_path):
+    (tmp_path / "x.met").write_text("[weather.met.weather]\n")
+
+    def must_not_attach(*a, **k):
+        raise AssertionError("set_weather_met called for a path outside the jail")
+
+    sid = _open(monkeypatch, set_weather_met=must_not_attach)
+    er = primitives.set_weather(sid, mode="met_file", met_path=str(tmp_path / "x.met"))
+    assert er.ok is False and "outside the allowed" in er.error
+
+
+def test_met_path_inside_jail_is_allowed(reg, jail, monkeypatch):
+    (jail / "x.met").write_text("[weather.met.weather]\n")
+    sid = _open(monkeypatch)
+    assert primitives.set_weather(sid, mode="met_file", met_path="x.met").ok
