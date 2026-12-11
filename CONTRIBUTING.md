@@ -5,7 +5,7 @@ issue first so we can agree on the approach.
 
 ## Setup
 
-You need Python 3.10 to 3.13 and [uv](https://docs.astral.sh/uv/).
+You need Python 3.11 to 3.13 and [uv](https://docs.astral.sh/uv/).
 
 ```bash
 git clone https://github.com/Briggs599/apsim-mcp
