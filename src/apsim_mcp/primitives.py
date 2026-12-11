@@ -20,7 +20,8 @@ apsimNGpy is never imported here.
 from __future__ import annotations
 
 import functools
-from typing import Any, Callable, Optional, TypeVar
+from collections.abc import Callable
+from typing import Any, Optional, TypeVar
 
 from . import engine, summary
 from .models import (

@@ -15,11 +15,12 @@ import pytest
 pytest.importorskip("fastmcp")
 
 from fastmcp import Client  # noqa: E402
-from test_primitives import FAKE_EM, _FakeFrame, _wire  # noqa: E402
+from fastmcp.exceptions import MCPError  # noqa: E402
 
 from apsim_mcp import __version__, engine, primitives  # noqa: E402
 from apsim_mcp.server import build_server  # noqa: E402
 from apsim_mcp.session import SessionRegistry  # noqa: E402
+from test_primitives import FAKE_EM, _FakeFrame, _wire  # noqa: E402
 
 
 def run(coro: Any) -> Any:
@@ -296,7 +297,7 @@ def test_session_edits_resource(reg, monkeypatch):
             await c.call_tool("edit", {"session_id": sid, "node_path": ".Clock",
                                        "changes": {"Start": "1990-01-01"}})
             log = await c.read_resource(f"apsim://sessions/{sid}/edits")
-            with pytest.raises(Exception):
+            with pytest.raises(MCPError):
                 await c.read_resource("apsim://sessions/nope/edits")
             return log
 
