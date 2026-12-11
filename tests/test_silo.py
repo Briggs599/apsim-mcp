@@ -311,7 +311,10 @@ def test_parse_station_lists():
     assert near[0] == {"id": "41023", "name": "Dalby Post Office", "lat": -27.1836,
                        "lon": 151.2636, "state": "QLD", "elevation_m": 343.8, "distance_km": 0.0}
     named = silo.parse_stations(fx("stations_name_dalby.txt"))
-    assert [s["id"] for s in named] == ["41023", "41522"] and "distance_km" not in named[0]
+    # Real SILO reply (fetched 2026-12-11): header row, padded fields, no trailing pipe.
+    assert [s["id"] for s in named] == ["41023", "41140", "41497", "41522"]
+    assert named[3] == {"id": "41522", "name": "Dalby Airport", "lat": -27.16, "lon": 151.263,
+                        "state": "QLD", "elevation_m": 346.2}
 
 
 def test_parse_stations_rejects_error_text():
@@ -470,7 +473,7 @@ def test_align_clock_failure_returns_zero():
 # --- find_weather_stations --------------------------------------------------
 def test_find_stations_by_name(net):
     r = primitives.find_weather_stations(query="Dalby")
-    assert r["ok"] and [s["id"] for s in r["stations"]] == ["41023", "41522"]
+    assert r["ok"] and [s["id"] for s in r["stations"]] == ["41023", "41140", "41497", "41522"]
     assert q(net.urls[0])["nameFrag"] == "Dalby"
 
 
@@ -493,7 +496,7 @@ def test_find_stations_near_point(net):
 
 def test_find_stations_name_sorted_by_distance(net):
     r = primitives.find_weather_stations(query="Dalby", lat=-27.15, lon=151.265)
-    assert [s["id"] for s in r["stations"]] == ["41522", "41023"]
+    assert [s["id"] for s in r["stations"]][:2] == ["41522", "41497"]
 
 
 def test_find_stations_input_errors(net):
