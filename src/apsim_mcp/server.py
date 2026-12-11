@@ -454,15 +454,18 @@ def build_server() -> FastMCP:
         start: Optional[int] = None, end: Optional[int] = None,
         met_path: Optional[str] = None,
     ) -> EditResult:
-        """Attach weather to the loaded model: NASA POWER data for a point, or your own
-        .met file.
+        """Attach weather to the loaded model: daily NASA POWER data for a point, or your own
+        .met file. For a point, give both start and end years (every Clock is then set to
+        1 Jan start to 31 Dec end) or neither (the model's Clock years are downloaded and the
+        Clock is left alone). NASA POWER daily data starts in 1981, so a Clock that starts
+        earlier needs explicit years. The download goes to the session's scratch folder.
 
         Args:
             session_id: The id from open_model.
             mode: 'point' to download NASA POWER data, 'met_file' to use a .met file.
             lat: Latitude for mode='point'.
             lon: Longitude for mode='point'.
-            start: First year. Pass start and end so the clock is set to match.
+            start: First year, 1981 or later. Give start and end, or neither.
             end: Last year.
             met_path: Path to a .met file for mode='met_file'.
         """
@@ -471,7 +474,9 @@ def build_server() -> FastMCP:
 
     @mcp.tool(title="Attach soil", annotations=FETCH)
     def set_soil(session_id: str, lat: float, lon: float) -> EditResult:
-        """Attach a soil profile for a point from the SoilGrids (ISRIC) global grid.
+        """Attach a soil profile for a point from ISRIC SoilGrids (a 250 m global grid). The
+        profile has six layers to 1 m, the depth SoilGrids covers. For deep-rooted crops a
+        measured soil is better.
 
         Args:
             session_id: The id from open_model.
@@ -523,8 +528,10 @@ def build_server() -> FastMCP:
         with_soil: bool = True, report_name: Optional[str] = None,
     ) -> PointsResult:
         """Run one base model at many sites and return one number per site, ready to map.
-        Each site gets a fresh copy of the model, NASA POWER weather and (if with_soil)
-        SoilGrids soil. A site that fails gets ok=false and does not stop the others.
+        Each site gets a fresh copy of the model, NASA POWER weather for start-end (both or
+        neither; neither means the base model's Clock years) and, if with_soil, a SoilGrids
+        soil for that site. soil_ok and soil_error say when a site fell back to the base
+        soil. A site that fails gets ok=false and does not stop the others.
         APSIM is a point model, so this is many separate runs. Expect 10-30 s per site;
         progress is reported per site. Does not use or change any session.
 
@@ -534,9 +541,9 @@ def build_server() -> FastMCP:
             variable: A column the base model already reports, e.g. 'Yield'.
             agg: How to reduce each site's rows to one number.
             source_type: 'example' or 'path'.
-            start: First weather year.
+            start: First weather year, 1981 or later. Give start and end, or neither.
             end: Last weather year.
-            with_soil: Fetch SoilGrids soil for each site.
+            with_soil: Fetch SoilGrids soil for each site (default true).
             report_name: The report table to read. Default: the first table.
         """
         return primitives.run_points(
