@@ -1,0 +1,27 @@
+[weather.met.weather]
+!Your Ref:  "
+latitude = -27.20  (DECIMAL DEGREES)
+longitude =  151.25  (DECIMAL DEGREES)
+tav = 19.62 (oC) ! Annual average ambient temperature. Based on 1 Jan 1957 to current.
+amp = 13.85 (oC) ! Annual amplitude in mean monthly temperature. Based on 1 Jan 1957 to current.
+!Data Extracted from SILO 'BoM Only' dataset on 20261210 " for APSIM
+!As evaporation is read at 9am, it has been shifted to day before
+!ie The evaporation measured on 20 April is in row for 19 April
+!The 6 digit code indicates the source of the 6 data columns
+!0 actual observation, 1 actual observation composite station
+!2 interpolated from daily observations
+!3 interpolated from daily observations using anomaly interpolation method for CLIMARC data
+!6 synthetic pan
+!7 interpolated long term averages
+!more detailed two digit codes are available in SILO's 'Standard' format files
+!
+!For further information see the documentation on the datadrill
+!  http://www.longpaddock.qld.gov.au/silo
+!
+year  day radn  maxt   mint  rain  evap    vp   code
+ ()   () (MJ/m^2) (oC)  (oC)  (mm)  (mm) (hPa)     ()
+2020   1   28.4  34.1  19.8   0.0   8.9  18.2 222222
+2020   2   27.9  35.6  20.4   0.0   9.4  17.6 222222
+2020   3   12.1  29.3  21.0  14.2   4.1  22.9 222222
+2020   4   21.7  31.0  19.2   3.6   6.2  21.3 222222
+2020   5   29.3  33.4  18.1   0.0   8.8  16.4 222222
