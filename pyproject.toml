@@ -57,8 +57,10 @@ dependencies = [
 # so older install commands such as `pip install "apsim-mcp[engine,serve]"` keep working.
 serve = []
 engine = []
-dev = ["pytest>=8.0", "pytest-cov>=6.0", "ruff>=0.15"]
-all = ["pytest>=8.0", "pytest-cov>=6.0", "ruff>=0.15"]
+# plot_output draws charts with matplotlib. Without it the tool says how to install it.
+plot = ["matplotlib>=3.8"]
+dev = ["pytest>=8.0", "pytest-cov>=6.0", "ruff>=0.15", "matplotlib>=3.8"]
+all = ["pytest>=8.0", "pytest-cov>=6.0", "ruff>=0.15", "matplotlib>=3.8"]
 
 [project.urls]
 Homepage = "https://github.com/Briggs599/apsim-mcp"
