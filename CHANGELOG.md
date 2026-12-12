@@ -71,6 +71,12 @@ GitHub release notes.
   worked out once per bin folder, not with a new `Models --version` process on every call.
 - `apsim-mcp-doctor` and the startup warm-up now start .NET, so "Engine ready" means a run can
   really start. The engine row alone decides it and shows the APSIM version.
+- `set_weather` refuses NASA POWER years before 1981 (where its daily record starts) or an end
+  year that is not complete yet, and says which years to pass. It never changes the run period
+  on its own.
+- SoilGrids soils have six layers to 1 m, the depth SoilGrids covers, and record Latitude,
+  Longitude and DataSource on the Soil node.
+- Downloaded `.met` files go to a uniquely named file in the session's scratch folder.
 
 ### Fixed
 
@@ -137,5 +143,22 @@ GitHub release notes.
 - Range factors (`0 to 1000 step 1`) count every level toward the 64-treatment cap.
 - The edit log keeps list values as lists. `inspect` and `list_variables` show the engine's
   error instead of "node not found".
+- `set_soil` and `run_points` used the same central Iowa soil wherever you asked, because
+  apsimNGpy 1.5.6 ignores the requested point. The soil now comes from the requested point,
+  and the call fails if SoilGrids answered for somewhere else or has no data there. SoilCrop
+  arrays have one value per layer, not three. First reported in the Mage4564/apsim-mcp fork
+  (their B16 and B17).
+- Point weather without start and end raised `TypeError`. Give both, or neither to use the
+  model's Clock years. First reported in the Mage4564/apsim-mcp fork (their B7).
+- Two sites or sessions could share one downloaded `.met` file. First reported in the
+  Mage4564/apsim-mcp fork (their B8).
+- Downloaded weather had the wrong `amp`. `tav` and `amp` are recomputed the way APSIM does.
+  First reported in the Mage4564/apsim-mcp fork (their B14).
+- A NASA POWER refusal showed as `KeyError: 'properties'`. It now says POWER returned an error,
+  for which point and years.
+- Provenance reports `weather_source`, `weather_years` and `soil_source` instead of null.
+  `set_weather` says when the Clock could not be aligned.
+- `run_points`: no rounding to 3 decimals (their B15), one malformed point fails only that
+  point, and each row has `weather_years` and `soil_error`.
 
 [0.1.0]: https://github.com/Briggs599/apsim-mcp/releases/tag/v0.1.0
