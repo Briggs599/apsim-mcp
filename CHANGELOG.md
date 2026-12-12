@@ -112,5 +112,8 @@ GitHub release notes.
   of "apsimNGpy not installed", and flag an `APSIM_BIN_PATH` that is not a folder.
 - A partly applied `edit` names the property that failed, keeps the ones that worked in the edit
   log, and lists the ones not tried.
+- On Windows without APSIM, the first tool call no longer waits minutes while apsimNGpy searches
+  every drive for an install. The server passes apsimNGpy the folder it found, or reports that
+  APSIM is not installed.
 
 [0.1.0]: https://github.com/Briggs599/apsim-mcp/releases/tag/v0.1.0
