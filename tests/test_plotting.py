@@ -253,7 +253,7 @@ def test_plot_output_to_file_respects_upload_jail(sid, tmp_path, monkeypatch):
     primitives.run_model(sid)
     out = tmp_path / "outside.png"
     res = primitives.plot_output(sid, "box", y="Yield", to_file=str(out))
-    assert res.ok is False and "outside the allowed dir" in res.error and not out.exists()
+    assert res.ok is False and "outside the allowed" in res.error and not out.exists()
     sneaky = jail / ".." / "escape.png"
     res = primitives.plot_output(sid, "box", y="Yield", to_file=str(sneaky))
     assert res.ok is False and not (tmp_path / "escape.png").exists()
@@ -288,7 +288,7 @@ def test_server_tool_returns_text_and_image(sid):
             ok = await c.call_tool("plot_output", {"session_id": sid, "kind": "box",
                                                    "y": "Yield", "group_by": "N"})
             bad = await c.call_tool("plot_output", {"session_id": sid, "kind": "box",
-                                                    "y": "nope"})
+                                                    "y": "nope"}, raise_on_error=False)
             return ok, bad
 
     ok, bad = asyncio.run(call())
@@ -298,6 +298,9 @@ def test_server_tool_returns_text_and_image(sid):
     import base64
 
     assert base64.b64decode(ok.content[1].data)[:8] == PNG_MAGIC
+    assert ok.is_error is False and ok.structured_content["n_points"] > 0
+    assert "image" not in ok.structured_content
+    assert bad.is_error is True
     assert [b.type for b in bad.content] == ["text"]
     assert "plot_output failed" in bad.content[0].text
 
@@ -356,6 +359,19 @@ def test_renders_from_several_threads():
     assert charts[0].images["png"] == charts[3].images["png"]
 
 
+def test_plot_output_to_file_will_not_replace_a_file(sid, tmp_path):
+    primitives.run_model(sid)
+    target = tmp_path / "chart.png"
+    target.write_bytes(b"keep me")
+    res = primitives.plot_output(sid, "box", y="Yield", group_by="N", to_file=str(target))
+    assert res.ok is False and "already exists" in res.error
+    assert target.read_bytes() == b"keep me"
+    res = primitives.plot_output(sid, "box", y="Yield", group_by="N", to_file=str(target),
+                                 overwrite=True)
+    assert res.ok, res.error
+    assert target.read_bytes()[:8] == PNG_MAGIC
+
+
 def test_plot_output_group_by_number_after_json_decoding(sid, monkeypatch):
     # server._coerce_json turns a column named "2020" into the int 2020.
     frame = pd.DataFrame({"2020": ["a", "b"], "Yield": [1.0, 2.0]})
@@ -380,5 +396,5 @@ def test_plot_output_to_file_symlink_cannot_leave_the_jail(sid, tmp_path, monkey
     monkeypatch.setenv("APSIM_MCP_UPLOAD_DIR", str(jail))
     primitives.run_model(sid)
     res = primitives.plot_output(sid, "box", y="Yield", to_file=str(jail / "link" / "x.png"))
-    assert res.ok is False and "outside the allowed dir" in res.error
+    assert res.ok is False and "outside the allowed" in res.error
     assert not (outside / "x.png").exists()

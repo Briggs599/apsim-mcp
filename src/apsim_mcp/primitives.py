@@ -1068,6 +1068,7 @@ def plot_output(
     table: str = "Report",
     title: Optional[str] = None,
     to_file: Optional[str] = None,
+    overwrite: bool = False,
 ):
     """Draw a chart of a results table from the last run and return it as PNG bytes.
 
@@ -1076,7 +1077,9 @@ def plot_output(
     (probability of exceeding each y value, one curve per group). ``group_by`` names one
     or more columns, such as a factor; number-like levels ("0", "80", "160") sort by value.
     ``to_file`` (a .png or .svg path) also saves the chart, under the same write rules as
-    save_model. The table is read the same way as read_output, so factorial results work."""
+    export_output: inside APSIM_MCP_UPLOAD_DIR when it is set, and never over an existing
+    file unless ``overwrite`` is True. The table is read the same way as read_output, so
+    factorial results work."""
     from . import plotting
     from .models import PlotResult
 
@@ -1104,11 +1107,15 @@ def plot_output(
         ok2, resolved = _validate_write_path(to_file, ext="." + fmt)
         if not ok2:
             return fail(resolved)
+        import os
+
+        if not overwrite and os.path.exists(resolved):
+            return fail(f"{resolved} already exists; pass overwrite=True to replace it.")
 
     try:
         frame = engine.results_frame(sess.results_model or sess.model, table)
     except Exception as e:
-        return fail(f"could not read table '{table}' ({type(e).__name__}: {e}).")
+        return fail(f"could not read table '{table}': {format_error(e, limit=800)}")
     if frame is None or not hasattr(frame, "columns"):
         return fail(f"table '{table}' has no data (check run_model's manifest for table names).")
 
