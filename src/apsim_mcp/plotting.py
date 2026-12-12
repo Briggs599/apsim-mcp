@@ -1,7 +1,7 @@
 """Draw a chart of a results table and return it as PNG (or SVG) bytes.
 
 Pure: it takes a pandas DataFrame and knows nothing about sessions or the engine.
-matplotlib is an optional extra (``pip install "apsim-mcp[plot]"``). It is imported only
+matplotlib is a dependency of apsim-mcp. It is imported only
 when a chart is drawn, through the object API (no pyplot, no global backend state), so
 the rest of the package imports without it.
 
@@ -24,8 +24,8 @@ from dataclasses import dataclass, field
 from typing import Any, Optional, Union
 
 KINDS = ("line", "box", "scatter", "bar", "cdf")
-INSTALL_HINT = ('plot_output needs matplotlib and pandas. Install them with: '
-                'pip install "apsim-mcp[plot]"')
+INSTALL_HINT = ('plot_output needs matplotlib and pandas, which install with apsim-mcp. '
+                'Reinstall it, e.g. `uvx --refresh apsim-mcp` or `pip install -U apsim-mcp`.')
 
 # 1200 x 750 px.
 _WIDTH_IN, _HEIGHT_IN, _DPI = 8.0, 5.0, 150

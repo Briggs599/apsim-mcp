@@ -96,33 +96,27 @@ source = { editable = "." }
 dependencies = [
     { name = "apsimngpy" },
     { name = "fastmcp" },
+    { name = "matplotlib" },
     { name = "pandas" },
 ]
 
 [package.optional-dependencies]
 all = [
-    { name = "matplotlib" },
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "ruff" },
 ]
 dev = [
-    { name = "matplotlib" },
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "ruff" },
-]
-plot = [
-    { name = "matplotlib" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "apsimngpy", specifier = ">=1.5.6" },
     { name = "fastmcp", specifier = ">=4.2,<5" },
-    { name = "matplotlib", marker = "extra == 'all'", specifier = ">=3.8" },
-    { name = "matplotlib", marker = "extra == 'dev'", specifier = ">=3.8" },
-    { name = "matplotlib", marker = "extra == 'plot'", specifier = ">=3.8" },
+    { name = "matplotlib", specifier = ">=3.8" },
     { name = "pandas", specifier = ">=2.1" },
     { name = "pytest", marker = "extra == 'all'", specifier = ">=8.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
