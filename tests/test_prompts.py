@@ -18,6 +18,8 @@ PROMPT_NAMES = {"nitrogen_rate_trial", "sowing_date_comparison", "yield_at_locat
                 "explain_model", "soil_water_balance"}
 TOOL_NAMES = {"list_models", "open_model", "inspect", "edit", "set_weather", "set_soil",
               "list_variables", "add_output", "run_model", "run_points", "read_output",
+              "export_output", "plot_output", "list_runs", "compare_runs", "n_response",
+              "set_initial_conditions", "find_weather_stations", "find_soils",
               "save_model", "close_model"}
 
 
@@ -157,7 +159,7 @@ def test_prompts_register_and_render_over_mcp():
             return listed, n_rate, swb
 
     listed, n_rate, swb = asyncio.run(go())
-    assert PROMPT_NAMES <= set(listed)
+    assert set(listed) >= PROMPT_NAMES
     args = {a.name: a for a in listed["nitrogen_rate_trial"].arguments}
     assert args["crop"].required and not args["rates"].required
     assert args["lat"].description  # docstring Args reach the client
@@ -204,12 +206,21 @@ def test_skill_covers_every_tool():
     assert not missing, missing
 
 
-def test_prompts_steer_away_from_broken_soil_fetch():
-    """apsimNGpy 1.5.6's SoilGrids fetch ignores lat/lon; prompts must not ask for it."""
+def test_tool_names_match_the_server():
+    pytest.importorskip("fastmcp")
+    from apsim_mcp.server import build_server
+
+    tools = asyncio.run(build_server().list_tools())
+    assert {t.name for t in tools} == TOOL_NAMES
+
+
+def test_prompts_use_the_soil_and_analysis_tools():
+    """The SoilGrids point bug is fixed, so prompts use local soils and say which soil ran."""
     n = prompts.nitrogen_rate_trial("Wheat", "-27", "151", "1990", "2020")
-    assert "Do not call `set_soil`" in n
+    assert "`find_soils(" in n and 'source="apsoil"' in n and "`n_response(" in n
+    assert "Iowa" not in n
     pts = prompts.yield_at_locations("Wheat", "A -27 151")
-    assert "with_soil=false)" in pts and "with_soil=<" not in pts
+    assert "with_soil=true)" in pts and "soil_error" in pts and "Iowa" not in pts
 
 
 def test_skill_uses_real_wheat_manager_names():
