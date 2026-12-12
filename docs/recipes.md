@@ -74,6 +74,7 @@ Tips:
 - `set_soil(source="apsoil", lat=..., lon=...)` takes the nearest soil within 30 km instead of a name.
 - It refuses a soil that has no crop values for a crop the model grows, and changes nothing. Pick another soil, or ask which crops each soil covers.
 - Starting water keeps the model's fraction full. Pass `fraction_full` (0 to 1) to change it, or see recipe 4.
+- In the US, `set_soil(session_id, source="ssurgo", lat=..., lon=...)` takes the county soil survey's main soil at the point, to 2 m. Crop lower limits are LL15, so check them if you have local data.
 - Outside APSoil's coverage, `set_soil(session_id, lat=..., lon=...)` builds a soil from ISRIC SoilGrids: six layers to 1 m, with generic crop values. It is a global grid, not a survey of your paddock, so treat it as a starting point.
 - Soil often matters more than anything else you change. Check it before you compare runs or sites.
 

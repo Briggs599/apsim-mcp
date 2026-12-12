@@ -600,7 +600,7 @@ def test_tool_set_soil_apsoil_write_failure_warns(reg, monkeypatch):
     ({"source": "apsoil"}, "needs soil_name"),
     ({"source": "apsoil", "lat": -28.0}, "both lat and lon"),
     ({"source": "apsoil", "soil_name": NO036, "fraction_full": 1.5}, "fraction_full"),
-    ({"source": "ssurgo", "lat": 1.0, "lon": 2.0}, "source must be"),
+    ({"source": "polaris", "lat": 1.0, "lon": 2.0}, "source must be"),
 ])
 def test_tool_set_soil_apsoil_bad_input(reg, monkeypatch, kw, msg):
     sid = _session(reg)
