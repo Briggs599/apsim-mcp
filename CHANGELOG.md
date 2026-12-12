@@ -51,6 +51,10 @@ GitHub release notes.
   linear-plateau and quadratic-plateau curves per season and pooled, and gives the agronomic
   optimum. With a grain price and an N price you give it, it also gives the economic optimum
   (EONR) and margin per rate, plus P10/P50/P90 yield and margin per rate across seasons.
+- `set_initial_conditions` sets a paddock's starting soil water and mineral N from grower
+  numbers: "60% full" or mm of plant available water, and kg N/ha of nitrate and ammonium,
+  optionally to a depth such as a 0-90 cm soil test. It writes the per-layer values in each
+  node's own units, logs them as edits, and writes nothing if a value is out of range.
 
 ### Changed
 

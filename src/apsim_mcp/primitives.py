@@ -27,11 +27,12 @@ import re
 from collections.abc import Callable
 from typing import Any, Optional, TypeVar
 
-from . import engine, frames, history, summary
+from . import engine, frames, history, initial, summary
 from .errors import format_error, is_timeout
 from .models import (
     EditResult,
     ExampleList,
+    InitialConditionsResult,
     ModelSummary,
     NodeInfo,
     NodeList,
@@ -1527,3 +1528,204 @@ def n_response(
         res.notes.append("The last run was not a factorial. For a response curve, run_model "
                          "with factors=[{'name': 'N', 'path': ..., 'values': [0, 40, 80, ...]}].")
     return res
+
+
+# ---------------------------------------------------------------------------
+# starting soil water and mineral N
+# ---------------------------------------------------------------------------
+_IC_NOTES = [
+    "These are starting values. APSIM loads them once, on the Clock start date. In a "
+    "multi-year run they are not reset each season. If the clock starts well before sowing, "
+    "the fallow will change them by sowing day.",
+    "Plant available water is measured above LL15 (not a crop lower limit).",
+]
+
+
+def _node_params(model: Any, path: str) -> dict[str, Any]:
+    info = engine.inspect_params_by_path(model, path)
+    p = info.get("Parameters", info) if isinstance(info, dict) else {}
+    return p if isinstance(p, dict) else {}
+
+
+def _round_list(values: list[float], nd: int = 6) -> list[float]:
+    return [round(float(v), nd) for v in values]
+
+
+def _plan_soil(model: Any, rec: dict[str, Any], req: dict[str, Any]) -> dict[str, Any]:
+    """Work out every write for one soil without touching the model. Raises ValueError
+    with a plain reason if a node or property is missing or a value is out of range."""
+    soil = rec["soil"]
+    if not rec.get("physical"):
+        raise ValueError(f"no Physical node under {soil}")
+    phys = _node_params(model, rec["physical"])
+    if not phys:
+        raise ValueError(f"could not read {rec['physical']}")
+    p_thick = initial.as_floats(phys.get("Thickness"), "Physical.Thickness")
+    p_ll15 = initial.as_floats(phys.get("LL15"), "Physical.LL15")
+    p_dul = initial.as_floats(phys.get("DUL"), "Physical.DUL")
+    want_n = req["nitrate_kg_ha"] is not None or req["ammonium_kg_ha"] is not None
+    p_bd = initial.as_floats(phys.get("BD"), "Physical.BD") if want_n else None
+    if not (len(p_ll15) == len(p_dul) == len(p_thick)):
+        raise ValueError(f"{rec['physical']}: Thickness, LL15 and DUL have different lengths")
+    depth = req["depth_mm"]
+    initial.check_depth(p_thick, depth)
+
+    plan: dict[str, Any] = {"soil": soil, "writes": [], "report": {"soil": soil}}
+
+    if req["water_fraction_full"] is not None or req["water_mm"] is not None:
+        wpath = rec.get("water")
+        if not wpath:
+            raise ValueError(f"no Water node under {soil}")
+        w = _node_params(model, wpath)
+        thick = initial.as_floats(w.get("Thickness") or p_thick, f"{wpath}.Thickness")
+        old = initial.as_floats(w.get("InitialValues"), f"{wpath}.InitialValues")
+        if len(old) != len(thick):
+            raise ValueError(f"{wpath}: InitialValues has {len(old)} layers but Thickness has "
+                             f"{len(thick)}")
+        ll15 = initial.map_concentration(p_ll15, p_thick, thick)
+        dul = initial.map_concentration(p_dul, p_thick, thick)
+        res = initial.water_layers(
+            thick, ll15, dul, old, fraction_full=req["water_fraction_full"],
+            paw_mm=req["water_mm"], depth_mm=depth, filled_from=req["filled_from"])
+        new = _round_list(res["values"])
+        rep = initial.water_report(thick, ll15, dul, new, old)
+        rep.update({"node": wpath, "filled_from": req["filled_from"],
+                    "paw_mm_set_in_depth": round(res["paw_mm_target"], 1),
+                    "pawc_mm_in_depth": round(res["pawc_mm_in_depth"], 1)})
+        plan["writes"].append((wpath, old, new))
+        plan["report"]["water"] = rep
+
+    for key, label, node_key in (("nitrate_kg_ha", "nitrate", "no3"),
+                                 ("ammonium_kg_ha", "ammonium", "nh4")):
+        amount = req[key]
+        if amount is None:
+            continue
+        spath = rec.get(node_key)
+        if not spath:
+            raise ValueError(f"no {node_key.upper()} solute node under {soil}")
+        s = _node_params(model, spath)
+        thick = initial.as_floats(s.get("Thickness") or p_thick, f"{spath}.Thickness")
+        old = initial.as_floats(s.get("InitialValues"), f"{spath}.InitialValues")
+        if len(old) != len(thick):
+            raise ValueError(f"{spath}: InitialValues has {len(old)} layers but Thickness has "
+                             f"{len(thick)}")
+        if "InitialValuesUnits" not in s:
+            raise ValueError(f"could not read {spath}.InitialValuesUnits (ppm or kg/ha)")
+        units = initial.parse_units(s.get("InitialValuesUnits"))
+        initial.check_depth(thick, depth)
+        bd = initial.map_concentration(p_bd, p_thick, thick)
+        res = initial.nitrogen_layers(amount, thick, bd, units, old, depth)
+        new = _round_list(res["values"])
+        rep = initial.nitrogen_report(thick, bd, units, new, old)
+        rep.update({"node": spath, "kg_ha_set_in_depth": round(amount, 1)})
+        plan["writes"].append((spath, old, new))
+        plan["report"][label] = rep
+    return plan
+
+
+@_session_locked
+def set_initial_conditions(
+    session_id: str, water_fraction_full: Optional[float] = None,
+    water_mm: Optional[float] = None, nitrate_kg_ha: Optional[float] = None,
+    ammonium_kg_ha: Optional[float] = None, depth_cm: Optional[float] = None,
+    filled_from: str = "top",
+) -> InitialConditionsResult:
+    """Set the soil's starting water and mineral N from the totals a grower knows, e.g.
+    "the profile is 60% full" or "80 kg nitrate N in the top 90 cm".
+
+    Water: ``water_fraction_full`` (0-1 of plant available water capacity) or ``water_mm``
+    (mm of plant available water above LL15), not both. ``filled_from='top'`` fills layers
+    to DUL from the surface down (a wetting front); ``'evenly'`` gives every layer the same
+    fraction. Nitrogen: ``nitrate_kg_ha`` / ``ammonium_kg_ha`` are kg N/ha, spread in
+    proportion to layer thickness and written in the node's own units (ppm or kg/ha).
+    ``depth_cm`` limits every change to the top of the profile (default: whole profile);
+    layers below keep their current values. Applies to every soil in the model.
+
+    Writes Water.InitialValues and NO3/NH4 InitialValues, logs each as an edit, and returns
+    the per-layer values plus total mm PAW and kg N/ha. Nothing is written if any check
+    fails. These are start-of-simulation values: they apply once, on the Clock start date."""
+    sess, err = _get_session(session_id)
+    if err:
+        return InitialConditionsResult(ok=False, session_id=session_id, error=err)
+    try:
+        req = initial.validate_request(water_fraction_full, water_mm, nitrate_kg_ha,
+                                       ammonium_kg_ha, depth_cm, filled_from)
+    except ValueError as e:
+        return InitialConditionsResult(ok=False, session_id=session_id, error=str(e))
+    try:
+        records = engine.soil_nodes(sess.model)
+    except Exception as e:
+        return InitialConditionsResult(
+            ok=False, session_id=session_id,
+            error=f"could not find the soil nodes: {format_error(e, limit=800)}")
+    if not records:
+        return InitialConditionsResult(
+            ok=False, session_id=session_id,
+            error="no Soil node found in this model. Attach one with set_soil, or check "
+                  "inspect(session_id, node_type='Models.Soils.Soil').")
+
+    plans = []
+    for rec in records:
+        try:
+            plans.append(_plan_soil(sess.model, rec, req))
+        except Exception as e:
+            reason = str(e) if isinstance(e, ValueError) else format_error(e, limit=800)
+            return InitialConditionsResult(
+                ok=False, session_id=session_id,
+                error=reason, notes=["Nothing was changed."])
+
+    written: list[tuple[str, list[float], list[float]]] = []
+    for plan in plans:
+        for path, old, new in plan["writes"]:
+            try:
+                engine.edit_by_path(sess.model, path, {"InitialValues": new})
+            except Exception as e:
+                rollback_failed = []
+                for wpath, wold, _ in reversed(written):
+                    try:
+                        engine.edit_by_path(sess.model, wpath, {"InitialValues": wold})
+                    except Exception:
+                        rollback_failed.append(wpath)
+                notes = ["Earlier writes in this call were undone."]
+                if rollback_failed:
+                    notes = [f"Could not undo the write to: {', '.join(rollback_failed)}. "
+                             "Reopen the model to be safe."]
+                return InitialConditionsResult(
+                    ok=False, session_id=session_id,
+                    error=f"APSIM rejected InitialValues on {path}: "
+                          f"{format_error(e, limit=800)}",
+                    notes=notes)
+            written.append((path, old, new))
+
+    applied: list[dict[str, Any]] = []
+    asked = {k: v for k, v in (("water_fraction_full", water_fraction_full),
+                               ("water_mm", water_mm), ("nitrate_kg_ha", nitrate_kg_ha),
+                               ("ammonium_kg_ha", ammonium_kg_ha), ("depth_cm", depth_cm))
+             if v is not None}
+    if water_fraction_full is not None or water_mm is not None:
+        asked["filled_from"] = filled_from
+    for path, old, new in written:
+        entry = {"target": path, "property": "InitialValues",
+                 "from": _round_list(old, 4), "to": _round_list(new, 4)}
+        applied.append(entry)
+        sess.log_edit(path, {"property": "InitialValues", "from": entry["from"],
+                             "to": entry["to"], "via": "set_initial_conditions",
+                             "request": asked})
+
+    notes = list(_IC_NOTES)
+    if req["depth_mm"] is not None:
+        notes.append(f"Only the top {req['depth_mm'] / 10:g} cm was changed; deeper layers "
+                     "kept their values. A layer that crosses that depth is a mix of new "
+                     "and old, by thickness.")
+        for p in plans:
+            w = p["report"].get("water")
+            if w and w.get("fraction_full") is not None:
+                notes.append(
+                    f"{p['soil']}: {w['paw_mm_set_in_depth']:g} mm PAW set in the top "
+                    f"{req['depth_mm'] / 10:g} cm; the whole profile now holds "
+                    f"{w['total_paw_mm']:g} mm ({w['fraction_full']:.0%} full).")
+    if len(plans) > 1:
+        notes.append(f"Applied to all {len(plans)} soils in the model.")
+    return InitialConditionsResult(ok=True, session_id=session_id,
+                                   soils=[p["report"] for p in plans],
+                                   applied=applied, notes=notes)
