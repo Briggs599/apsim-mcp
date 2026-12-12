@@ -9,6 +9,7 @@ Imports are absolute so the fastmcp CLI can load this file directly, e.g.
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -20,7 +21,7 @@ from fastmcp.exceptions import ResourceError
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 from fastmcp.tools import ToolResult
 from fastmcp.utilities.json_schema import compress_schema
-from mcp_types import ToolAnnotations
+from mcp_types import ImageContent, TextContent, ToolAnnotations
 from pydantic import Field, TypeAdapter
 from typing_extensions import TypedDict
 
@@ -92,6 +93,28 @@ _SAVE_SCHEMA = {
         "error": {"type": "string"},
     },
     "required": ["ok", "session_id"],
+}
+_PLOT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "ok": {"type": "boolean"},
+        "session_id": {"type": "string"},
+        "kind": {"type": "string"},
+        "table": {"type": "string"},
+        "y": {"type": ["string", "null"]},
+        "x": {"type": ["string", "null"]},
+        "group_by": {"type": "array", "items": {"type": "string"}},
+        "title": {"type": ["string", "null"]},
+        "n_points": {"type": "integer", "description": "Rows plotted."},
+        "n_dropped": {"type": "integer",
+                      "description": "Rows left out for a missing or infinite value."},
+        "groups": {"type": "array", "items": {"type": "object"},
+                   "description": "Per-group numbers: n and median, mean or exceedance values."},
+        "file": {"type": ["string", "null"], "description": "The file written by to_file."},
+        "notes": {"type": "array", "items": {"type": "string"}},
+        "error": {"type": ["string", "null"]},
+    },
+    "required": ["ok", "session_id", "kind", "table"],
 }
 _CLOSE_SCHEMA = {
     "type": "object",
@@ -427,6 +450,50 @@ def build_server() -> FastMCP:
             group_by=_as_list(group_by), agg=agg,
             resample=resample, limit=limit, offset=offset,
         )
+
+    @mcp.tool(title="Plot results", annotations=EXPORT, output_schema=_PLOT_SCHEMA)
+    def plot_output(
+        session_id: str, kind: Literal["line", "box", "scatter", "bar", "cdf"], y: str,
+        x: Optional[str] = None, group_by: Union[list[str], str, None] = None,
+        table: str = "Report", title: Optional[str] = None, to_file: Optional[str] = None,
+        overwrite: bool = False,
+    ) -> ToolResult:
+        """Draw a chart of results from the last run and show it in the chat as an image.
+        Use this instead of writing chart code or SVG by hand. Returns the PNG and a short
+        text summary (points, groups, per-group median or mean), so you can quote numbers
+        without reading them off the image. Rows with a missing or infinite value are left
+        out and counted. At most 40 groups; number-like levels ("0", "80") sort by value.
+
+        Kinds:
+        - 'line': y over x, one line per group. x defaults to the date column (Clock.Today),
+          so a daily report gives a time series, e.g. soil water by N rate.
+        - 'box': spread of y in each group, median marked. Best for factorials, e.g.
+          kind='box', y='Yield', group_by='N'.
+        - 'scatter': y against x (x required).
+        - 'bar': mean of y in each group.
+        - 'cdf': chance of exceeding each y value, one curve per group (yield exceedance).
+
+        Args:
+            session_id: The id from open_model.
+            kind: 'line', 'box', 'scatter', 'bar' or 'cdf'.
+            y: A numeric column from run_model's manifest, e.g. 'Yield'.
+            x: The x column for 'line' and 'scatter'. Default for 'line': the date column.
+            group_by: One column or a list, e.g. 'N' or ["N", "Cultivar"].
+            table: A table name from run_model's result.
+            title: Chart title. Default: made from y and group_by.
+            to_file: Also save the chart to this .png or .svg path. If
+                APSIM_MCP_UPLOAD_DIR is set, the path must be inside it.
+            overwrite: Replace to_file if it already exists.
+        """
+        res = primitives.plot_output(
+            session_id, kind=kind, y=y, x=x, group_by=group_by, table=table, title=title,
+            to_file=to_file, overwrite=overwrite,
+        )
+        content: list[Any] = [TextContent(type="text", text=res.summary_text())]
+        if res.ok:
+            content.append(ImageContent(type="image", mimeType="image/png",
+                                        data=base64.b64encode(res.image).decode("ascii")))
+        return ToolResult(content=content, structured_content=res.to_dict())
 
     @mcp.tool(title="Export results to CSV", annotations=EXPORT)
     def export_output(

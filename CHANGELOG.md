@@ -38,6 +38,10 @@ GitHub release notes.
 - Read-only MCP resources: `apsim://examples` and `apsim://sessions/{session_id}/edits`.
 - Progress notifications: one per site in `run_points`, one per stage in a factorial
   `run_model`.
+- `plot_output` draws a chart of a results table (line, box, scatter, bar or exceedance curve)
+  and returns it as an image in the chat, with a short text summary of the numbers. `to_file`
+  also saves a `.png` or `.svg`, and will not replace an existing file unless
+  `overwrite=True`. Needs matplotlib: `pip install "apsim-mcp[plot]"`.
 
 ### Changed
 
@@ -160,5 +164,7 @@ GitHub release notes.
   `set_weather` says when the Clock could not be aligned.
 - `run_points`: no rounding to 3 decimals (their B15), one malformed point fails only that
   point, and each row has `weather_years` and `soil_error`.
+- The upload-dir write jail resolves symlinks on both sides, so a link inside the folder cannot
+  send a write outside it.
 
 [0.1.0]: https://github.com/Briggs599/apsim-mcp/releases/tag/v0.1.0

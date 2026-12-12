@@ -100,6 +100,54 @@ class OutputPage:
 
 
 @dataclass
+class PlotResult:
+    """What ``plot_output`` returns: a chart of one results table as PNG bytes, plus what
+    was plotted. ``image`` is left out of ``to_dict``; the server sends it as MCP image
+    content next to ``summary_text()``."""
+
+    ok: bool
+    session_id: str
+    kind: str
+    table: str
+    y: Optional[str] = None
+    x: Optional[str] = None
+    group_by: list[str] = field(default_factory=list)
+    title: Optional[str] = None
+    n_points: int = 0
+    n_dropped: int = 0
+    groups: list[dict[str, Any]] = field(default_factory=list)   # [{group, n, median|mean, ...}]
+    file: Optional[str] = None                                    # path written by to_file
+    notes: list[str] = field(default_factory=list)
+    error: Optional[str] = None
+    image: bytes = field(default=b"", repr=False)                 # PNG, not serialised
+
+    def to_dict(self) -> dict[str, Any]:
+        d = asdict(self)
+        d.pop("image", None)
+        return d
+
+    def summary_text(self) -> str:
+        """A short plain-text account of the chart, so the model can talk about the numbers
+        without reading them off the image."""
+        if not self.ok:
+            return f"plot_output failed: {self.error}"
+        lines = [f"{self.title} ({self.kind} chart of table '{self.table}'): "
+                 f"{self.n_points} points"
+                 + (f" in {len(self.groups)} groups by {', '.join(self.group_by)}."
+                    if self.group_by else ".")]
+        for g in self.groups[:20]:
+            stats = ", ".join(f"{k} {v:g}" if isinstance(v, (int, float)) else f"{k} {v}"
+                              for k, v in g.items() if k != "group" and v is not None)
+            lines.append(f"- {g['group']}: {stats}")
+        if len(self.groups) > 20:
+            lines.append(f"- ... {len(self.groups) - 20} more groups")
+        if self.file:
+            lines.append(f"Saved to {self.file}")
+        lines.extend(f"Note: {n}" for n in self.notes)
+        return "\n".join(lines)
+
+
+@dataclass
 class ModelSummary:
     """What ``open_model`` / ``describe_model`` return: the structure of a loaded
     model so an LLM can navigate it (node paths, simulations, reports + their
