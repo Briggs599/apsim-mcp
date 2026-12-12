@@ -27,7 +27,7 @@ import re
 from collections.abc import Callable
 from typing import Any, Optional, TypeVar
 
-from . import engine, frames, history, initial, silo, summary
+from . import engine, era5, frames, history, initial, metsource, silo, summary
 from .errors import format_error, is_timeout
 from .models import (
     EditResult,
@@ -1260,9 +1260,18 @@ def set_weather(
     sess, err = _get_session(session_id)
     if err:
         return EditResult(ok=False, session_id=session_id, error=err)
-    if source not in ("nasa", "silo"):
+    if source not in _weather_sources():
         return EditResult(ok=False, session_id=session_id,
-                          error="source must be 'nasa' or 'silo'.")
+                          error=f"source must be {_weather_sources_text()}.")
+    if source in _MET_DOWNLOADS:
+        if station not in (None, ""):
+            return EditResult(ok=False, session_id=session_id,
+                              error="station only works with source='silo'.")
+        if mode != "point":
+            return EditResult(ok=False, session_id=session_id,
+                              error=f"source='{source}' downloads weather for a point; use "
+                                    "mode='point' with lat and lon.")
+        return _set_weather_download(sess, source, lat, lon, start, end)
     if mode == "point" and (source == "silo" or station not in (None, "")):
         return _set_weather_silo(sess, lat, lon, start, end, station)
     notes: list[str] = []
@@ -1538,13 +1547,26 @@ def run_points(
     if source_type == "example" and _example_name_error(source):
         return PointsResult(ok=False, variable=variable, agg=agg,
                             error=_example_name_error(source))
-    if weather_source not in ("nasa", "silo"):
+    if weather_source not in _weather_sources():
         return PointsResult(ok=False, variable=variable, agg=agg,
-                            error="weather_source must be 'nasa' or 'silo'.")
-    no_email = silo.email_problem() if weather_source == "silo" else None
-    if no_email:
-        return PointsResult(ok=False, variable=variable, agg=agg, error=no_email)
-    hook = _silo_point_weather(start, end) if weather_source == "silo" else None
+                            error=f"weather_source must be {_weather_sources_text()}.")
+    dl_mod = _MET_DOWNLOADS.get(weather_source)
+    if weather_source == "silo":
+        no_setup = silo.email_problem()
+    elif dl_mod is not None:
+        no_setup = dl_mod.setup_problem()
+    else:
+        no_setup = None
+    if no_setup:
+        return PointsResult(ok=False, variable=variable, agg=agg, error=no_setup)
+    if weather_source == "silo":
+        hook = _silo_point_weather(start, end)
+        wx, wx_credit = "SILO DataDrill", silo.ATTRIBUTION
+    elif dl_mod is not None:
+        hook = _download_point_weather(weather_source, start, end)
+        wx, wx_credit = dl_mod.LABEL, dl_mod.ATTRIBUTION
+    else:
+        hook, wx, wx_credit = None, "NASA POWER", None
     if source_type == "path":
         ok, resolved = _validate_upload_path(source)
         if not ok:
@@ -1564,7 +1586,6 @@ def run_points(
                             error=f"run_points could not start: {format_error(e, limit=800)}")
     n_ok = sum(1 for r in rows if r.get("ok"))
     n_soil = sum(1 for r in rows if r.get("soil_ok"))
-    wx = "SILO DataDrill" if hook else "NASA POWER"
     spans = sorted({r["weather_years"] for r in rows if r.get("weather_years")})
     soil_note = (f"a SoilGrids soil for its own lat/lon at {n_soil}/{len(rows)} points (0-100 "
                  "cm; the rest ran on the base model's soil, see soil_error)"
@@ -1581,7 +1602,7 @@ def run_points(
             "model estimates, not measurements — map RELATIVE differences, not absolute values.",
             "APSIM is a point model: this is many independent site runs, not a spatial grid. A "
             "point with ok=false failed on its own and did not stop the others.",
-        ] + ([silo.ATTRIBUTION] if hook else []),
+        ] + ([wx_credit] if wx_credit else []),
     )
 
 
@@ -1883,6 +1904,92 @@ def _silo_point_weather(start: Optional[int], end: Optional[int]) -> Any:
             raise RuntimeError("SILO weather attached but no Clock could be set to "
                                f"{dl.start.isoformat()} .. {dl.finish.isoformat()}")
         return {"years": dl.years, "label": dl.label}
+    return attach
+
+
+# ---------------------------------------------------------------------------
+# downloaded daily weather (sources that serve tables, turned into .met here)
+# ---------------------------------------------------------------------------
+# source name -> module following the metsource contract (LABEL, ATTRIBUTION,
+# setup_problem, fetch_met, redact). Each source PR adds its own entry.
+_MET_DOWNLOADS: dict[str, Any] = {}
+_MET_DOWNLOADS["era5"] = era5
+
+
+def _weather_sources() -> tuple[str, ...]:
+    return ("nasa", "silo", *_MET_DOWNLOADS)
+
+
+def _weather_sources_text() -> str:
+    names = [f"'{n}'" for n in _weather_sources()]
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " or " + names[-1]
+
+
+def _set_weather_download(sess: Any, source: str, lat: Optional[float], lon: Optional[float],
+                          start: Optional[int], end: Optional[int]) -> EditResult:
+    """Download daily weather from a registered source, write a .met, attach it, and set the
+    clock to the days the file covers."""
+    import os
+
+    mod = _MET_DOWNLOADS[source]
+    sid = sess.id
+    if lat is None or lon is None:
+        return EditResult(ok=False, session_id=sid,
+                          error=f"source='{source}' needs both lat and lon.")
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return EditResult(ok=False, session_id=sid, error=f"lat/lon out of range: {lat}, {lon}")
+    problem = mod.setup_problem()
+    if problem:
+        return EditResult(ok=False, session_id=sid, error=problem)
+    try:
+        dl = mod.fetch_met(os.path.join(sess.scratch_dir, "weather"), lat=lat, lon=lon,
+                           start_year=start, end_year=end)
+    except metsource.WeatherDownloadError as e:
+        return EditResult(ok=False, session_id=sid,
+                          error=mod.redact(f"{mod.LABEL} weather failed: {e}"))
+    try:
+        engine.set_weather_met(sess.model, dl.path)
+    except Exception as e:
+        return EditResult(ok=False, session_id=sid, error=mod.redact(
+            f"set_weather failed attaching the {mod.LABEL} file: {format_error(e, limit=800)}"))
+    n_clocks = engine.align_clock(sess.model, dl.start.isoformat(), dl.finish.isoformat())
+    entry: dict[str, Any] = {"source": dl.label, "years": dl.years,
+                             "start": dl.start.isoformat(), "end": dl.finish.isoformat(),
+                             "file": os.path.basename(dl.path), "attribution": dl.attribution}
+    if dl.lat is not None and (dl.lat, dl.lon) != (lat, lon):
+        entry["grid_cell"] = [dl.lat, dl.lon]
+    if dl.tav is not None:
+        entry["tav"], entry["amp"] = dl.tav, dl.amp
+    sess.weather_source, sess.weather_years = mod.redact(dl.label), dl.years
+    sess.log_edit("weather", entry)
+    notes = list(dl.notes)
+    if n_clocks:
+        notes.append(f"Clock set to {dl.start.isoformat()} .. {dl.finish.isoformat()} to "
+                     f"match the {mod.LABEL} file.")
+    else:
+        notes.append("Could not find a Clock to align. Set its Start/End with edit so the "
+                     f"run stays inside {dl.start.isoformat()} .. {dl.finish.isoformat()}.")
+    if dl.tav is not None:
+        notes.append(f"tav {dl.tav} and amp {dl.amp} were computed from the downloaded days.")
+    notes.append(dl.attribution)
+    applied = {"target": "weather", "source": dl.label, "years": dl.years}
+    return EditResult(ok=True, session_id=sid, applied=[applied], notes=notes)
+
+
+def _download_point_weather(source: str, start: Optional[int], end: Optional[int]) -> Any:
+    """The per-point weather step run_points uses for a registered download source."""
+    mod = _MET_DOWNLOADS[source]
+
+    def attach(model: Any, lat: float, lon: float, scratch: str) -> dict[str, Any]:
+        try:
+            dl = mod.fetch_met(scratch, lat=lat, lon=lon, start_year=start, end_year=end)
+        except metsource.WeatherDownloadError as e:
+            raise RuntimeError(mod.redact(f"{mod.LABEL} weather failed: {e}")) from None
+        engine.set_weather_met(model, dl.path)
+        if not engine.align_clock(model, dl.start.isoformat(), dl.finish.isoformat()):
+            raise RuntimeError(f"{mod.LABEL} weather attached but no Clock could be set to "
+                               f"{dl.start.isoformat()} .. {dl.finish.isoformat()}")
+        return {"years": dl.years, "label": mod.redact(dl.label)}
     return attach
 
 

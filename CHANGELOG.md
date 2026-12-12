@@ -12,6 +12,12 @@ GitHub release notes.
 
 ### Added
 
+- ERA5 as a worldwide weather source through Open-Meteo: `set_weather(source="era5")` and
+  `run_points(weather_source="era5")`. Daily from 1940 on a grid of about 10-25 km, finer and
+  longer than NASA POWER. No key for non-commercial use; optional `OPEN_METEO_API_KEY` for
+  commercial use. Results carry the CC BY 4.0 credit.
+- Shared plumbing (`metsource.py`) that turns any daily weather table into an APSIM `.met` file,
+  so new weather sources plug into `set_weather` and `run_points` the same way.
 - CI on every push and pull request: the pure tests on Ubuntu and Windows with Python 3.11 to
   3.13, and a ruff lint job. CI installs from `uv.lock` and fails if the lock is out of date.
 - ruff config, a `uv.lock`, Dependabot (uv, GitHub Actions, pre-commit) and a pre-commit config.
