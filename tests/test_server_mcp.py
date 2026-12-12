@@ -83,6 +83,7 @@ EXPECTED_HINTS = {
     "run_model": (False, False, True, False),
     "read_output": (True, None, None, False),
     "export_output": (False, False, False, False),
+    "plot_output": (False, False, False, False),
     "set_weather": (False, False, True, True),
     "set_soil": (False, False, True, True),
     "save_model": (False, True, True, False),
