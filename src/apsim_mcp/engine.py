@@ -284,7 +284,7 @@ def _prepare_apsimngpy_import() -> Optional[str]:
     if any(os.path.isdir(os.environ.get(k) or "") for k in _APSIMNGPY_ENV):
         return None
     found = find_apsim_bin()
-    if found:
+    if found and os.path.isdir(found):
         os.environ["APSIM_PATH"] = found
         return None
     if _is_windows() and _apsimngpy_config_bin() is None:
