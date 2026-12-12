@@ -228,6 +228,9 @@ def _import_raising(monkeypatch, target: str, exc: Exception):
 
     monkeypatch.delitem(sys.modules, target, raising=False)
     monkeypatch.setattr(builtins, "__import__", fake)
+    # Let the import run on any OS. On Windows with no APSIM found, check_engine_ready
+    # otherwise skips the import (see test_windows_without_apsim_...) and never sees it fail.
+    monkeypatch.setattr(engine, "_prepare_apsimngpy_import", lambda: None)
 
 
 def test_ready_shows_the_real_import_error(monkeypatch, disk_ok):
