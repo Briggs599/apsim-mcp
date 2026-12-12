@@ -24,6 +24,7 @@ from collections.abc import Callable
 from typing import Any, Optional, TypeVar
 
 from . import engine, summary
+from .errors import format_error, is_timeout
 from .models import (
     EditResult,
     ExampleList,
@@ -71,12 +72,13 @@ def _json_safe_deep(obj: Any) -> Any:
 
 
 def _engine_label() -> str:
+    """'APSIM Next Gen 2026.7.8065.0 via apsimNGpy'. The version lookup is cached in
+    engine.engine_version, so this does not start a process per call."""
     try:
-        from apsimNGpy.config import apsim_version  # lazy: only when serving
-
-        return f"APSIM Next Gen {apsim_version()} via apsimNGpy"
+        ver = engine.engine_version()
     except Exception:
-        return "APSIM Next Gen via apsimNGpy"
+        ver = None
+    return f"APSIM Next Gen {ver} via apsimNGpy" if ver else "APSIM Next Gen via apsimNGpy"
 
 
 def _provenance(sess: Any) -> dict[str, Any]:
@@ -216,11 +218,52 @@ def _model_summary(sess: Any, d: dict[str, Any], notes: Optional[list[str]] = No
 
 
 def _load_error(e: Exception) -> str:
-    # ensure_engine raises a RuntimeError whose message is already actionable; other
-    # exceptions (bad example name / corrupt file) surface with their type.
-    if isinstance(e, RuntimeError):
+    # ensure_engine raises a plain RuntimeError whose message is already actionable; other
+    # exceptions (bad example name / corrupt file) surface with their type and root cause.
+    if type(e) is RuntimeError and len(str(e)) <= 1500:
         return str(e)
-    return f"{type(e).__name__}: {e}"[:400]
+    return format_error(e)
+
+
+# apsimNGpy editor options that only make sense together in one call (cultivar and
+# report editors). Any of these in ``changes`` sends the whole edit as one engine call.
+_GROUPED_EDIT_KEYS = frozenset({
+    "plant", "commands", "command", "values", "rename", "template", "managers", "sowed",
+    "report_name", "variable_spec", "set_event_names",
+})
+
+
+def _edit_failure(
+    session_id: str, node_path: str, changes: dict[str, Any], failed: dict[str, Any],
+    applied: list[dict[str, Any]], together: bool, e: Exception,
+) -> EditResult:
+    """The ok=False result for an edit that stopped part-way. ``applied`` holds what the
+    engine accepted before the failure; it is already in the session's edit log."""
+    keys = list(changes)
+    failed_keys = list(failed)
+    done = [a["property"] for a in applied]
+    not_tried = [k for k in keys if k not in done and k not in failed_keys]
+    what = ", ".join(repr(k) for k in failed_keys)
+    notes: list[str] = []
+    if done:
+        notes.append(f"Applied and logged before the failure: {done}. These changes are in "
+                     "the model now; edit them back if you did not want them on their own.")
+    elif together:
+        notes.append("This edit was sent as one engine call (cultivar and report options go "
+                     "together). The engine may have applied part of it before failing; "
+                     "inspect the node to check.")
+    else:
+        notes.append("No change was applied.")
+    if not_tried:
+        notes.append(f"Not attempted: {not_tried}.")
+    return EditResult(
+        ok=False, session_id=session_id, applied=applied,
+        skipped=[{"target": node_path, "property": k} for k in failed_keys + not_tried],
+        error=f"edit failed: could not set {what} on {node_path}: "
+        f"{format_error(e, limit=800)}. The node type may not be editable by path, or the "
+        "property name or value is invalid.",
+        notes=notes,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -232,7 +275,19 @@ def list_models(filter: Optional[str] = None) -> ExampleList:
     try:
         ex = engine.list_examples()
     except Exception as e:
-        return ExampleList(ok=False, error=f"could not list models: {type(e).__name__}: {e}"[:200])
+        return ExampleList(ok=False, error=f"could not list models: {format_error(e, limit=600)}")
+    if not ex:
+        # No examples almost always means no engine. Say why instead of "0 model(s)".
+        try:
+            reason = engine.check_engine_ready()
+        except Exception as e:
+            reason = format_error(e, limit=600)
+        return ExampleList(
+            ok=False,
+            error=reason or "no bundled APSIM examples were found. The Examples folder should "
+            "sit beside APSIM's bin folder; reinstall APSIM, or open your own file with "
+            "open_model(source=<path>, source_type='path').",
+        )
     if filter:
         fl = str(filter).lower()
         ex = [e for e in ex if fl in e["name"].lower()]
@@ -342,7 +397,9 @@ def edit(session_id: str, node_path: str, changes: dict[str, Any],
     weather, report). Records old->new to the session edit log. APSIM validates physical
     consistency at RUN time, so an inconsistent edit fails-closed later in run_model.
     ``replace=True`` clears the property's existing value first, so an ARRAY property (e.g. a
-    report's VariableNames) is reset instead of appended to."""
+    report's VariableNames) is reset instead of appended to. Properties are set one at a
+    time: if one fails, those before it stay applied and logged, and the result names the
+    one that failed and any not attempted."""
     sess, err = _get_session(session_id)
     if err:
         return EditResult(ok=False, session_id=session_id, error=err)
@@ -355,22 +412,24 @@ def edit(session_id: str, node_path: str, changes: dict[str, Any],
                           notes=["No change was applied."])
     before = engine.inspect_params_by_path(sess.model, node_path)
     bparams = before.get("Parameters", before) if isinstance(before, dict) else {}
-    try:
-        engine.edit_by_path(sess.model, node_path, changes, replace=replace)
-    except Exception as e:
-        return EditResult(
-            ok=False, session_id=session_id,
-            error=f"edit failed ({type(e).__name__}: {e}); node type may not be editable "
-            "by path, or a property/value is invalid."[:300],
-            notes=["No change was applied."],
-        )
+
+    # Send one property per engine call, so if property 3 of 4 fails we know (and log)
+    # that 1 and 2 were applied. Cultivar and report edits are the exception: their
+    # options (plant, commands, variable_spec, ...) only work together, so they go as one.
+    together = bool(_GROUPED_EDIT_KEYS & set(changes))
+    batches = [dict(changes)] if together else [{k: v} for k, v in changes.items()]
     applied: list[dict[str, Any]] = []
-    for k, v in changes.items():
-        entry: dict[str, Any] = {"target": node_path, "property": k, "to": _json_safe(v)}
-        if isinstance(bparams, dict) and k in bparams:
-            entry["from"] = _json_safe(bparams[k])
-        applied.append(entry)
-        sess.log_edit(node_path, {"property": k, "from": entry.get("from"), "to": entry["to"]})
+    for batch in batches:
+        try:
+            engine.edit_by_path(sess.model, node_path, batch, replace=replace)
+        except Exception as e:
+            return _edit_failure(session_id, node_path, changes, batch, applied, together, e)
+        for k, v in batch.items():
+            entry: dict[str, Any] = {"target": node_path, "property": k, "to": _json_safe(v)}
+            if isinstance(bparams, dict) and k in bparams:
+                entry["from"] = _json_safe(bparams[k])
+            applied.append(entry)
+            sess.log_edit(node_path, {"property": k, "from": entry.get("from"), "to": entry["to"]})
     notes = ["Edit recorded. APSIM checks physical consistency at run time, not now — "
              "run_model will fail-closed with the engine's reason if it's inconsistent."]
     if replace:
@@ -402,7 +461,7 @@ def add_output(
         engine.add_report_vars(sess.model, variables, report_name=report_name, events=events)
     except Exception as e:
         return EditResult(ok=False, session_id=session_id,
-                          error=f"add_output failed ({type(e).__name__}: {e})."[:300])
+                          error=f"add_output failed: {format_error(e, limit=800)}")
     sess.log_edit(report_name, {"added_variables": list(variables), "events": events})
     return EditResult(
         ok=True, session_id=session_id,
@@ -524,13 +583,19 @@ def run_model(
                 for fs in specs:
                     sess.log_edit("factor", {"spec": fs["spec"], "name": fs.get("name")})
         except Exception as e:
+            notes = ["No results were produced; nothing is fabricated. If you just edited "
+                     "a soil/clock/manager value — or a factor targets a node that does not "
+                     "exist — the engine may have rejected it; see the error."]
+            if is_timeout(e):
+                limit = engine.run_timeout()
+                notes.insert(0, f"The run hit the time limit ({limit:g} s) and was stopped. "
+                             "Shorten the clock, use fewer factor levels, or raise "
+                             "APSIM_MCP_RUN_TIMEOUT (seconds; 0 turns the limit off)."
+                             if limit else "The run was stopped by a timeout.")
             return RunManifest(
                 ok=False, session_id=session_id, run_id=None, status="failed",
-                error=f"APSIM run failed: {type(e).__name__}: {e}"[:400],
-                provenance=_provenance(sess),
-                notes=["No results were produced; nothing is fabricated. If you just edited "
-                       "a soil/clock/manager value — or a factor targets a node that does not "
-                       "exist — the engine may have rejected it; see the error."],
+                error=f"APSIM run failed. {format_error(e)}",
+                provenance=_provenance(sess), notes=notes,
             )
         sess.n_runs += 1
         run_id = f"{sess.id}-run{sess.n_runs}"
@@ -918,7 +983,7 @@ def run_points(
                                  on_progress=on_progress)
     except Exception as e:
         return PointsResult(ok=False, variable=variable, agg=agg,
-                            error=f"run_points could not start: {type(e).__name__}: {e}"[:300])
+                            error=f"run_points could not start: {format_error(e, limit=800)}")
     n_ok = sum(1 for r in rows if r.get("ok"))
     n_soil = sum(1 for r in rows if r.get("soil_ok"))
     soil_note = (f"SoilGrids soil localized at {n_soil}/{len(rows)} points (others ran on the "
