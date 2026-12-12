@@ -169,7 +169,7 @@ def test_run_points_limits_each_site_and_keeps_root_cause(monkeypatch):
         return models[-1], None
 
     monkeypatch.setattr(engine, "load_model", load)
-    monkeypatch.setattr(engine, "set_weather_web", lambda *a, **k: None)
+    monkeypatch.setattr(engine, "set_weather_web", lambda *a, **k: {"start": 1990, "end": 2000})
     monkeypatch.setattr(engine, "set_soil_web", lambda *a, **k: None)
     rows = engine.run_points("Wheat", [{"lat": -27.2, "lon": 151.3},
                                        {"lat": -27.5, "lon": 151.9}], "Yield")
