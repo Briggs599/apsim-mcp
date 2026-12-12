@@ -160,7 +160,7 @@ def test_organic_scalars_become_arrays_and_fom_is_spread():
     assert o["FOMCNRatio"] == 40.0
     assert o["FBiom"][0] == 0.04 and o["FInert"][-1] == 1
     assert sum(o["FOM"]) == pytest.approx(1000.0)                 # RootWt
-    assert all(a > b for a, b in zip(o["FOM"], o["FOM"][1:]))     # declines with depth
+    assert all(a > b for a, b in zip(o["FOM"], o["FOM"][1:], strict=False))     # declines with depth
 
 
 def test_water_balance_mapping_skips_nan_scalars():

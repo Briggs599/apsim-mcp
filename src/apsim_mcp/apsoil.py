@@ -21,7 +21,8 @@ from __future__ import annotations
 import math
 import os
 import re
-from typing import Any, Callable, Optional
+from collections.abc import Callable
+from typing import Any, Optional
 from urllib.parse import quote, urlencode
 from xml.etree import ElementTree as ET
 
@@ -194,7 +195,7 @@ def map_concentration(values: list[float], from_th: list[float],
     for th in to_th:
         bottom = top + th
         acc, src_top = 0.0, 0.0
-        for v, sth in zip(values, from_th):
+        for v, sth in zip(values, from_th, strict=False):
             src_bottom = src_top + sth
             overlap = min(bottom, src_bottom) - max(top, src_top)
             if overlap > 0:
@@ -230,7 +231,7 @@ def fraction_full(thickness: list[float], ll15: list[float], dul: list[float],
 def initial_water(ll15: list[float], dul: list[float], fraction: float) -> list[float]:
     """Starting volumetric water: each layer at ``fraction`` of the way from LL15 to DUL
     (APSIM's 'distribute evenly')."""
-    return [lo + fraction * (hi - lo) for lo, hi in zip(ll15, dul)]
+    return [lo + fraction * (hi - lo) for lo, hi in zip(ll15, dul, strict=False)]
 
 
 def _fom_from_root_wt(thickness: list[float], root_wt: float) -> list[float]:
