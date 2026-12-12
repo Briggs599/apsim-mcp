@@ -5,7 +5,7 @@
   "display_name": "APSIM Next Gen",
   "version": "0.1.0",
   "description": "Drive the APSIM Next Gen crop simulator: open, edit, run and read farming-systems models.",
-  "long_description": "Open a bundled APSIM example or your own .apsimx file, inspect and edit any node, attach weather (NASA POWER, SILO or your .met file) and soil (APSoil or SoilGrids), set starting soil water and N, run single runs, factorials or many sites, then read, chart, compare and export the results, including an economic N rate. Needs APSIM Next Gen installed on this computer (free for non-commercial use from registration.apsim.info). The weather and soil fetches send the latitude and longitude you ask for to NASA POWER, SILO, APSoil or SoilGrids. SILO also needs your email address, which is sent only to SILO.",
+  "long_description": "Open a bundled APSIM example or your own .apsimx file, inspect and edit any node, attach weather (NASA POWER, SILO, CHIRPS or your .met file) and soil (APSoil or SoilGrids), set starting soil water and N, run single runs, factorials or many sites, then read, chart, compare and export the results, including an economic N rate. Needs APSIM Next Gen installed on this computer (free for non-commercial use from registration.apsim.info). The weather and soil fetches send the latitude and longitude you ask for to NASA POWER, SILO, APSoil or SoilGrids. SILO also needs your email address, which is sent only to SILO.",
   "author": {
     "name": "Braden Riggs",
     "url": "https://github.com/Briggs599"
@@ -63,7 +63,7 @@
     },
     {
       "name": "set_weather",
-      "description": "Attach NASA POWER or SILO weather for a point or station, or your own .met file."
+      "description": "Attach NASA POWER, SILO or CHIRPS weather for a point or station, or your own .met file."
     },
     {
       "name": "find_weather_stations",
@@ -133,7 +133,8 @@
   "privacy_policies": [
     "https://www.nasa.gov/privacy/",
     "https://isric.org/privacy-and-personal-data",
-    "https://www.qld.gov.au/legal/privacy"
+    "https://www.qld.gov.au/legal/privacy",
+    "https://www.noaa.gov/protecting-your-privacy"
   ],
   "compatibility": {
     "platforms": [
