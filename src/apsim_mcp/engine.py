@@ -900,6 +900,29 @@ def _resolve_years(model: Any, start: Optional[int], end: Optional[int]) -> tupl
     return s, e, how
 
 
+# NASA POWER's daily record starts on 1 Jan 1981. Years before that get an error reply,
+# which apsimNGpy 1.5.6 surfaces as KeyError: 'properties'.
+NASA_POWER_FIRST_YEAR = 1981
+
+
+def check_power_years(start: int, end: int, how: str) -> None:
+    """Raise ValueError if NASA POWER has no full daily record for ``start``-``end``.
+    ``how`` is 'clock' when the years came from the model's Clock. The run period is never
+    changed silently: the caller passes explicit years instead."""
+    import datetime as dt
+
+    last = dt.date.today().year - 1
+    where = ("the model's Clock runs" if how == "clock" else "you asked for") + f" {start}-{end}"
+    if start < NASA_POWER_FIRST_YEAR:
+        raise ValueError(
+            f"NASA POWER daily data starts in {NASA_POWER_FIRST_YEAR}; {where}. Pass start "
+            f"and end years from {NASA_POWER_FIRST_YEAR} on, e.g. start=1990, end=2020.")
+    if end > last:
+        raise ValueError(
+            f"NASA POWER has complete years only up to {last}; {where}. Pass an end year of "
+            f"{last} or earlier.")
+
+
 @_engine_locked
 def set_weather_web(model: Any, lat: float, lon: float,
                     start: Optional[int] = None, end: Optional[int] = None,
@@ -924,12 +947,24 @@ def set_weather_web(model: Any, lat: float, lon: float,
     from . import metfile
 
     s, e, how = _resolve_years(model, start, end)
+    if source == "nasa":
+        check_power_years(s, e, how)
     folder = os.path.join(out_dir or workdir(), "weather")
     os.makedirs(folder, exist_ok=True)
     name = f"{source}_{float(lat):.4f}_{float(lon):.4f}_{s}-{e}_{uuid.uuid4().hex[:8]}.met"
     path = os.path.abspath(os.path.join(folder, name))
-    model.get_weather_from_web(lonlat=(float(lon), float(lat)), start=s, end=e,
-                               source=source, filename=path)
+    try:
+        model.get_weather_from_web(lonlat=(float(lon), float(lat)), start=s, end=e,
+                                   source=source, filename=path)
+    except Exception as exc:
+        # apsimNGpy reads POWER's JSON without checking for an error reply, so a refusal
+        # shows up as KeyError: 'properties' or a JSON decode error. Say who refused.
+        detail = f"{type(exc).__name__}: {exc}"
+        if isinstance(exc, KeyError) or "JSON" in type(exc).__name__:
+            detail += " (POWER sent an error reply instead of data)"
+        name = "NASA POWER" if source == "nasa" else source
+        raise RuntimeError(f"{name} returned an error for ({float(lat)}, {float(lon)}) "
+                           f"{s}-{e}: {detail}") from exc
     tav = amp = None
     if os.path.isfile(path):
         tav, amp = metfile.fix_tav_amp_file(path)

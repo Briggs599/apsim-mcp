@@ -118,6 +118,46 @@ def test_point_weather_start_after_end(tmp_path):
                                out_dir=str(tmp_path))
 
 
+def test_point_weather_refuses_years_before_power_starts(tmp_path):
+    # The Wheat example's Clock starts in 1900; POWER's daily record starts in 1981.
+    m = FakeWeatherModel(clock=(dt.datetime(1900, 1, 1), dt.datetime(2000, 12, 31)))
+    with pytest.raises(ValueError, match=r"starts in 1981; the model's Clock runs 1900-2000"):
+        engine.set_weather_web(m, *DALBY, out_dir=str(tmp_path))
+    with pytest.raises(ValueError, match="starts in 1981; you asked for 1975-1990"):
+        engine.set_weather_web(m, *DALBY, start=1975, end=1990, out_dir=str(tmp_path))
+    assert m.weather_calls == [] and m.clock_edits == []   # no request, run period unchanged
+
+
+def test_point_weather_refuses_years_not_yet_complete(tmp_path):
+    this_year = dt.date.today().year
+    m = FakeWeatherModel()
+    with pytest.raises(ValueError, match=f"only up to {this_year - 1}"):
+        engine.set_weather_web(m, *DALBY, start=2010, end=this_year, out_dir=str(tmp_path))
+    assert m.weather_calls == []
+
+
+def test_power_error_reply_names_the_source_and_point(tmp_path):
+    class Refused(FakeWeatherModel):
+        def get_weather_from_web(self, *a, **k):
+            raise KeyError("properties")   # what apsimNGpy does with POWER's error JSON
+
+    with pytest.raises(RuntimeError, match=r"NASA POWER returned an error for \(-27.18, "
+                                           r"151.26\) 1990-2000: KeyError.*error reply"):
+        engine.set_weather_web(Refused(), *DALBY, out_dir=str(tmp_path))
+
+
+def test_set_weather_tool_explains_the_1981_limit(monkeypatch, tmp_path):
+    reg = SessionRegistry()
+    monkeypatch.setattr(primitives, "REGISTRY", reg)
+    m = FakeWeatherModel(clock=(dt.datetime(1900, 1, 1), dt.datetime(2000, 12, 31)))
+    sid = reg.open(m, "Wheat", str(tmp_path)).id
+    er = primitives.set_weather(sid, lat=DALBY[0], lon=DALBY[1])
+    assert not er.ok
+    assert "NASA POWER daily data starts in 1981" in er.error
+    assert "start=1990, end=2020" in er.error
+    assert m.weather_calls == []
+
+
 def test_point_weather_without_years_or_clock_says_what_to_do(tmp_path):
     with pytest.raises(ValueError, match="pass start and end"):
         engine.set_weather_web(FakeWeatherModel(clocks=()), *DALBY, out_dir=str(tmp_path))
@@ -572,8 +612,9 @@ def test_unknown_apsimngpy_layout_fails_closed(monkeypatch):
 
 # --- real engine (skipped here) ---------------------------------------------
 @pytest.mark.engine
+@pytest.mark.network
 def test_engine_dalby_weather_and_soil():
-    """Wheat at Dalby: weather for the Clock years, a local SoilGrids soil, then a run."""
+    """Wheat at Dalby: NASA POWER weather for 1990-2020, a local SoilGrids soil, then a run."""
     pytest.importorskip("apsimNGpy")
     if not os.environ.get("APSIM_BIN_PATH"):
         pytest.skip("set APSIM_BIN_PATH (+ APSIM_MCP_WORKDIR on D:) to run the real engine")
@@ -585,7 +626,8 @@ def test_engine_dalby_weather_and_soil():
         opened = primitives.open_model("Wheat", "example")
         assert opened.ok, opened.error
         sid = opened.session_id
-        wx = primitives.set_weather(sid, lat=DALBY[0], lon=DALBY[1])
+        # The Wheat example's Clock starts in 1900, before NASA POWER's record, so pass years.
+        wx = primitives.set_weather(sid, lat=DALBY[0], lon=DALBY[1], start=1990, end=2020)
         assert wx.ok, wx.error
         assert 0 < wx.applied[0]["amp"] < 20
         soil = primitives.set_soil(sid, lat=DALBY[0], lon=DALBY[1])

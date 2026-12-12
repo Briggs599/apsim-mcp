@@ -1145,7 +1145,7 @@ def set_weather(
                               error="mode must be 'point' or 'met_file'.")
     except Exception as e:
         return EditResult(ok=False, session_id=session_id,
-                          error=f"set_weather failed ({type(e).__name__}: {e})."[:300])
+                          error=f"set_weather failed: {format_error(e, limit=800)}")
     sess.weather_source, sess.weather_years = src, years
     sess.log_edit("weather", {"source": src, "years": years})
     entry.update({"source": src, "years": years})
