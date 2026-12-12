@@ -3,10 +3,10 @@
 Start with the setup check. It runs the same checks the server runs before it loads APSIM:
 
 ```bash
-uvx --from "apsim-mcp[serve,engine] @ git+https://github.com/Briggs599/apsim-mcp" apsim-mcp-doctor
+uvx --from "apsim-mcp[plot] @ git+https://github.com/Briggs599/apsim-mcp" apsim-mcp-doctor
 ```
 
-From a clone, run `apsim-mcp-doctor` inside your virtual environment instead. Each `--` row names the problem. The sections below explain each one, and cover problems the check can't see.
+Once apsim-mcp 0.1.0 is on PyPI, `uvx --from "apsim-mcp[plot]" apsim-mcp-doctor` does the same. From a clone, run `uv run apsim-mcp-doctor`. Each `--` row names the problem, and the check exits with code 1 when the engine is not ready. The sections below explain each row, and cover problems the check can't see.
 
 The server also writes a line to its log when it starts: `engine warmed in N s` if APSIM loaded, or `engine not warmed (...)` with the reason. In Claude Desktop, open Settings > Developer, or read `mcp-server-apsim-mcp.log` in Claude's logs folder (`%APPDATA%\Claude\logs` on Windows, `~/Library/Logs/Claude` on macOS).
 
@@ -19,22 +19,26 @@ The server also writes a line to its log when it starts: `engine warmed in N s` 
 
 ## "APSIM Next Gen is not installed or could not be found"
 
-The server looks for APSIM's `bin` folder in these places, and picks the newest version it finds:
+The server looks for APSIM's `bin` folder in these places. A folder counts only if it holds `Models.dll`, and the newest version wins (2026.10 beats 2026.7).
 
-- Windows: `C:\Program Files\APSIM*\bin`, `C:\Program Files (x86)\APSIM*\bin`
+- Windows: `C:\Program Files\APSIM*\bin`, `C:\Program Files (x86)\APSIM*\bin`, `%LOCALAPPDATA%\Programs\APSIM*\bin`
 - macOS: `/Applications/APSIM*.app/Contents/Resources/bin`
-- Linux: `/usr/local/lib/apsim*/bin`, `/usr/local/lib/apsim/*/bin`, `/usr/local/APSIM*/bin`, `/opt/apsim*/bin`, `/opt/APSIM*/bin`
+- Linux: `/usr/local/lib/apsim/*/bin` (the .deb), `/usr/local/lib/apsim*/bin`, `/usr/local/APSIM*/bin`, `/opt/apsim*/bin`, `/opt/APSIM*/bin`
+- The official Docker image: `/opt/apsim`
 - Your home folder: `~/APSIM*/bin`, `~/.local/lib/apsim*/bin`
 
 If APSIM is somewhere else, set `APSIM_BIN_PATH` to its `bin` folder, for example `C:\Program Files\APSIM2026.7.8065.0\bin`. If APSIM isn't installed, get it from [registration.apsim.info](https://registration.apsim.info).
 
-## APSIM is found but fails to load
+## "APSIM examples" row fails
 
-APSIM runs on .NET, and each APSIM release needs a matching .NET runtime. The newest release, 2026.12 (build 8148), needs .NET 10. apsim-mcp is tested on APSIM 2026.7. If the setup check passes but every model call fails with a .NET or `clr` error, check that the APSIM GUI itself opens, install the .NET runtime your APSIM version asks for, or try APSIM 2026.7.
+Opening an example by name (`open_model(source="Wheat")`) reads APSIM's `Examples` folder beside `bin`. If it's missing, reinstall APSIM, or open your own `.apsimx` files with `source_type="path"`. The Docker image has no examples; mount them at `/opt/Examples`.
 
-## "the APSIM engine binding (apsimNGpy) is not installed"
+## APSIM is found but the engine row fails
 
-The server was installed without the `engine` extra. Use `apsim-mcp[serve,engine]` in the `uvx --from` argument, or `pip install -e ".[serve,engine]"` in a clone. Restart the client afterwards. The Claude Code plugin installs the engine extra for you; if you installed it from an older copy, update it from the Installed tab in `/plugin`.
+The engine row loads apsimNGpy and starts .NET, the same way a run does, and shows the error if that fails.
+
+- **A Python import error**, such as a missing `clr_loader`: the install is broken. Reinstall with `uvx --refresh --from "apsim-mcp[plot] @ git+https://github.com/Briggs599/apsim-mcp" apsim-mcp-doctor`, then restart your client.
+- **A .NET or `clr` error**: APSIM runs on .NET, and each APSIM release needs a matching .NET runtime. apsim-mcp is tested on APSIM 2026.7. The newest release, 2026.12 (build 8148), needs .NET 10 and has not been tested. Check that the APSIM GUI itself opens, install the .NET runtime your APSIM version asks for, or try APSIM 2026.7.
 
 ## The server hangs, or "only N GB free"
 
@@ -46,7 +50,7 @@ APSIM runs on .NET, and .NET hangs on startup when the disk is full. It does not
 
 To fix it, free some space, or point `APSIM_MCP_WORKDIR` at a drive with room. On startup the server also moves .NET's extraction folder (`DOTNET_BUNDLE_EXTRACT_BASE_DIR`), and TMP/TEMP if they are unset or on the system drive, into the work folder. If you have moved all scratch off a full drive and still get refused, lower the floor with `APSIM_MCP_MIN_FREE_GB`, for example `1`.
 
-The setup check reads disk space before it imports apsimNGpy, so it still answers on a full disk.
+The setup check reads disk space before it loads apsimNGpy, so it still answers on a full disk.
 
 ## The work folder is in OneDrive, Dropbox or Google Drive
 
@@ -58,7 +62,7 @@ Set `APSIM_MCP_WORKDIR` to a plain local folder such as `C:\apsim\runs` or `~/ap
 
 Two things make the first start slow:
 
-1. **Installing.** The first `uvx` or plugin start downloads about 130 Python packages. Run the setup check command once before you connect the client, so the packages are already cached.
+1. **Installing.** The first `uvx` or plugin start downloads the Python packages. Run the setup check once before you connect the client, so they are already cached.
 2. **Loading APSIM.** The server loads the .NET runtime and APSIM when it starts, before it answers the client. This takes from a few seconds to over a minute on a cold machine. It happens at startup on purpose: loading APSIM inside the first tool call can block the server until the client gives up.
 
 If Claude Code reports that the server failed to start, raise its startup timeout, for example `MCP_TIMEOUT=120000 claude` (milliseconds). Don't set `APSIM_MCP_NO_WARMUP` to work around a slow start: it moves the slow load into the first tool call, which is worse.
@@ -68,26 +72,26 @@ If Claude Code reports that the server failed to start, raise its startup timeou
 Clients stop waiting for a tool after a fixed time. The limit varies by client and is often around a minute. APSIM keeps running on the server, but the result is lost.
 
 - **Long runs.** Shorten the clock, use fewer factor levels, or split a factorial into smaller ones. Up to 64 treatments over 30 years is a lot of simulation.
-- **`run_points`.** Each site downloads weather (and soil) and runs, about 10 to 30 seconds per site. Ten sites can take five minutes. Send fewer sites per call.
+- **`run_points`.** Each site downloads weather (and soil) and runs, about 10 to 30 seconds per site. Send fewer sites per call.
 - **Claude Code.** Raise the tool limit with `MCP_TOOL_TIMEOUT` (milliseconds).
-- **Stuck downloads.** A NASA POWER or SoilGrids download that stops sending data fails after `APSIM_MCP_NET_TIMEOUT` seconds (45 by default) and returns an error instead of hanging.
-- **Runaway runs.** `APSIM_MCP_RUN_TIMEOUT` stops a factorial or a `run_points` site after that many seconds. It does not apply to a plain single `run_model`.
+- **Stuck downloads.** A weather or soil download that stops sending data fails after `APSIM_MCP_NET_TIMEOUT` seconds (45 by default) and returns an error instead of hanging.
+- **Runaway runs.** `APSIM_MCP_RUN_TIMEOUT` stops a single run, a factorial, or one `run_points` site after that many seconds (1800 by default; `0` turns it off).
 
 ## Windows paths
 
 - **In JSON** (Claude Desktop config), double every backslash: `"C:\\apsim\\runs"`. Forward slashes also work: `"C:/apsim/runs"`.
 - **In `.env`**, write paths as-is with single backslashes. Quotes around a value are removed.
-- **Use absolute paths** for `.apsimx`, `.met` and `.csv` files. Once APSIM loads, the server's working folder is the work folder, so a relative path won't point where you expect.
+- **Prefer absolute paths** for `.apsimx`, `.met`, `.csv` and `.png` files. A relative path is read from `APSIM_MCP_UPLOAD_DIR` when it is set, else from the folder the server started in, which you may not have chosen.
 - **`APSIM_MCP_UPLOAD_DIR` and drives.** With an upload folder set, a file on a different drive is always refused. Keep your models on the same drive as the upload folder.
-- **`.env` location.** The server reads `.env` from the folder it starts in. Claude Desktop starts it in a folder you don't choose, so put settings in the config's `env` block instead.
+- **`.env` location.** The server reads `.env` from the folder it starts in, or from the project folder when run from a clone. Claude Desktop starts it in a folder you don't choose, so put settings in the config's `env` block instead.
 
 ## "Unknown or expired session"
 
-A session closes after 30 minutes without a call, and only 8 can be open at once (the least recently used closes first). Restarting the server closes all of them. Ask Claude to open the model again and repeat the edits; the edit log from the earlier session lists them. Save a model you care about with `save_model`.
+A session closes after 30 minutes without a call, and only 8 can be open at once (the least recently used closes first). Restarting the server closes all of them, with their stored runs. Ask Claude to open the model again and repeat the edits; the edit log from the earlier session lists them. Save a model you care about with `save_model`, and results with `export_output`.
 
 ## A run fails right after an edit
 
-`edit` records a change but APSIM only checks it when the model runs. If `run_model` fails after an edit, the error is usually APSIM rejecting that value (a soil array with the wrong number of layers, a date in the wrong format, a factor that names a node that doesn't exist). The run result includes the full edit log, so you can see which change to undo.
+`edit` rejects text for a property that holds a number, and names the property. Other values are checked only when the model runs. If `run_model` fails after an edit, the error is usually APSIM rejecting that value: a soil array with the wrong number of layers, a date in the wrong format, a factor that names a node that doesn't exist. The error keeps APSIM's root cause, and the run result includes the full edit log, so you can see which change to undo.
 
 ## An output column is empty
 
@@ -95,15 +99,26 @@ A session closes after 30 minutes without a call, and only 8 can be open at once
 
 ## Weather download fails
 
-- Give both a start and an end year. apsimNGpy needs both for a NASA POWER download.
-- NASA POWER daily records start in 1981 and its solar radiation in 1984, so start in 1984 or later.
+**NASA POWER**
+
+- Its daily record starts in 1981. `set_weather` refuses earlier years, and says which years to pass. With no years it uses the model's clock years, so a model whose clock starts earlier (the Wheat example starts in 1900) needs explicit years.
 - The current year is not complete yet. End at the last full year.
-- The server needs internet access to `power.larc.nasa.gov`. A proxy or firewall that blocks it makes the download fail after `APSIM_MCP_NET_TIMEOUT` seconds.
+- Give both a start and an end year, or neither.
 
-## Every site gets the same soil
+**SILO**
 
-This is a known bug in apsimNGpy 1.5.6, not in your setup. Its SoilGrids download returns the same Iowa soil whatever point you ask for. A fix is in progress. Until then:
+- "SILO needs your email address": set `SILO_EMAIL` in your client's `env` block or the server's `.env`, then restart the server. The Claude Desktop bundle has no field for it yet, so use the config-file setup if you need SILO there.
+- SILO covers Australia only. For other sites use NASA POWER or your own `.met` file.
+- `find_weather_stations` searches at most 10 characters of a name. If a name finds nothing, try a shorter one, or search by `lat` and `lon`.
 
-- Don't use `set_soil`.
-- Ask for `run_points` with `with_soil=false`. Every site then uses the model's own soil, so differences between sites come from weather only.
-- For a local soil, build it into your `.apsimx` in the APSIM GUI (for example from APSoil) and open that file.
+Downloads need internet access to `power.larc.nasa.gov` or `www.longpaddock.qld.gov.au`. A proxy or firewall that blocks them makes the download fail after `APSIM_MCP_NET_TIMEOUT` seconds.
+
+## Soil download fails
+
+- **"No APSoil soil within 30 km"**: APSoil soils cluster in cropping regions. Search wider with `find_soils(..., radius_km=100)`, or use SoilGrids with `set_soil(source="isric")`.
+- **APSoil soil refused for a crop**: the soil has no crop lower limit for a crop the model grows, so `set_soil` changes nothing. `find_soils` lists the crops each soil covers; pick one that has yours.
+- **SoilGrids fails for a point**: SoilGrids has no data for some points, such as over water, and the server refuses an answer that is not for the point you asked for. Move the point into a nearby paddock.
+
+## `plot_output` says it needs matplotlib
+
+Charts need the `plot` extra. Install the server as `apsim-mcp[plot]`, as in the commands above, and restart your client. The Claude Code plugin and the Claude Desktop bundle don't include it yet. To get charts in Claude Code now, add the server with `claude mcp add` (see the README) instead of the plugin.
