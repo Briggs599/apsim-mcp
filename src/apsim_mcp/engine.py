@@ -727,12 +727,12 @@ def inspect_params(model: Any, model_type: str, name: Optional[str] = None) -> d
 
 
 def inspect_params_by_path(model: Any, path: str) -> dict[str, Any]:
-    """A node's parameters addressed by APSIM path. {} on failure."""
-    try:
-        res = model.inspect_model_parameters_by_path(path)
-        return dict(res) if isinstance(res, dict) else {"value": res}
-    except Exception:
+    """A node's parameters addressed by APSIM path. Raises on engine errors (a bad path,
+    a node type apsimNGpy cannot read) so the caller can show the real reason."""
+    res = model.inspect_model_parameters_by_path(path)
+    if res is None:
         return {}
+    return dict(res) if isinstance(res, dict) else {"value": res}
 
 
 @_engine_locked
@@ -751,10 +751,18 @@ def add_report_vars(
 ) -> None:
     """Add report variables (any APSIM reporting expression, e.g.
     '[Soil].SoilWater.Drainage as drainage') to a report node so arbitrary outputs are
-    produced. Raises on failure."""
+    produced. Raises on failure.
+
+    ``events`` keep their order. apsimNGpy passes a list of events through ``set()``, which
+    scrambles it, but splits a single string on new lines after that, so the events go in
+    as one newline-joined string."""
     kw: dict[str, Any] = {"variable_spec": list(variables), "report_name": report_name}
     if events:
-        kw["set_event_names"] = list(events)
+        if isinstance(events, str):
+            events = [events]
+        ordered = list(dict.fromkeys(str(e).strip() for e in events if str(e).strip()))
+        if ordered:
+            kw["set_event_names"] = "\n".join(ordered)
     model.add_report_variable(**kw)
 
 
@@ -767,15 +775,35 @@ def result_tables(model: Any) -> list[str]:
         return ["Report"]
 
 
+class UnknownTableError(LookupError):
+    """A result table name that the model does not have. ``tables`` lists the real ones."""
+
+    def __init__(self, name: str, tables: list[str]):
+        self.name = name
+        self.tables = list(tables)
+        super().__init__(f"no result table named '{name}'. Tables: {', '.join(self.tables)}")
+
+
+def _known_tables(model: Any) -> Optional[list[str]]:
+    """The model's report (table) names, or None when they cannot be read."""
+    try:
+        return [str(t) for t in model.tables_list]
+    except Exception:
+        return None
+
+
 def results_frame(model: Any, report_name: Optional[str] = None) -> Any:
     """The results DataFrame for a report table (default: the model's combined results).
-    Uses get_simulated_output for a named table, else the .results property."""
-    if report_name:
-        try:
-            return model.get_simulated_output(report_names=[report_name], axis=0)
-        except Exception:
-            pass
-    return model.results
+    Uses get_simulated_output for a named table, else the .results property.
+
+    A table name the model does not have raises :class:`UnknownTableError` listing the real
+    tables. Other read errors propagate. Neither falls back to every table stacked."""
+    if not report_name:
+        return model.results
+    known = _known_tables(model)
+    if known and report_name.lower() not in {t.lower() for t in known}:
+        raise UnknownTableError(report_name, known)
+    return model.get_simulated_output(report_names=[report_name], axis=0)
 
 
 def describe_model(model: Any) -> dict[str, Any]:

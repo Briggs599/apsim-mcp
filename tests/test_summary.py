@@ -30,8 +30,9 @@ def test_column_stats_empty_and_all_missing():
 
 
 def test_column_stats_non_numeric_column():
-    cs = column_stats("stage", ["emergence", "flowering", "maturity"])
-    assert cs.n == 0 and cs.n_missing == 3
+    # N5: a text column is not missing data. It is counted, with its distinct values.
+    cs = column_stats("stage", ["emergence", "flowering", "maturity", "maturity", None])
+    assert cs.kind == "text" and cs.n == 4 and cs.n_missing == 1 and cs.n_unique == 3
     assert cs.min is None and cs.p50 is None
 
 

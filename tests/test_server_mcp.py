@@ -213,9 +213,14 @@ def test_select_and_group_by_take_a_plain_string(reg, monkeypatch):
             agg = await c.call_tool("read_output", {
                 "session_id": sid, "mode": "aggregate", "group_by": "N",
                 "agg": {"Yield": "mean"}}, raise_on_error=False)
-            return rows, agg
+            one = await c.call_tool("read_output", {
+                "session_id": sid, "mode": "aggregate", "group_by": "N", "agg": "mean"},
+                raise_on_error=False)
+            return rows, agg, one
 
-    rows, agg = run(go())
+    rows, agg, one = run(go())
+    assert one.is_error is False, one.content
+    assert [row["Yield"] for row in one.structured_content["rows"]] == [1.5, 4.0]
     assert rows.is_error is False, rows.content
     assert [c["name"] for c in rows.structured_content["columns"]] == ["Yield"]
     assert agg.is_error is False, agg.content

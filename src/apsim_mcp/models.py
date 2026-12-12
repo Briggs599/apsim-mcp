@@ -42,7 +42,12 @@ class Provenance:
 class ColumnStat:
     """Per-column summary statistics for ONE output variable. Domain-neutral:
     identical machinery for grain yield, deep drainage, N leached, LAI, ET — any
-    numeric APSIM output. ``percentile`` fields are None for non-numeric columns."""
+    numeric APSIM output. ``percentile`` fields are None for non-numeric columns.
+
+    ``kind`` is 'numeric', 'date', 'text' or 'empty'. ``n`` counts the values present and
+    ``n_missing`` the real gaps (None, NaN, NaT), whatever the kind. Dates report ``first``
+    and ``last``; text and dates report ``n_unique``; ``n_infinite`` counts inf values left
+    out of the numeric stats."""
 
     column: str
     n: int
@@ -53,9 +58,18 @@ class ColumnStat:
     mean: Optional[float] = None
     p90: Optional[float] = None
     max: Optional[float] = None
+    kind: str = "numeric"
+    first: Optional[str] = None
+    last: Optional[str] = None
+    n_unique: Optional[int] = None
+    n_infinite: Optional[int] = None
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        d = asdict(self)
+        for k in ("first", "last", "n_unique", "n_infinite"):  # only when they say something
+            if d[k] is None:
+                del d[k]
+        return d
 
 
 @dataclass

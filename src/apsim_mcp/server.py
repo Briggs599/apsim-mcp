@@ -396,7 +396,8 @@ def build_server() -> FastMCP:
     def read_output(
         session_id: str, table: str = "Report", select: Union[list[str], str, None] = None,
         mode: Literal["summary", "rows", "timeseries", "aggregate"] = "summary",
-        group_by: Union[list[str], str, None] = None, agg: Optional[dict[str, str]] = None,
+        group_by: Union[list[str], str, None] = None,
+        agg: Union[dict[str, str], str, None] = None,
         resample: Literal["none", "daily", "monthly", "yearly", "seasonal"] = "none",
         limit: int = 200, offset: int = 0,
     ) -> OutputPage:
@@ -408,11 +409,15 @@ def build_server() -> FastMCP:
             session_id: The id from open_model.
             table: A table name from run_model's result.
             select: Columns to return, e.g. ["Yield", "N"] or "Yield". Default: all.
-            mode: 'summary' (stats per column over all rows), 'rows' (raw rows, paged),
+            mode: 'summary' (stats per column), 'rows' (raw rows, paged),
                 'timeseries' (rows resampled by the date column) or 'aggregate'
                 (group_by plus agg).
-            group_by: Columns to group by in aggregate mode, e.g. ["N"] or "N".
-            agg: Column to function in aggregate mode, e.g. {"Yield": "mean"}.
+            group_by: Columns to group by, e.g. ["N"] or "N". In aggregate mode, required.
+                In summary and timeseries modes, a table with several simulations or
+                factorial treatments is split by them automatically; pass [] to pool all
+                rows.
+            agg: Column to function in aggregate mode, e.g. {"Yield": "mean"}, or one
+                function name such as "mean" for every numeric column.
             resample: Period for timeseries mode.
             limit: Rows per page (max 1000).
             offset: First row of the page.
