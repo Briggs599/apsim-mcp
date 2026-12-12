@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>apsim-mcp demo replay</title>
+<!--
+  Animated replay of a real apsim-mcp session, used to make docs/demo.gif.
+  The tool calls, arguments and results below are copied from a session run on
+  APSIM 2026.7.8065.0. The chart is drawn from dalby_wheat_n_factorial.csv,
+  the Report table that session returned.
+
+  The page is a pure function of time: render(t) draws the frame at t seconds.
+  build.sh calls render(t) frame by frame and screenshots each one.
+  Open it through a local web server (python3 -m http.server) to watch it play.
+-->
+<style>
+  :root {
+    --bg: #e7e9e4;
+    --win: #ffffff;
+    --line: #dfe2dc;
+    --line-soft: #eceee9;
+    --ink: #1d2320;
+    --ink-2: #59615c;
+    --ink-3: #8b928d;
+    --chip: #f7f8f6;
+    --user: #eef1ec;
+    --accent: #1f7a4d;
+    --accent-soft: #e3f0e8;
+    --dot: #4c9f73;
+    --sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 800px; height: 600px; overflow: hidden; background: var(--bg); }
+  body { font-family: var(--sans); color: var(--ink); -webkit-font-smoothing: antialiased; }
+
+  .win {
+    position: absolute; inset: 12px;
+    background: var(--win); border: 1px solid #d3d6cf; border-radius: 12px;
+    overflow: hidden; display: flex; flex-direction: column;
+  }
+  .bar {
+    height: 40px; flex: none; display: flex; align-items: center; gap: 10px;
+    padding: 0 14px; border-bottom: 1px solid var(--line); background: #fbfbfa;
+  }
+  .dots { display: flex; gap: 6px; }
+  .dots i { width: 10px; height: 10px; border-radius: 50%; background: #d5d8d2; display: block; }
+  .title { font-size: 13px; font-weight: 600; margin-left: 6px; }
+  .server {
+    display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-2);
+    border: 1px solid var(--line); border-radius: 999px; padding: 3px 9px 3px 8px; background: #fff;
+  }
+  .server b { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); display: block; }
+  .tag {
+    margin-left: auto; font-size: 11.5px; color: var(--ink-2);
+    background: #f1f2ef; border-radius: 6px; padding: 4px 8px;
+  }
+  .tag span { color: var(--accent); margin-right: 4px; }
+
+  .chat { flex: 1; position: relative; padding: 18px 26px 0; }
+  .fade { will-change: opacity; }
+
+  .user {
+    margin-left: auto; width: fit-content; max-width: 560px;
+    background: var(--user); border-radius: 14px 14px 4px 14px;
+    padding: 10px 14px; font-size: 15px; line-height: 1.45;
+  }
+
+  .tools { margin-top: 14px; }
+  .tools-head {
+    display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--ink-2);
+    height: 22px;
+  }
+  .chev { width: 12px; height: 12px; display: inline-block; transition: none; }
+  .tools-head .n { color: var(--ink-3); }
+  .tools-body { overflow: hidden; }
+  .chip {
+    display: flex; align-items: center; gap: 9px; height: 32px; margin-top: 6px;
+    padding: 0 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--chip);
+    font-family: var(--mono); font-size: 12.5px; white-space: nowrap;
+  }
+  .chip .ic { width: 15px; height: 15px; flex: none; }
+  .chip .fn { font-weight: 600; color: var(--ink); }
+  .chip .args { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; }
+  .chip .res { margin-left: auto; color: var(--accent); font-family: var(--sans); font-size: 12.5px; padding-left: 10px; }
+  .chip .res.run { color: var(--ink-3); }
+  .chip .cv { color: var(--ink-3); font-family: var(--sans); font-size: 12px; }
+
+  .card {
+    margin-top: 12px; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px 6px;
+  }
+  .card h3 { font-size: 13.5px; font-weight: 600; }
+  .card .sub { font-size: 12px; color: var(--ink-2); margin-top: 2px; }
+  svg text { font-family: var(--sans); }
+
+  .answer { margin-top: 12px; font-size: 15px; line-height: 1.5; }
+  .answer b { font-weight: 600; }
+  .answer .h { visibility: hidden; }
+
+  .composer {
+    position: absolute; left: 26px; right: 26px; bottom: 14px; height: 44px;
+    border: 1px solid #d3d6cf; border-radius: 12px; background: #fff;
+    display: flex; align-items: center; padding: 0 8px 0 14px; font-size: 15px;
+  }
+  .composer .ph { color: var(--ink-3); }
+  .composer .txt { white-space: nowrap; overflow: hidden; }
+  .caret { display: inline-block; width: 1.5px; height: 18px; background: var(--ink); vertical-align: -3px; margin-left: 1px; }
+  .send {
+    margin-left: auto; flex: none; width: 30px; height: 30px; border-radius: 8px;
+    background: #d5d8d2; display: flex; align-items: center; justify-content: center;
+  }
+  .send.on { background: var(--accent); }
+</style>
+</head>
+<body>
+<div class="win">
+  <div class="bar">
+    <div class="dots"><i></i><i></i><i></i></div>
+    <div class="title">MCP client</div>
+    <div class="server"><b></b>apsim-mcp · APSIM 2026.7</div>
+    <div class="tag"><span>&#9654;</span>Replay of a real apsim-mcp session</div>
+  </div>
+  <div class="chat">
+    <div id="convo" class="fade">
+      <div id="user" class="user"></div>
+      <div id="tools" class="tools">
+        <div class="tools-head">
+          <svg id="chev" class="chev" viewBox="0 0 12 12"><path d="M4 2.5 L7.5 6 L4 9.5" fill="none" stroke="#8b928d" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span id="tools-label">apsim-mcp</span><span id="tools-n" class="n"></span>
+        </div>
+        <div id="tools-body" class="tools-body"></div>
+      </div>
+      <div id="card" class="card">
+        <h3>Wheat yield by nitrogen rate, Dalby QLD</h3>
+        <div class="sub">APSIM simulation, 22 harvested seasons 1990–2024 · dot = one season · box = middle 50% · bar = median</div>
+        <svg id="chart" width="720" height="206" viewBox="0 0 720 206"></svg>
+      </div>
+      <div id="answer" class="answer"></div>
+    </div>
+    <div class="composer">
+      <span id="ctext" class="txt"></span>
+      <div id="send" class="send"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M7 11.5V2.8M3 6.5 7 2.5l4 4" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+    </div>
+  </div>
+</div>
+
+<script>
+// ---------------------------------------------------------------- content
+const PROMPT = "Run a nitrogen trial for wheat at Dalby, QLD: 0–160 kg N/ha, 1990–2024 weather. Where does yield stop responding to N?";
+
+// Tool calls from the real session, in order. session_id and the factor path are left out
+// and results are summarised, so each call fits on one line (long args end in an ellipsis).
+const CALLS = [
+  { fn: "open_model",  start: 4.30, end: 4.90,
+    args: 'source="Wheat"',
+    res: "sess_0001 · Report: Yield, …" },
+  { fn: "set_weather", start: 5.10, end: 5.90,
+    args: "lat=-27.18 lon=151.26 start=1990 end=2024",
+    res: "NASA POWER 1990–2024" },
+  { fn: "inspect",     start: 6.10, end: 6.60,
+    args: 'path=".Simulations.Simulation.Field.Fertilise at sowing"',
+    res: "NO3N · 160 kg/ha" },
+  { fn: "run_model",   start: 6.80, end: 8.50, running: "running 5 simulations…",
+    args: 'factors=[{"name":"N","values":[0,40,80,120,160]}]',
+    res: "ok · 110 rows" },
+  { fn: "read_output", start: 8.70, end: 9.20,
+    args: 'mode="rows" select=["N","Clock.Today","Yield","Wheat.Grain.Protein"]',
+    res: "22 seasons × 5 rates" },
+];
+
+// Answer text. Segments: [text, bold?]
+const ANSWER = [
+  ["Median yield rises from 1.1 t/ha with no N to 2.7 t/ha at 80. Going to 120 added more than 0.2 t/ha in only 4 of 22 seasons. ", false],
+  ["Above 80 kg N/ha, extra N adds little yield in most seasons.", true],
+];
+
+// ---------------------------------------------------------------- timeline (seconds)
+const T = {
+  typeStart: 0.6, typeCps: 40,      // characters per second
+  send: 3.95,
+  collapse: 9.65, collapseDur: 0.30,
+  card: 10.00,
+  dots: 10.20, dotsDur: 1.0,
+  boxes: 10.85, boxesDur: 0.55,
+  line: 11.35, lineDur: 0.55,
+  labels: 11.75,
+  answer: 12.30, answerCps: 150,
+  fadeOut: 17.60, end: 18.00,
+};
+window.DURATION = T.end;
+
+// ---------------------------------------------------------------- helpers
+const $ = (id) => document.getElementById(id);
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const prog = (t, s, d) => clamp((t - s) / d);
+const ease = (x) => 1 - Math.pow(1 - x, 3);
+const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+const NS = "http://www.w3.org/2000/svg";
+function el(tag, attrs, parent) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function quantile(sorted, q) {          // same method as numpy's default (linear)
+  const i = (sorted.length - 1) * q, lo = Math.floor(i), hi = Math.ceil(i);
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (i - lo);
+}
+
+// ---------------------------------------------------------------- static build
+const ICON_DONE = '<svg class="ic" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7.5" fill="#1f7a4d"/><path d="M4.6 8.2 7 10.5l4.4-4.8" fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+function iconSpin(a) {
+  return `<svg class="ic" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="#dfe2dc" stroke-width="2"/>` +
+         `<path d="M8 2a6 6 0 0 1 6 6" fill="none" stroke="#1f7a4d" stroke-width="2" stroke-linecap="round" transform="rotate(${a} 8 8)"/></svg>`;
+}
+
+const chips = CALLS.map((c) => {
+  const d = document.createElement("div");
+  d.className = "chip";
+  d.innerHTML = `<span class="icw"></span><span class="fn">${c.fn}</span><span class="args">${esc(c.args)}</span><span class="res"></span><span class="cv">›</span>`;
+  $("tools-body").appendChild(d);
+  return d;
+});
+
+let CHART = null;
+function buildChart(rows) {
+  const svg = $("chart");
+  const W = 720, H = 206, L = 46, R = 30, TOP = 22, B = 34;
+  const rates = [0, 40, 80, 120, 160];
+  const ymax = 6000;
+  const x0 = L, x1 = W - R, band = (x1 - x0) / rates.length;
+  const y = (v) => TOP + (H - TOP - B) * (1 - v / ymax);
+  const cx = (i) => x0 + band * (i + 0.5);
+
+  // grid + y axis
+  for (let v = 0; v <= ymax; v += 2000) {
+    el("line", { x1: x0, x2: x1, y1: y(v), y2: y(v), stroke: v === 0 ? "#c9cdc6" : "#eceee9", "stroke-width": 1 }, svg);
+    const tx = el("text", { x: x0 - 8, y: y(v) + 4, "text-anchor": "end", "font-size": 12, fill: "#8b928d" }, svg);
+    tx.textContent = (v / 1000).toString();
+  }
+  const yl = el("text", { x: 12, y: y(3000), "font-size": 12, fill: "#59615c", "text-anchor": "middle", transform: `rotate(-90 12 ${y(3000)})` }, svg);
+  yl.textContent = "Yield (t/ha)";
+  rates.forEach((r, i) => {
+    const tx = el("text", { x: cx(i), y: H - B + 18, "text-anchor": "middle", "font-size": 12.5, fill: "#1d2320", "font-weight": 600 }, svg);
+    tx.textContent = r;
+  });
+  const xl = el("text", { x: (x0 + x1) / 2, y: H - 2, "text-anchor": "middle", "font-size": 12, fill: "#59615c" }, svg);
+  xl.textContent = "Nitrogen at sowing (kg N/ha)";
+
+  const groups = rates.map((r, i) => {
+    const ys = rows.filter((d) => d.n === r).map((d) => d.y).sort((a, b) => a - b);
+    const q1 = quantile(ys, 0.25), med = quantile(ys, 0.5), q3 = quantile(ys, 0.75);
+    const g = { i, r, med, dots: [], box: null, medLine: null, label: null };
+    // dots, jittered deterministically by season
+    rows.filter((d) => d.n === r).forEach((d) => {
+      const j = (((d.year * 9301 + 49297) % 233280) / 233280 - 0.5) * 52;
+      const c = el("circle", { cx: cx(i) + j, cy: y(d.y), r: 3.4, fill: "#4c9f73", "fill-opacity": 0.5 }, svg);
+      g.dots.push({ c, y: y(d.y) });
+    });
+    const bw = 64;
+    g.box = el("rect", { x: cx(i) - bw / 2, y: y(q3), width: bw, height: y(q1) - y(q3), rx: 4, fill: "#1f7a4d", "fill-opacity": 0.10, stroke: "#1f7a4d", "stroke-width": 1.5 }, svg);
+    g.boxY = { q1: y(q1), q3: y(q3) };
+    g.medLine = el("line", { x1: cx(i) - bw / 2, x2: cx(i) + bw / 2, y1: y(med), y2: y(med), stroke: "#1f7a4d", "stroke-width": 3, "stroke-linecap": "round" }, svg);
+    return g;
+  });
+  // line through the medians
+  const pts = groups.map((g) => `${cx(g.i)},${y(g.med)}`).join(" ");
+  const path = el("polyline", { points: pts, fill: "none", stroke: "#1d2320", "stroke-width": 1.5, "stroke-dasharray": "4 3", "stroke-linejoin": "round" }, svg);
+  let len = 0;
+  for (let k = 1; k < groups.length; k++) len += Math.hypot(cx(k) - cx(k - 1), y(groups[k].med) - y(groups[k - 1].med));
+  // median labels just right of each box, below the median line (dots never reach there)
+  groups.forEach((g) => {
+    const lab = el("text", { x: cx(g.i) + 38, y: y(g.med) + 17, "font-size": 13, "font-weight": 700, fill: "#1d2320",
+      stroke: "#fff", "stroke-width": 4, "paint-order": "stroke", "stroke-linejoin": "round" }, svg);
+    lab.textContent = (g.med / 1000).toFixed(2);
+    g.label = lab;
+  });
+  CHART = { groups, path, len, svg };
+}
+
+// ---------------------------------------------------------------- render(t)
+function render(t) {
+  // loop fade: whole conversation fades out at the end, back to the empty state
+  $("convo").style.opacity = t < T.fadeOut ? 1 : 1 - prog(t, T.fadeOut, T.end - T.fadeOut);
+
+  // composer typing
+  const typed = t < T.send ? Math.floor(clamp((t - T.typeStart) * T.typeCps, 0, PROMPT.length)) : 0;
+  const caretOn = Math.floor(t * 2.2) % 2 === 0 || (t > T.typeStart && t < T.send);
+  if (typed === 0) {
+    $("ctext").innerHTML = (caretOn && t > 0.25 && t < T.send ? '<span class="caret"></span>' : "") + '<span class="ph">Ask anything…</span>';
+  } else {
+    // keep the end of the line visible as it types
+    let s = PROMPT.slice(0, typed);
+    if (s.length > 84) s = "…" + s.slice(s.length - 83);
+    $("ctext").innerHTML = esc(s) + '<span class="caret"></span>';
+  }
+  $("send").className = "send" + (typed > 0 ? " on" : "");
+
+  // user bubble
+  const u = $("user");
+  if (t >= T.send) {
+    u.style.display = "";
+    u.textContent = PROMPT;
+    const p = ease(prog(t, T.send, 0.25));
+    u.style.opacity = p;
+    u.style.transform = `translateY(${(1 - p) * 8}px)`;
+  } else u.style.display = "none";
+
+  // tool chips
+  const anyStarted = t >= CALLS[0].start;
+  $("tools").style.display = anyStarted ? "" : "none";
+  const done = CALLS.filter((c) => t >= c.end).length;
+  const allDone = done === CALLS.length;
+  $("tools-label").textContent = allDone ? "apsim-mcp" : "Using apsim-mcp…";
+  $("tools-n").textContent = allDone ? "· 5 tool calls" : "";
+  CALLS.forEach((c, k) => {
+    const d = chips[k];
+    if (t < c.start) { d.style.display = "none"; return; }
+    d.style.display = "";
+    d.style.opacity = ease(prog(t, c.start, 0.15));
+    const icw = d.querySelector(".icw"), res = d.querySelector(".res");
+    if (t >= c.end) {
+      icw.innerHTML = ICON_DONE;
+      res.className = "res"; res.textContent = "→ " + c.res;
+    } else {
+      icw.innerHTML = iconSpin((t * 400) % 360);
+      res.className = "res run"; res.textContent = c.running || "";
+    }
+  });
+  // collapse the chip list once every call is done
+  const cp = ease(prog(t, T.collapse, T.collapseDur));
+  const body = $("tools-body");
+  body.style.height = cp > 0 ? `${(1 - cp) * CALLS.length * 38}px` : "";
+  body.style.opacity = 1 - cp;
+  $("chev").style.transform = `rotate(${90 * (1 - cp)}deg)`;
+
+  // chart card
+  const card = $("card");
+  if (t >= T.card && CHART) {
+    card.style.display = "";
+    const p = ease(prog(t, T.card, 0.3));
+    card.style.opacity = p;
+    card.style.transform = `translateY(${(1 - p) * 8}px)`;
+    CHART.groups.forEach((g) => {
+      // dots drop in, one rate after another
+      const s = T.dots + g.i * (T.dotsDur / 6);
+      const dp = ease(prog(t, s, 0.35));
+      g.dots.forEach((d) => {
+        d.c.setAttribute("opacity", dp);
+        d.c.setAttribute("cy", d.y - (1 - dp) * 10);
+      });
+      // boxes grow from the median outwards
+      const bp = ease(prog(t, T.boxes + g.i * 0.06, T.boxesDur - 0.24));
+      const mid = (g.boxY.q1 + g.boxY.q3) / 2;
+      const top = mid + (g.boxY.q3 - mid) * bp, bot = mid + (g.boxY.q1 - mid) * bp;
+      g.box.setAttribute("y", top);
+      g.box.setAttribute("height", Math.max(0, bot - top));
+      g.box.setAttribute("opacity", bp > 0 ? 1 : 0);
+      g.medLine.setAttribute("opacity", bp);
+      g.label.setAttribute("opacity", ease(prog(t, T.labels + g.i * 0.06, 0.25)));
+    });
+    const lp = prog(t, T.line, T.lineDur);
+    CHART.path.setAttribute("stroke-dasharray", lp >= 1 ? "4 3" : `0 ${CHART.len}`);
+    if (lp > 0 && lp < 1) {
+      // draw the dashed line progressively with a mask-free trick: dash pattern up to lp*len
+      const shown = lp * CHART.len, parts = [];
+      for (let a = 0; a < shown; a += 7) parts.push(Math.min(4, shown - a), 3);
+      parts.push(0, CHART.len * 2);
+      CHART.path.setAttribute("stroke-dasharray", parts.join(" "));
+    }
+  } else card.style.display = "none";
+
+  // answer streams in; hidden remainder keeps the layout still
+  const a = $("answer");
+  if (t >= T.answer) {
+    a.style.display = "";
+    let n = Math.floor((t - T.answer) * T.answerCps), html = "";
+    for (const [txt, bold] of ANSWER) {
+      const vis = txt.slice(0, Math.max(0, n)), hid = txt.slice(Math.max(0, n));
+      n -= txt.length;
+      const inner = esc(vis) + (hid ? `<span class="h">${esc(hid)}</span>` : "");
+      html += bold ? `<b>${inner}</b>` : inner;
+    }
+    a.innerHTML = html;
+  } else a.style.display = "none";
+}
+window.render = render;
+
+// ---------------------------------------------------------------- data + playback
+window.READY = fetch("dalby_wheat_n_factorial.csv")
+  .then((r) => r.text())
+  .then((txt) => {
+    const rows = txt.trim().split(/\r?\n/).slice(1).map((l) => {
+      const [n, year, y] = l.split(",");
+      return { n: +n, year: +year, y: +y };
+    });
+    buildChart(rows);
+    render(0);
+    if (!/[?&]still/.test(location.search) && !navigator.webdriver) {
+      const t0 = performance.now();
+      const tick = () => { render(((performance.now() - t0) / 1000) % T.end); requestAnimationFrame(tick); };
+      requestAnimationFrame(tick);
+    }
+    return true;
+  });
+</script>
+</body>
+</html>
