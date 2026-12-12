@@ -47,6 +47,10 @@ GitHub release notes.
   and `read_output` and `plot_output` take `run_id` to read an older run.
 - `compare_runs` compares one variable between two runs, matched by year and shared factors:
   a, b, diff and % change per group, overall stats, and the edits that differ.
+- `n_response` answers "how much N should I put on?" from an N-rate factorial. It fits
+  linear-plateau and quadratic-plateau curves per season and pooled, and gives the agronomic
+  optimum. With a grain price and an N price you give it, it also gives the economic optimum
+  (EONR) and margin per rate, plus P10/P50/P90 yield and margin per rate across seasons.
 
 ### Changed
 
