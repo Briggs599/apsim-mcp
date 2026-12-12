@@ -33,6 +33,7 @@ packages = ["src/apsim_mcp"]
 testpaths = ["tests"]
 markers = [
     "engine: requires an installed APSIM Next Gen engine (apsimNGpy + .NET).",
+    "network: needs internet (NASA POWER weather, ISRIC SoilGrids soil). Deselect with -m 'not network'.",
 ]
 
 [tool.ruff]

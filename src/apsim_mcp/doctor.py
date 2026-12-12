@@ -11,7 +11,13 @@ from __future__ import annotations
 
 def check() -> list[tuple[str, bool, str]]:
     """Return (label, ok, detail) rows for each setup requirement."""
-    from .engine import find_apsim_bin, low_disk_volumes, min_free_gb, workdir
+    from .engine import (
+        examples_beside_bin,
+        find_apsim_bin,
+        low_disk_volumes,
+        min_free_gb,
+        workdir,
+    )
 
     rows: list[tuple[str, bool, str]] = []
 
@@ -45,6 +51,13 @@ def check() -> list[tuple[str, bool, str]]:
         bin_path or "not found -> install APSIM Next Gen (registration.apsim.info); "
         "apsimNGpy may still find it via PATH, or set APSIM_BIN_PATH",
     ))
+    if bin_path:
+        ex = examples_beside_bin(bin_path)
+        rows.append((
+            "APSIM examples", bool(ex),
+            ex or "no Examples folder beside the bin folder -> opening a bundled example "
+            "by name will fail (the Docker image has none: mount them at /opt/Examples)",
+        ))
 
     # 4. apsimNGpy — the one risky import. SKIP it when disk is low: importing it on a
     #    near-full disk can hang the whole check (the exact failure this ordering guards).
@@ -87,6 +100,8 @@ def main() -> None:
     else:
         print("Engine NOT ready (see '--' rows). Tools fail-closed with a clear reason "
               "until the blocker is resolved.")
+    # Non-zero exit when the engine is not ready, so scripts and CI can gate on it.
+    raise SystemExit(0 if engine_ready else 1)
 
 
 if __name__ == "__main__":
