@@ -238,6 +238,74 @@ def _pin_scratch_dirs() -> None:
             os.environ[var] = wd
 
 
+_NOT_FOUND = (
+    "APSIM Next Gen is not installed or could not be found on this device. Install "
+    "it (free non-commercial: https://registration.apsim.info); a standard install "
+    "is auto-detected on Windows, macOS and Linux, or set APSIM_BIN_PATH to its bin "
+    "directory."
+)
+# Environment variables apsimNGpy reads for the APSIM bin folder when it is first imported.
+_APSIMNGPY_ENV = ("APSIM_BIN_PATH", "APSIM_PATH", "APSIM", "Models")
+
+
+def _is_windows() -> bool:
+    import platform
+
+    return platform.system() == "Windows"
+
+
+def _apsimngpy_config_bin() -> Optional[str]:
+    """The APSIM_LOCATION in apsimNGpy's own config file, read without importing apsimNGpy.
+    None if it is not set or not a folder."""
+    import configparser
+    import os
+
+    cfg = os.path.join(os.path.expanduser("~"), ".APSIMNGpy_meta_data", "apsimNGpy_config.ini")
+    parser = configparser.ConfigParser()
+    try:
+        parser.read(cfg)
+        loc = parser.get("Paths", "APSIM_LOCATION", fallback="")
+    except Exception:
+        return None
+    return loc if loc and os.path.isdir(loc) else None
+
+
+def _prepare_apsimngpy_import() -> Optional[str]:
+    """Run before anything imports apsimNGpy. Its first import looks for APSIM: in its
+    config file, then the environment, and on Windows it then walks every drive, which
+    takes minutes when APSIM is not installed. If we found the bin folder, hand it over in
+    APSIM_PATH (only apsimNGpy reads it). If nothing would be found on Windows, return the
+    not-found reason so the caller skips the import. None when importing is safe."""
+    import os
+    import sys
+
+    if "apsimNGpy.config" in sys.modules:
+        return None  # already imported: its lookup has run
+    if any(os.path.isdir(os.environ.get(k) or "") for k in _APSIMNGPY_ENV):
+        return None
+    found = find_apsim_bin()
+    if found:
+        os.environ["APSIM_PATH"] = found
+        return None
+    if _is_windows() and _apsimngpy_config_bin() is None:
+        return _NOT_FOUND
+    return None
+
+
+def _apsimngpy_installed() -> bool:
+    """True if apsimNGpy can be imported, without importing it (its import searches for
+    APSIM)."""
+    import importlib.util
+    import sys
+
+    if "apsimNGpy" in sys.modules:
+        return True
+    try:
+        return importlib.util.find_spec("apsimNGpy") is not None
+    except (ImportError, ValueError):
+        return False
+
+
 def check_engine_ready(load_clr: bool = False) -> Optional[str]:
     """None if a real run can proceed on THIS device; otherwise a clear, cross-platform
     reason plus the fix. Two things are needed: the apsimNGpy Python binding (the ``engine``
@@ -268,6 +336,22 @@ def check_engine_ready(load_clr: bool = False) -> Optional[str]:
             "you have already pinned all scratch off the full drive, lower the bar with "
             "APSIM_MCP_MIN_FREE_GB."
         )
+    if not _apsimngpy_installed():
+        return (
+            "the APSIM engine binding (apsimNGpy) is not installed. Add the engine extra - "
+            'pip install -e ".[serve,engine]", or set the plugin .mcp.json extra to '
+            "--extra serve --extra engine - then restart."
+        )
+    env_bin = os.environ.get("APSIM_BIN_PATH")
+    if env_bin and not os.path.isdir(env_bin):
+        return (
+            f"APSIM_BIN_PATH is set to '{env_bin}', which is not a folder on this device. "
+            "Point it at the APSIM bin folder (the one that holds Models.dll), or unset it "
+            "to auto-detect a standard install."
+        )
+    skip = _prepare_apsimngpy_import()
+    if skip:
+        return skip
     try:
         import apsimNGpy  # noqa: F401
     except ModuleNotFoundError as e:
@@ -281,20 +365,8 @@ def check_engine_ready(load_clr: bool = False) -> Optional[str]:
     except Exception as e:
         return _import_failed(e)
 
-    env_bin = os.environ.get("APSIM_BIN_PATH")
-    if env_bin and not os.path.isdir(env_bin):
-        return (
-            f"APSIM_BIN_PATH is set to '{env_bin}', which is not a folder on this device. "
-            "Point it at the APSIM bin folder (the one that holds Models.dll), or unset it "
-            "to auto-detect a standard install."
-        )
     if find_apsim_bin() is None and _apsimngpy_bin() is None:
-        return (
-            "APSIM Next Gen is not installed or could not be found on this device. Install "
-            "it (free non-commercial: https://registration.apsim.info); a standard install "
-            "is auto-detected on Windows, macOS and Linux, or set APSIM_BIN_PATH to its bin "
-            "directory."
-        )
+        return _NOT_FOUND
     if load_clr:
         # apsimNGpy fixes its scratch folder to the current directory when it loads, so
         # load from the workdir (as ensure_engine does), then step back.
@@ -323,6 +395,8 @@ def _apsimngpy_bin() -> Optional[str]:
     configured apsimNGpy directly (set_apsim_bin_path) run without APSIM_BIN_PATH."""
     import os
 
+    if _prepare_apsimngpy_import():
+        return None
     try:
         from apsimNGpy.config import get_apsim_bin_path
 
@@ -439,6 +513,8 @@ def engine_version() -> Optional[str]:
     bin_path = find_apsim_bin() or ""
     if bin_path in _VERSION_CACHE:
         return _VERSION_CACHE[bin_path]
+    if _prepare_apsimngpy_import():
+        return None
     try:
         from apsimNGpy.config import apsim_version
 
@@ -506,6 +582,8 @@ def examples_dir() -> Optional[str]:
     found = examples_beside_bin(find_apsim_bin())
     if found:
         return found
+    if _prepare_apsimngpy_import():
+        return None
     try:
         from apsimNGpy.core.base_data import EXAMPLES_DATA
 

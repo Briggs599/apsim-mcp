@@ -449,3 +449,48 @@ def test_run_model_timeout_says_how_to_raise_the_limit(reg, monkeypatch):
     rm = primitives.run_model(sid)
     assert rm.ok is False and "exceeded timeout" in rm.error
     assert "1800 s" in rm.notes[0] and "APSIM_MCP_RUN_TIMEOUT" in rm.notes[0]
+
+
+# --- importing apsimNGpy without a drive scan ------------------------------------
+def _no_apsimngpy_import(monkeypatch):
+    import builtins
+
+    real = builtins.__import__
+
+    def guard(name, *a, **k):
+        if name.split(".")[0] == "apsimNGpy":
+            raise AssertionError("apsimNGpy was imported")
+        return real(name, *a, **k)
+
+    monkeypatch.setattr(builtins, "__import__", guard)
+    for mod in [m for m in sys.modules if m.split(".")[0] == "apsimNGpy"]:
+        monkeypatch.delitem(sys.modules, mod)
+
+
+def test_windows_without_apsim_does_not_import_apsimngpy(monkeypatch, tmp_path):
+    # apsimNGpy walks every drive on its first import when it knows of no APSIM install.
+    # On a Windows machine without APSIM that takes minutes, so we must not import it.
+    for k in engine._APSIMNGPY_ENV:
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("APSIM_MCP_WORKDIR", str(tmp_path))
+    monkeypatch.setattr(engine, "_is_windows", lambda: True)
+    monkeypatch.setattr(engine, "find_apsim_bin", lambda: None)
+    monkeypatch.setattr(engine, "_apsimngpy_config_bin", lambda: None)
+    monkeypatch.setattr(engine, "_apsimngpy_installed", lambda: True)
+    monkeypatch.setattr(engine, "low_disk_volumes", lambda gb: [])
+    _no_apsimngpy_import(monkeypatch)
+    assert "could not be found" in engine.check_engine_ready()
+    assert engine.engine_version() is None
+    assert engine._apsimngpy_bin() is None
+
+
+def test_found_install_is_handed_to_apsimngpy(monkeypatch, tmp_path):
+    import os
+
+    for k in engine._APSIMNGPY_ENV:
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(engine, "find_apsim_bin", lambda: str(tmp_path))
+    for mod in [m for m in sys.modules if m.split(".")[0] == "apsimNGpy"]:
+        monkeypatch.delitem(sys.modules, mod)
+    assert engine._prepare_apsimngpy_import() is None
+    assert os.environ["APSIM_PATH"] == str(tmp_path)

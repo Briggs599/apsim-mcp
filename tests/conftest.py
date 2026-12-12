@@ -3,6 +3,15 @@
 import sys
 from pathlib import Path
 
+import pytest
+
 SRC = Path(__file__).resolve().parents[1] / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
+
+
+@pytest.fixture(autouse=True)
+def _no_leaked_apsim_path(monkeypatch):
+    """engine._prepare_apsimngpy_import sets APSIM_PATH for apsimNGpy when it finds an
+    install. Undo it after each test, so a fake install from one test can't leak."""
+    monkeypatch.delenv("APSIM_PATH", raising=False)
