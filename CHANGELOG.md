@@ -60,6 +60,11 @@ GitHub release notes.
   and `run_points(weather_source="silo")`. Needs `SILO_EMAIL`. Results carry SILO's CC BY 4.0
   attribution.
 - `find_weather_stations` finds SILO stations by name, near a station, or nearest to a point.
+- APSoil soils, characterised in the field and mostly Australian, with measured crop lower
+  limits. `find_soils` lists the nearest soils with PAWC per crop, and
+  `set_soil(source="apsoil")` replaces the model's soil by name or nearest point. It checks the
+  soil the way APSIM does before writing anything, and refuses a soil that lacks values for a
+  crop the model grows.
 
 ### Changed
 
