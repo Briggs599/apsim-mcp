@@ -55,6 +55,11 @@ GitHub release notes.
   numbers: "60% full" or mm of plant available water, and kg N/ha of nitrate and ammonium,
   optionally to a depth such as a 0-90 cm soil test. It writes the per-layer values in each
   node's own units, logs them as edits, and writes nothing if a value is out of range.
+- SILO, the Queensland Government's daily climate record, as a weather source for Australian
+  sites: `set_weather(source="silo")` for a grid cell or `station=<BoM number>` for a station,
+  and `run_points(weather_source="silo")`. Needs `SILO_EMAIL`. Results carry SILO's CC BY 4.0
+  attribution.
+- `find_weather_stations` finds SILO stations by name, near a station, or nearest to a point.
 
 ### Changed
 
