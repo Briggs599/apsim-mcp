@@ -646,7 +646,7 @@ def build_server() -> FastMCP:
     @mcp.tool(title="Attach soil", annotations=FETCH)
     def set_soil(
         session_id: str, lat: Optional[float] = None, lon: Optional[float] = None,
-        source: Literal["isric", "apsoil"] = "isric", soil_name: Optional[str] = None,
+        source: Literal["isric", "apsoil", "ssurgo"] = "isric", soil_name: Optional[str] = None,
         fraction_full: Optional[float] = None,
     ) -> EditResult:
         """Replace the loaded model's soil.
@@ -656,16 +656,20 @@ def build_server() -> FastMCP:
         source='apsoil': a soil characterised in the field, from APSoil (mostly Australia),
         with measured crop lower limits. Pass soil_name (a full name from find_soils) or
         lat/lon for the nearest soil within 30 km. Fails, and changes nothing, if the soil
-        has no LL/KL/XF for a crop the model grows. Starting water keeps the model's
-        fraction full unless you pass fraction_full.
+        has no LL/KL/XF for a crop the model grows. source='ssurgo': the US soil survey
+        (USDA NRCS SSURGO) at lat/lon, the map unit's main component unless soil_name names
+        another, layered down to 2 m with generic crop values; US and territories only.
+        Starting water keeps the model's fraction full unless you pass fraction_full.
 
         Args:
             session_id: The id from open_model.
             lat: Latitude in decimal degrees.
             lon: Longitude in decimal degrees.
-            source: 'isric' (SoilGrids) or 'apsoil' (APSoil).
-            soil_name: For source='apsoil', a full soil name from find_soils.
-            fraction_full: For source='apsoil', starting water from 0 (LL15) to 1 (DUL).
+            source: 'isric' (SoilGrids), 'apsoil' (APSoil) or 'ssurgo' (US soil survey).
+            soil_name: For source='apsoil', a full soil name from find_soils. For
+                source='ssurgo', a component (soil series) name in the map unit at lat/lon.
+            fraction_full: For source='apsoil' or 'ssurgo', starting water from 0 (LL15)
+                to 1 (DUL).
         """
         return primitives.set_soil(
             session_id, lat=lat, lon=lon, source=source, soil_name=soil_name,

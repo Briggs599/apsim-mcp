@@ -12,7 +12,7 @@ Detail behind [SKILL.md](SKILL.md). Read the section you need.
 | `edit` | `node_path`, `changes`, `replace` | old and new values | Not checked until the run. `replace=True` resets an array instead of appending. |
 | `set_weather` | `mode`, `lat`, `lon`, `start`, `end`, `met_path`, `source`, `station` | source and years | Point mode: both years or neither (then the Clock's years). NASA POWER from 1981; `source="silo"` for Australia. Met mode leaves the clock alone. |
 | `find_weather_stations` | `query` or `lat`, `lon` | SILO stations | Australia only. Pass an `id` to `set_weather(station=...)`. |
-| `set_soil` | `lat`, `lon`, `source`, `soil_name`, `fraction_full` | source used | `isric`: SoilGrids, 6 layers to 1 m. `apsoil`: a measured Australian soil. |
+| `set_soil` | `lat`, `lon`, `source`, `soil_name`, `fraction_full` | source used | `isric`: SoilGrids, 6 layers to 1 m. `apsoil`: a measured Australian soil. `ssurgo`: the US soil survey component at the point, to 2 m. |
 | `find_soils` | `lat`, `lon`, `radius_km` | nearest APSoil soils | Names to pass to `set_soil(source="apsoil")`, with PAWC per crop. |
 | `set_initial_conditions` | `water_fraction_full` or `water_mm`, `nitrate_kg_ha`, `ammonium_kg_ha`, `depth_cm` | per-layer values | Start values: applied once, on the Clock start date. |
 | `list_variables` | `node_path` (full path from `inspect`) | member names | Some members are sub-nodes; inspect them a level deeper. |
@@ -134,6 +134,10 @@ node) or a report that did not fire daily.
   profile with pedotransfer functions. Six layers to 1 m. No data over towns and water.
 - **APSoil** (Australia, `find_soils`, `set_soil(source="apsoil")`): characterised soils with
   measured lower limits per crop. The best choice for paddock-level work in Australia.
+- **SSURGO** (US and territories, `set_soil(source="ssurgo")`): the USDA NRCS county soil
+  survey, mapped at 1:12,000 to 1:63,360. Takes the map unit's main component (or `soil_name`),
+  averages its horizons onto layers to 2 m, fills blank water limits with Saxton & Rawls (2006)
+  and gives every crop LL = LL15. Public domain. No data over water or towns.
 
 ## Errors and fixes
 

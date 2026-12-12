@@ -100,6 +100,10 @@ crop failure and belongs in the statistics; a missing year is a season that was 
 - In Australia, an APSoil soil: `find_soils(lat, lon)` lists nearby soils with measured crop
   lower limits and PAWC per crop; `set_soil(session_id, source="apsoil", soil_name=...)` swaps
   it in. It refuses a soil that has no values for a crop the model grows.
+- In the US, `set_soil(session_id, source="ssurgo", lat=..., lon=...)`: the county soil survey
+  (SSURGO) component under the point, layered to 2 m. Measured water limits where the survey
+  has them, Saxton & Rawls estimates where it doesn't, generic crop values. `soil_name` picks
+  another component of the same map unit; the result's notes list them.
 - `set_soil(session_id, lat=..., lon=...)`: ISRIC SoilGrids, a coarse 250 m global grid. Six
   layers to 1 m and generic crop values. Fine for a regional look, not a paddock decision.
 `run_points` fetches a SoilGrids soil per site by default (`with_soil=true`); `soil_ok` and

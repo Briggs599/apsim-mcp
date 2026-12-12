@@ -65,6 +65,10 @@ GitHub release notes.
   `set_soil(source="apsoil")` replaces the model's soil by name or nearest point. It checks the
   soil the way APSIM does before writing anything, and refuses a soil that lacks values for a
   crop the model grows.
+- US soils from SSURGO (USDA NRCS Soil Data Access): `set_soil(source="ssurgo", lat, lon)` takes
+  the main component of the map unit at the point (or the one `soil_name` names), layers it to
+  2 m, fills blank water limits and BD with Saxton & Rawls (2006), keeps SAT, DUL and LL15
+  consistent with APSIM's checks, and gives every crop LL = LL15 with generic KL and XF. No key.
 - A Claude Code skill, `apsim-modelling`, shipped with the plugin: the usual workflow, the
   checks that stop wrong answers (clock vs weather, report events, units, sowing rules,
   factorials), how to report results, and worked examples.
