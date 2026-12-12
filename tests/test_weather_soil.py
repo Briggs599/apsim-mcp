@@ -21,6 +21,8 @@ from apsim_mcp.session import SessionRegistry
 _MISSING = object()  # stands in for apsimNGpy's MissingOption
 
 DALBY = (-27.18, 151.26)
+# Cropping land on the Darling Downs around Dalby (the town itself is masked in SoilGrids).
+DALBY_FARMS = [(-27.05, 151.15), (-27.30, 151.10), (-26.96, 151.30)]
 IOWA = (42.0, -92.5)  # apsimNGpy's module default in soils/soilgrid.py
 
 
@@ -630,7 +632,12 @@ def test_engine_dalby_weather_and_soil():
         wx = primitives.set_weather(sid, lat=DALBY[0], lon=DALBY[1], start=1990, end=2020)
         assert wx.ok, wx.error
         assert 0 < wx.applied[0]["amp"] < 20
-        soil = primitives.set_soil(sid, lat=DALBY[0], lon=DALBY[1])
+        # SoilGrids masks built-up land, and DALBY is the town's weather station, so the soil
+        # comes from cropping land nearby. Try a few points so one masked cell can't fail it.
+        for spot in DALBY_FARMS:
+            soil = primitives.set_soil(sid, lat=spot[0], lon=spot[1])
+            if soil.ok or "has no data at this point" not in (soil.error or ""):
+                break
         assert soil.ok, soil.error
         sess = primitives.REGISTRY.get(sid)
         phys = engine.inspect_params(sess.model, "Models.Soils.Physical", "Physical")
@@ -639,7 +646,7 @@ def test_engine_dalby_weather_and_soil():
             assert [int(t) for t in list(thick)] == list(engine.SOILGRIDS_LAYERS_MM)
         run = primitives.run_model(sid).to_dict()
         assert run["ok"], run.get("error")
-        assert run["provenance"]["soil_source"].startswith("ISRIC SoilGrids 2.0 at (-27.18")
+        assert run["provenance"]["soil_source"].startswith(f"ISRIC SoilGrids 2.0 at ({spot[0]}")
         assert run["provenance"]["weather_years"]
     finally:
         if sid:
