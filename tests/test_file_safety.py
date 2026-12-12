@@ -242,8 +242,9 @@ def test_open_model_example_name_still_loads(reg, monkeypatch):
 
 # --- B2: relative weather file names survive the copy to scratch --------------
 @pytest.mark.parametrize("name, expected", [
-    ("Dalby.met", os.path.join("/models", "Dalby.met")),
-    ("../met/Dalby.met", os.path.join("/met", "Dalby.met")),
+    # normpath: on Windows the joined path uses backslashes throughout.
+    ("Dalby.met", os.path.normpath(os.path.join("/models", "Dalby.met"))),
+    ("../met/Dalby.met", os.path.normpath(os.path.join("/met", "Dalby.met"))),
     ("/abs/Dalby.met", "/abs/Dalby.met"),
     (r"D:\met\Dalby.met", r"D:\met\Dalby.met"),
     ("%root%/Examples/WeatherFiles/Dalby.met", "%root%/Examples/WeatherFiles/Dalby.met"),
