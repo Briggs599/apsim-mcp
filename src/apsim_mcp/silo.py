@@ -24,7 +24,7 @@ import re
 import threading
 import uuid
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 from typing import Any, Optional
 from urllib.parse import urlencode
 
@@ -100,7 +100,7 @@ def redact(text: str, email: Optional[str] = None) -> str:
 # ---------------------------------------------------------------------------
 def yesterday(now: Optional[datetime] = None) -> date:
     """The last day SILO can serve: yesterday in Queensland time."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     return now.astimezone(_BRISBANE).date() - timedelta(days=1)
 
 
@@ -213,7 +213,6 @@ def _snippet(body: str, n: int = 300) -> str:
 
 def _http_get(url: str) -> str:
     """GET ``url`` and return the body as text. Raises SiloError with no email in it."""
-    import socket
     import urllib.error
     import urllib.request
 
@@ -229,7 +228,7 @@ def _http_get(url: str) -> str:
             body = ""
         detail = _snippet(body) or e.reason
         raise SiloError(redact(f"SILO answered HTTP {e.code}: {detail}")) from None
-    except (socket.timeout, TimeoutError):
+    except TimeoutError:
         raise SiloError(f"SILO did not answer within {timeout:g} s. Try again, or raise "
                         "APSIM_MCP_NET_TIMEOUT.") from None
     except urllib.error.URLError as e:
