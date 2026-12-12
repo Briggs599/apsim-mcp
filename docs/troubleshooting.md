@@ -111,7 +111,13 @@ A session closes after 30 minutes without a call, and only 8 can be open at once
 - SILO covers Australia only. For other sites use NASA POWER or your own `.met` file.
 - `find_weather_stations` searches at most 10 characters of a name. If a name finds nothing, try a shorter one, or search by `lat` and `lon`.
 
-Downloads need internet access to `power.larc.nasa.gov` or `www.longpaddock.qld.gov.au`. A proxy or firewall that blocks them makes the download fail after `APSIM_MCP_NET_TIMEOUT` seconds.
+**ERA5 (Open-Meteo)**
+
+- Daily from 1940, about five days behind today. With no years it takes the last 30 full years.
+- "Open-Meteo answered HTTP 429": the free API allows about 10,000 calls a day and 600 a minute. Wait and try again, or set `OPEN_METEO_API_KEY`.
+- The free API is for non-commercial use. For commercial work set `OPEN_METEO_API_KEY` with a paid key; requests then go to `customer-archive-api.open-meteo.com`.
+
+Downloads need internet access to `power.larc.nasa.gov`, `www.longpaddock.qld.gov.au` or `archive-api.open-meteo.com`. A proxy or firewall that blocks them makes the download fail after `APSIM_MCP_NET_TIMEOUT` seconds.
 
 ## Soil download fails
 
