@@ -40,10 +40,19 @@ class Session:
     results_model: Any = None
 
     def __post_init__(self) -> None:
-        # Serialise runs per session (apsimNGpy writes a per-session SQLite DataStore;
-        # one active run per session avoids corrupting it). Not a dataclass field so it
-        # never leaks into asdict/serialisation.
-        self.run_lock = threading.Lock()
+        # One tool at a time per session. fastmcp 4 runs tools in worker threads, so without
+        # this an edit or save could change the model mid-run, or a close could delete the
+        # scratch dir under a run. Every primitive that touches the model holds it (see
+        # primitives._session_locked). Re-entrant, so a locked tool can call another.
+        # Not a dataclass field so it never leaks into asdict/serialisation.
+        self.run_lock = threading.RLock()
+
+    def busy(self) -> bool:
+        """True if another thread is using this session right now."""
+        if self.run_lock.acquire(blocking=False):
+            self.run_lock.release()
+            return False
+        return True
 
     def log_edit(self, target: str, change: dict[str, Any]) -> None:
         """Append an edit to the provenance log."""
@@ -84,7 +93,7 @@ class SessionRegistry:
                 scratch_dir=scratch_dir, created_at=now, last_used=now,
             )
             self._sessions[sess.id] = sess
-            self._evict_locked(now)  # enforce TTL + capacity (never evicts the MRU we just added)
+            self._evict_locked(now, keep=sess.id)  # enforce TTL + capacity, never on the new one
             return sess
 
     def get(self, session_id: str) -> Optional[Session]:
@@ -98,24 +107,32 @@ class SessionRegistry:
             return sess
 
     def close(self, session_id: str) -> bool:
-        """Close a session and clean its scratch dir. True if it existed."""
+        """Close a session and clean its scratch dir. True if it existed. If a tool is using
+        the session, this waits for it to finish before deleting anything."""
         with self._lock:
             sess = self._sessions.pop(session_id, None)
         if sess is None:
             return False
-        _cleanup(sess)
+        with sess.run_lock:
+            _cleanup(sess)
         return True
 
     def count(self) -> int:
         with self._lock:
             return len(self._sessions)
 
-    def _evict_locked(self, now: float) -> None:
-        """Caller must hold self._lock. Drop TTL-expired sessions, then LRU over cap."""
-        for sid in [s.id for s in self._sessions.values() if now - s.last_used > self._ttl]:
+    def _evict_locked(self, now: float, keep: Optional[str] = None) -> None:
+        """Caller must hold self._lock. Drop TTL-expired sessions, then LRU over cap.
+        A busy session (a tool is using it) is never evicted; the registry may run over
+        its cap until that tool finishes."""
+        for sid in [s.id for s in self._sessions.values()
+                    if now - s.last_used > self._ttl and not s.busy()]:
             _cleanup(self._sessions.pop(sid))
         while len(self._sessions) > self._max:
-            lru = min(self._sessions.values(), key=lambda s: s.last_used)
+            idle = [s for s in self._sessions.values() if s.id != keep and not s.busy()]
+            if not idle:
+                break
+            lru = min(idle, key=lambda s: s.last_used)
             _cleanup(self._sessions.pop(lru.id))
 
 

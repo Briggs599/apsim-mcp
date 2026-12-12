@@ -1,23 +1,149 @@
-"""FastMCP transport. Thin wrapper: registers the general primitive tools, no logic here.
+"""MCP server for apsim-mcp, built on fastmcp 4.
 
-The tool layer (primitives) is plain typed Python so it also runs via the Messages API.
-fastmcp is imported lazily so the pure tools/tests need no transport dependency.
+This module only registers tools and resources. The logic lives in primitives.py, which is
+plain Python and can be called without MCP.
+
+Imports are absolute so the fastmcp CLI can load this file directly, e.g.
+``fastmcp list src/apsim_mcp/server.py:build_server``.
 """
 
 from __future__ import annotations
 
 import json
 import os
-from typing import Any, Optional, Union
+from typing import Annotated, Any, Literal, Optional, Union
 
-from . import primitives
+import anyio.from_thread
+from fastmcp import Context, FastMCP
+from fastmcp.exceptions import ResourceError
+from fastmcp.server.middleware import Middleware, MiddlewareContext
+from fastmcp.tools import ToolResult
+from fastmcp.utilities.json_schema import compress_schema
+from mcp_types import ToolAnnotations
+from pydantic import Field, TypeAdapter
+from typing_extensions import TypedDict
+
+from apsim_mcp import __version__, engine, primitives
+from apsim_mcp.models import (
+    EditResult,
+    ExampleList,
+    ModelSummary,
+    NodeInfo,
+    NodeList,
+    OutputPage,
+    PointsResult,
+    RunManifest,
+    VariableList,
+)
+
+INSTRUCTIONS = """\
+apsim-mcp runs APSIM Next Gen crop and farming-systems simulations.
+
+Usual workflow:
+1. list_models, then open_model. open_model returns a session_id; pass it to every other tool.
+2. inspect the model (or one node by path) and list_variables to find real node paths and names.
+3. Change the model with edit, set_weather, set_soil and add_output.
+4. run_model (pass factors for a factorial). It returns only a list of result tables.
+5. read_output, starting with mode='summary'. Use mode='aggregate' with group_by to compare treatments.
+   export_output writes a whole table to a .csv file.
+6. save_model to keep the configured model, and close_model when you are done.
+
+Pitfalls:
+- Take node paths and property names from inspect and list_variables. Do not guess them.
+- APSIM checks an edit only when the model runs, so a bad value shows up as a run_model error.
+- With point weather, pass start and end years so the clock matches the weather. A clock outside
+  the weather years makes the run fail.
+- Report numbers only from read_output or run_points. A result with ok=false produced nothing.
+- set_weather, set_soil and run_points use the network; run_points takes about 10-30 s per site.
+  Sessions expire after 30 idle minutes.
+"""
+
+
+# --- tool input shapes -----------------------------------------------------------------
+class Factor(TypedDict, total=False):
+    """One factor of a factorial run. Give path and values, or a full spec."""
+
+    name: Annotated[str, Field(description="Column name for this factor in the results, e.g. 'N'.")]
+    path: Annotated[str, Field(description="Property to vary, e.g. '[Fertilise at sowing].Script.Amount'.")]
+    values: Annotated[list[Any], Field(description="Levels to try, e.g. [0, 75, 150].")]
+    spec: Annotated[str, Field(description="Full APSIM factor spec instead of path and values, "
+                                           "e.g. '[Sow].Script.Population = 4, 8'.")]
+
+
+class Point(TypedDict, total=False):
+    """One site for run_points."""
+
+    label: Annotated[str, Field(description="Name for the site, e.g. 'Dalby'.")]
+    lat: Annotated[float, Field(description="Latitude in decimal degrees.")]
+    lon: Annotated[float, Field(description="Longitude in decimal degrees.")]
+
+
+# --- tool output shapes that the return annotation cannot give -------------------------
+# save_model and close_model return plain dicts, so their schemas are written out here.
+_SAVE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "ok": {"type": "boolean"},
+        "session_id": {"type": "string"},
+        "path": {"type": "string", "description": "The file that was written."},
+        "edits": {"type": "array", "items": {"type": "object"}},
+        "note": {"type": "string"},
+        "error": {"type": "string"},
+    },
+    "required": ["ok", "session_id"],
+}
+_CLOSE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "ok": {"type": "boolean"},
+        "closed": {"type": "boolean", "description": "False if the session was already gone."},
+        "session_id": {"type": "string"},
+        "note": {"type": "string"},
+    },
+    "required": ["ok", "closed", "session_id"],
+}
+
+
+def _union_schema(*types: Any) -> dict[str, Any]:
+    """Output schema for a tool that returns one of several object types. MCP wants an
+    object at the root, so this is the anyOf of the types plus type=object."""
+    schema = TypeAdapter(Union[types]).json_schema(mode="serialization")  # type: ignore[arg-type]
+    return compress_schema({"type": "object", **schema}, prune_titles=True)
+
+
+# --- tool annotations (hints for clients; see the README for what each tool touches) ---
+# Read-only: looks at a session or the example library and changes nothing.
+READ = ToolAnnotations(read_only_hint=True, open_world_hint=False)
+# Read-only, but calls the network (NASA POWER weather, SoilGrids soil).
+READ_NET = ToolAnnotations(read_only_hint=True, open_world_hint=True)
+# Changes the session's scratch copy of the model. Never touches your files.
+CHANGE = ToolAnnotations(read_only_hint=False, destructive_hint=False,
+                         idempotent_hint=False, open_world_hint=False)
+# Replaces the session's weather or soil with data fetched from the network.
+FETCH = ToolAnnotations(read_only_hint=False, destructive_hint=False,
+                        idempotent_hint=True, open_world_hint=True)
+# Runs the model and replaces the session's previous results.
+RUN = ToolAnnotations(read_only_hint=False, destructive_hint=False,
+                      idempotent_hint=True, open_world_hint=False)
+# Writes a new file. Refuses to replace an existing one unless asked (overwrite=True).
+EXPORT = ToolAnnotations(read_only_hint=False, destructive_hint=False,
+                         idempotent_hint=False, open_world_hint=False)
+# Overwrites a file on disk or throws away session state.
+DESTRUCTIVE = ToolAnnotations(read_only_hint=False, destructive_hint=True,
+                              idempotent_hint=True, open_world_hint=False)
+
+
+def _as_list(v: Union[list[str], str, None]) -> Optional[list[str]]:
+    """A column or event list may come as one plain string, e.g. select="Yield". Wrap it, so
+    it is never read one character at a time."""
+    return [v] if isinstance(v, str) else v
 
 
 def _coerce_json(v: Any) -> Any:
-    """Some MCP clients serialise list/dict arguments as JSON strings (seen in the wild for
-    factors / select / group_by / agg / events). Accept a string and parse it back so array
-    and object params work regardless of how the client encodes them. Non-strings pass
-    through; an unparseable string passes through for the primitive to reject with a reason."""
+    """Some MCP clients send list and dict arguments as JSON strings (seen for factors,
+    select, group_by, agg, events). Parse a string back into JSON. Non-strings pass through,
+    an empty string becomes None, and a string that is not JSON passes through unchanged so
+    the tool can reject it with a clear reason."""
     if isinstance(v, str):
         s = v.strip()
         if not s:
@@ -27,6 +153,76 @@ def _coerce_json(v: Any) -> Any:
         except Exception:
             return v
     return v
+
+
+def _allows(schema: dict[str, Any], kinds: set[str], defs: dict[str, Any]) -> bool:
+    """True if a JSON schema accepts any of the JSON types in ``kinds``."""
+    if "$ref" in schema:
+        target = defs.get(schema["$ref"].rsplit("/", 1)[-1], {})
+        return _allows(target, kinds, defs)
+    t = schema.get("type")
+    if isinstance(t, str) and t in kinds:
+        return True
+    if isinstance(t, list) and kinds.intersection(t):
+        return True
+    return any(_allows(s, kinds, defs) for s in schema.get("anyOf", []) + schema.get("oneOf", []))
+
+
+def _coerce_args(args: dict[str, Any], input_schema: dict[str, Any]) -> dict[str, Any]:
+    """Apply _coerce_json to string arguments whose parameter takes a list or an object.
+    Other string arguments (node paths, expressions) are left alone."""
+    props = input_schema.get("properties", {})
+    defs = input_schema.get("$defs", {})
+    out = dict(args)
+    for key, value in args.items():
+        prop = props.get(key)
+        if not isinstance(value, str) or prop is None:
+            continue
+        if not _allows(prop, {"array", "object"}, defs):
+            continue
+        parsed = _coerce_json(value)
+        if isinstance(parsed, (list, dict)):
+            out[key] = parsed
+        elif parsed is None and _allows(prop, {"null"}, defs):
+            out[key] = None
+    return out
+
+
+class ToolCallMiddleware(Middleware):
+    """Two fixes applied to every tool call.
+
+    1. Before the call: JSON-string arguments for list or object parameters are parsed, so
+       the typed signatures still accept clients that send '[...]' as a string.
+    2. After the call: a result with ok=false is flagged as an MCP tool error (isError), so
+       clients treat it as a failure. The structured body is unchanged.
+    """
+
+    def __init__(self, server: FastMCP) -> None:
+        self._server = server
+
+    async def on_call_tool(self, context: MiddlewareContext, call_next: Any) -> Any:
+        msg = context.message
+        tool = await self._server.get_tool(msg.name)
+        if tool is not None and msg.arguments:
+            args = _coerce_args(msg.arguments, tool.parameters)
+            context = context.copy(message=msg.model_copy(update={"arguments": args}))
+        result = await call_next(context)
+        body = getattr(result, "structured_content", None)
+        if isinstance(body, dict) and body.get("ok") is False and not result.is_error:
+            result = ToolResult(content=result.content, structured_content=body,
+                                meta=result.meta, is_error=True)
+        return result
+
+
+def _progress(ctx: Context) -> engine.ProgressFn:
+    """A progress callback for the primitives. Tools run in a worker thread, so the async
+    report_progress is called back on the event loop. Clients only get these updates if
+    they asked for progress on the call."""
+
+    def send(done: int, total: int, message: str) -> None:
+        anyio.from_thread.run(ctx.report_progress, done, total, message)
+
+    return send
 
 
 def load_dotenv(path: str = ".env") -> None:
@@ -44,180 +240,301 @@ def load_dotenv(path: str = ".env") -> None:
             os.environ.setdefault(key.strip(), val.strip().strip('"').strip("'"))
 
 
-def build_server() -> Any:
-    """Construct the FastMCP server with the general primitive tools registered."""
-    from fastmcp import FastMCP  # lazy: transport dep only needed to serve
+def build_server() -> FastMCP:
+    """Construct the FastMCP server with every tool and resource registered."""
+    mcp = FastMCP(
+        "apsim-mcp",
+        instructions=INSTRUCTIONS,
+        version=__version__,
+        website_url="https://github.com/Briggs599/apsim-mcp",
+    )
+    mcp.add_middleware(ToolCallMiddleware(mcp))
 
-    mcp = FastMCP("apsim-mcp")
+    # Annotations follow what each tool really does. edit and add_output were marked
+    # read-only before; they change the session's model. (First reported in the
+    # Mage4564/apsim-mcp fork, their B11.)
 
-    # Tool safety hints (MCP annotations). Most tools are READ-ONLY: they run a simulation
-    # or read data and return numbers, never mutating any external system (only a local
-    # scratch dir); save_model is the one WRITE (a file you name). `openWorldHint` flags the
-    # ones that may reach the network (NASA POWER climate, SoilGrids soil), so a client can
-    # auto-allow reads while still surfacing which tools touch the internet.
-    READ = {"readOnlyHint": True, "openWorldHint": False}
-    READ_NET = {"readOnlyHint": True, "openWorldHint": True}
-    WRITE = {"readOnlyHint": False, "openWorldHint": False}  # writes a file the user asked for
+    @mcp.tool(title="List example models", annotations=READ)
+    def list_models(filter: Optional[str] = None) -> ExampleList:
+        """List the bundled APSIM models you can open: crops, pastures, trees, soil-only
+        simulations and more. Start here.
 
-    # -- General "APSIM over MCP" primitives -------------------------------------
-    # Domain-neutral: drive ANY model / node / output over a stateful session
-    # (list_examples -> open_model -> describe/inspect -> edit/add_output -> run -> read).
-    # All are read-only w.r.t. external systems; open/run touch the disk/engine (openWorld).
-    @mcp.tool(annotations=READ)
-    def list_models(filter: Optional[str] = None) -> dict:
-        """List bundled APSIM models to open — crops, pastures, trees, soil-only sims and
-        more. Optional case-insensitive name filter. Start here to discover what you can
-        load."""
-        return primitives.list_models(filter).to_dict()
+        Args:
+            filter: Case-insensitive text to match in the model name, e.g. 'wheat'.
+        """
+        return primitives.list_models(filter)
 
-    @mcp.tool(annotations=READ_NET)
-    def open_model(source: str, source_type: str = "example") -> dict:
-        """Load an APSIM model into a session and return its structure (node paths, reports,
-        plants). source_type='example' (a bundled name like 'Maize') or 'path' (a .apsimx
-        file). The general entry point: open -> inspect -> edit -> add_output -> run -> read."""
-        return primitives.open_model(source, source_type).to_dict()
+    @mcp.tool(title="Open a model", annotations=CHANGE)
+    def open_model(
+        source: str, source_type: Literal["example", "path"] = "example",
+    ) -> ModelSummary:
+        """Load an APSIM model into a new session and return its structure (node paths,
+        simulations, reports, plants). The model is copied to a scratch folder, so your
+        file is never changed.
 
-    @mcp.tool(annotations=READ)
-    def inspect(session_id: str, path: Optional[str] = None, node_type: Optional[str] = None) -> dict:
-        """Inspect the loaded model. No path/node_type: the whole structure (node paths,
-        simulations, plants, reports). path: that node's editable parameters + current
-        values. node_type (an APSIM class like 'Models.PMF.Cultivar'): the names of every
-        node of that type — discover valid cultivars / managers / reports before you use them."""
-        return primitives.inspect(session_id, path=path, node_type=node_type).to_dict()
+        Args:
+            source: A bundled example name from list_models (e.g. 'Wheat'), or a path to a
+                .apsimx file.
+            source_type: 'example' for a bundled name, 'path' for a .apsimx file.
+        """
+        return primitives.open_model(source, source_type)
 
-    @mcp.tool(annotations=READ)
+    @mcp.tool(
+        title="Inspect a model", annotations=READ,
+        output_schema=_union_schema(ModelSummary, NodeInfo, NodeList),
+    )
+    def inspect(
+        session_id: str, path: Optional[str] = None, node_type: Optional[str] = None,
+    ) -> Union[ModelSummary, NodeInfo, NodeList]:
+        """Look at the loaded model. With no path or node_type: the whole structure. With
+        path: that node's editable parameters and current values. With node_type: the names
+        of every node of that APSIM type, to find valid cultivars, managers or reports.
+
+        Args:
+            session_id: The id from open_model.
+            path: A node path from the structure, e.g. '.Simulations.Simulation.Clock'.
+            node_type: An APSIM class name, e.g. 'Models.PMF.Cultivar' or 'Models.Manager'.
+        """
+        return primitives.inspect(session_id, path=path, node_type=node_type)
+
+    @mcp.tool(title="Edit a model node", annotations=CHANGE)
     def edit(
-        session_id: str, node_path: str, changes: Union[dict, str], replace: bool = False,
-    ) -> dict:
-        """Set arbitrary properties on a node (a manager param, a soil-layer array, the clock,
-        weather), addressed by its node_path from inspect. Recorded to the session edit log;
-        APSIM validates physical consistency at run time, so an inconsistent edit fails-closed
-        in run_model. Pass replace=True to RESET an array property (e.g. a report's
-        VariableNames) instead of appending to it."""
-        return primitives.edit(
-            session_id, node_path, _coerce_json(changes), replace=replace
-        ).to_dict()
+        session_id: str, node_path: str, changes: dict[str, Any], replace: bool = False,
+    ) -> EditResult:
+        """Set properties on one node: a manager parameter, a soil layer array, the clock,
+        the weather file. Each change is added to the session's edit log. APSIM checks the
+        values only when the model runs, so a bad value shows up as a run_model error.
 
-    @mcp.tool(annotations=READ)
+        Args:
+            session_id: The id from open_model.
+            node_path: The node's path from inspect.
+            changes: Property names and new values, e.g. {"Start": "1990-01-01"}.
+            replace: Clear an array property (e.g. a report's VariableNames) before setting
+                it, instead of appending to it.
+        """
+        return primitives.edit(session_id, node_path, changes, replace=replace)
+
+    @mcp.tool(title="Add report outputs", annotations=CHANGE)
     def add_output(
-        session_id: str, variables: Union[list, str], report_name: str = "Report",
-        events: Union[list, str, None] = None,
-    ) -> dict:
-        """Add report variables (any APSIM expression, e.g. '[Soil].SoilWater.Drainage as
-        drainage') so a run produces the outputs you need — not just the model's shipped
-        columns. `events` (e.g. ["[Clock].EndOfDay"]) sets WHEN the report fires — this is how
-        you turn a harvest-only report into a DAILY time series. A per-layer soil array like
-        '[Soil].SoilWater.SWmm' expands to one column per layer (swmm(1), swmm(2), …)."""
-        return primitives.add_output(
-            session_id, _coerce_json(variables), report_name, _coerce_json(events)
-        ).to_dict()
+        session_id: str, variables: Union[list[str], str], report_name: str = "Report",
+        events: Union[list[str], str, None] = None,
+    ) -> EditResult:
+        """Add variables to a report so the next run outputs them. Any APSIM reporting
+        expression works, e.g. '[Soil].SoilWater.Drainage as drainage'. A per-layer soil
+        array such as '[Soil].SoilWater.SWmm' becomes one column per layer.
 
-    @mcp.tool(annotations=READ_NET)
+        Args:
+            session_id: The id from open_model.
+            variables: One expression or a list of them. Find names with list_variables.
+            report_name: The report to add to.
+            events: When the report writes a row, e.g. ["[Clock].EndOfDay"] for a daily
+                time series instead of one row per harvest.
+        """
+        return primitives.add_output(session_id, variables, report_name, _as_list(events))
+
+    @mcp.tool(title="Run the model", annotations=RUN)
     def run_model(
-        session_id: str, factors: Union[list, str, None] = None, permutation: bool = True,
-    ) -> dict:
-        """Run the loaded model. Returns ONLY a manifest of the result tables (names, row
-        counts, columns) — never the data. Read it deliberately with read_output. Fail-closed:
-        an engine error returns ok=False with the reason. Pass `factors` to run a FACTORIAL:
-        a list like [{"name": "N", "path": "[Fertilise at sowing].Script.Amount",
-        "values": [0, 75, 150]}, ...] (or {"name": ..., "spec": "[Node].Prop = a, b"}). Every
-        factor is crossed and each result table gains a column per factor, so
-        read_output(mode='aggregate', group_by=['N']) compares treatments."""
+        session_id: str, ctx: Context, factors: Optional[list[Factor]] = None,
+        permutation: bool = True,
+    ) -> RunManifest:
+        """Run the loaded model. Returns only a list of the result tables (names, row counts,
+        columns), never the data; read it with read_output. If the engine fails you get
+        ok=false and the reason.
+
+        With factors, runs a factorial: every factor is crossed with the others and each
+        result table gets a column per factor. Then use read_output(mode='aggregate',
+        group_by=['N']) to compare treatments. Progress is reported per stage.
+
+        Args:
+            session_id: The id from open_model.
+            factors: Factors to cross, e.g. [{"name": "N", "path":
+                "[Fertilise at sowing].Script.Amount", "values": [0, 75, 150]}].
+                At most 4 factors and 64 treatments.
+            permutation: Cross every level of every factor (True), or pair levels by
+                position (False).
+        """
         return primitives.run_model(
-            session_id, factors=_coerce_json(factors), permutation=permutation
-        ).to_dict()
+            session_id, factors=factors, permutation=permutation, on_progress=_progress(ctx))
 
-    @mcp.tool(annotations=READ)
+    @mcp.tool(title="Read results", annotations=READ)
     def read_output(
-        session_id: str, table: str = "Report", select: Union[list, str, None] = None,
-        mode: str = "summary", group_by: Union[list, str, None] = None,
-        agg: Union[dict, str, None] = None, resample: str = "none",
-        limit: int = 200, offset: int = 0, to_file: Optional[str] = None,
-    ) -> dict:
-        """Read results from the last run — summarise by default, opt into detail. mode=
-        'summary' (per-column stats over all rows, default), 'rows' (paginated raw rows),
-        'timeseries' (resample by a date column), or 'aggregate' (group_by + agg). `select`
-        picks columns. `to_file` (a .csv path) writes the full selected columns to disk
-        instead — for results too big to return inline. Bounded, honest about what's elided."""
+        session_id: str, table: str = "Report", select: Union[list[str], str, None] = None,
+        mode: Literal["summary", "rows", "timeseries", "aggregate"] = "summary",
+        group_by: Union[list[str], str, None] = None, agg: Optional[dict[str, str]] = None,
+        resample: Literal["none", "daily", "monthly", "yearly", "seasonal"] = "none",
+        limit: int = 200, offset: int = 0,
+    ) -> OutputPage:
+        """Read results from the last run. Start with the summary. The reply always says
+        what was left out (columns, rows). To save a whole table to a file, use
+        export_output.
+
+        Args:
+            session_id: The id from open_model.
+            table: A table name from run_model's result.
+            select: Columns to return, e.g. ["Yield", "N"] or "Yield". Default: all.
+            mode: 'summary' (stats per column over all rows), 'rows' (raw rows, paged),
+                'timeseries' (rows resampled by the date column) or 'aggregate'
+                (group_by plus agg).
+            group_by: Columns to group by in aggregate mode, e.g. ["N"] or "N".
+            agg: Column to function in aggregate mode, e.g. {"Yield": "mean"}.
+            resample: Period for timeseries mode.
+            limit: Rows per page (max 1000).
+            offset: First row of the page.
+        """
         return primitives.read_output(
-            session_id, table=table, select=_coerce_json(select), mode=mode,
-            group_by=_coerce_json(group_by), agg=_coerce_json(agg), resample=resample,
-            limit=limit, offset=offset, to_file=to_file,
-        ).to_dict()
+            session_id, table=table, select=_as_list(select), mode=mode,
+            group_by=_as_list(group_by), agg=agg,
+            resample=resample, limit=limit, offset=offset,
+        )
 
-    @mcp.tool(annotations=READ_NET)
+    @mcp.tool(title="Export results to CSV", annotations=EXPORT)
+    def export_output(
+        session_id: str, path: str, table: str = "Report",
+        select: Union[list[str], str, None] = None, overwrite: bool = False,
+    ) -> OutputPage:
+        """Write every row of a result table to a .csv file, for results too big to read
+        inline. Will not replace an existing file unless overwrite is true. If
+        APSIM_MCP_UPLOAD_DIR is set, the path must be inside it.
+
+        Args:
+            session_id: The id from open_model.
+            path: Where to write the .csv file.
+            table: A table name from run_model's result.
+            select: Columns to write, as a list or one name. Default: all.
+            overwrite: Replace the file if it already exists.
+        """
+        return primitives.export_output(
+            session_id, path, table=table, select=_as_list(select), overwrite=overwrite)
+
+    @mcp.tool(title="Attach weather", annotations=FETCH)
     def set_weather(
-        session_id: str, mode: str = "point", lat: Optional[float] = None,
-        lon: Optional[float] = None, start: Optional[int] = None,
-        end: Optional[int] = None, met_path: Optional[str] = None,
-    ) -> dict:
-        """Attach climate to the loaded model. mode='point' fetches real NASA POWER data for
-        lat/lon and aligns the clock to start/end years; mode='met_file' attaches your own
-        .met file. This is how you set 'standard rainfall' or a connected weather source."""
+        session_id: str, mode: Literal["point", "met_file"] = "point",
+        lat: Optional[float] = None, lon: Optional[float] = None,
+        start: Optional[int] = None, end: Optional[int] = None,
+        met_path: Optional[str] = None,
+    ) -> EditResult:
+        """Attach weather to the loaded model: NASA POWER data for a point, or your own
+        .met file.
+
+        Args:
+            session_id: The id from open_model.
+            mode: 'point' to download NASA POWER data, 'met_file' to use a .met file.
+            lat: Latitude for mode='point'.
+            lon: Longitude for mode='point'.
+            start: First year. Pass start and end so the clock is set to match.
+            end: Last year.
+            met_path: Path to a .met file for mode='met_file'.
+        """
         return primitives.set_weather(
-            session_id, mode=mode, lat=lat, lon=lon, start=start, end=end, met_path=met_path
-        ).to_dict()
+            session_id, mode=mode, lat=lat, lon=lon, start=start, end=end, met_path=met_path)
 
-    @mcp.tool(annotations=READ_NET)
-    def set_soil(session_id: str, lat: float, lon: float) -> dict:
-        """Attach a soil profile for a point (SoilGrids/ISRIC global grid) to the loaded model."""
-        return primitives.set_soil(session_id, lat=lat, lon=lon).to_dict()
+    @mcp.tool(title="Attach soil", annotations=FETCH)
+    def set_soil(session_id: str, lat: float, lon: float) -> EditResult:
+        """Attach a soil profile for a point from the SoilGrids (ISRIC) global grid.
 
-    @mcp.tool(annotations=WRITE)
+        Args:
+            session_id: The id from open_model.
+            lat: Latitude in decimal degrees.
+            lon: Longitude in decimal degrees.
+        """
+        return primitives.set_soil(session_id, lat=lat, lon=lon)
+
+    @mcp.tool(title="Save model to file", annotations=DESTRUCTIVE, output_schema=_SAVE_SCHEMA)
     def save_model(session_id: str, path: str) -> dict:
-        """Write the current configured model (every edit applied) to a .apsimx file so it can
-        be reopened or shared. Writes to disk; honours APSIM_MCP_UPLOAD_DIR as a write jail."""
+        """Write the current model, with every edit applied, to a .apsimx file you can
+        reopen or share. Overwrites an existing file. If APSIM_MCP_UPLOAD_DIR is set, the
+        path must be inside it.
+
+        Args:
+            session_id: The id from open_model.
+            path: Where to write the .apsimx file.
+        """
         return primitives.save_model(session_id, path)
 
-    @mcp.tool(annotations=READ)
+    @mcp.tool(title="Close a session", annotations=DESTRUCTIVE, output_schema=_CLOSE_SCHEMA)
     def close_model(session_id: str) -> dict:
-        """Close a session and free its scratch resources. Idempotent."""
+        """Close a session and delete its scratch files. Unsaved edits are lost. Closing a
+        closed session is fine.
+
+        Args:
+            session_id: The id from open_model.
+        """
         return primitives.close_model(session_id)
 
-    @mcp.tool(annotations=READ)
-    def list_variables(session_id: str, node_path: str) -> dict:
-        """List the reportable member names under a node (the real names like LAI, SWmm) so you
-        build add_output expressions without guessing. Get node_path from inspect; then use
-        names like '[Maize].Leaf.LAI'. Some members are sub-nodes — inspect them deeper."""
-        return primitives.list_variables(session_id, node_path).to_dict()
+    @mcp.tool(title="List reportable variables", annotations=READ)
+    def list_variables(session_id: str, node_path: str) -> VariableList:
+        """List the variable names under a node (e.g. LAI, SWmm) so you can build
+        add_output expressions from real names, e.g. '[Wheat].Leaf.LAI'. Some names are
+        child nodes; inspect those to go a level deeper.
 
-    @mcp.tool(annotations=READ_NET)
+        Args:
+            session_id: The id from open_model.
+            node_path: A node path from inspect, e.g. '.Simulations.Simulation.Field.Wheat.Leaf'.
+        """
+        return primitives.list_variables(session_id, node_path)
+
+    @mcp.tool(title="Run at many sites", annotations=READ_NET)
     def run_points(
-        source: str, points: Union[list, str], variable: str = "Yield", agg: str = "mean",
-        source_type: str = "example", start: Optional[int] = None, end: Optional[int] = None,
+        source: str, points: list[Point], ctx: Context, variable: str = "Yield",
+        agg: Literal["mean", "median", "min", "max", "sum", "last"] = "mean",
+        source_type: Literal["example", "path"] = "example",
+        start: Optional[int] = None, end: Optional[int] = None,
         with_soil: bool = True, report_name: Optional[str] = None,
-    ) -> dict:
-        """Run a base model at MANY georeferenced points and return ONE metric per point — a
-        mappable table for a choropleth / site map. points = [{"label": "Ames", "lat": 42.0,
-        "lon": -93.6}, …]. Each point is reloaded fresh, gets NASA POWER weather (+ best-effort
-        SoilGrids soil), runs, and its `variable` column (must be one the base model reports,
-        e.g. 'Yield') is reduced by `agg` (mean/median/min/max/sum/last). Fail-closes PER POINT.
-        APSIM is a point model, so this is many site runs, not native spatial output; ~10–30 s
-        per point (network-bound). Render the map from the returned table."""
+    ) -> PointsResult:
+        """Run one base model at many sites and return one number per site, ready to map.
+        Each site gets a fresh copy of the model, NASA POWER weather and (if with_soil)
+        SoilGrids soil. A site that fails gets ok=false and does not stop the others.
+        APSIM is a point model, so this is many separate runs. Expect 10-30 s per site;
+        progress is reported per site. Does not use or change any session.
+
+        Args:
+            source: A bundled example name or a .apsimx path.
+            points: Up to 60 sites, e.g. [{"label": "Dalby", "lat": -27.18, "lon": 151.26}].
+            variable: A column the base model already reports, e.g. 'Yield'.
+            agg: How to reduce each site's rows to one number.
+            source_type: 'example' or 'path'.
+            start: First weather year.
+            end: Last weather year.
+            with_soil: Fetch SoilGrids soil for each site.
+            report_name: The report table to read. Default: the first table.
+        """
         return primitives.run_points(
-            source, _coerce_json(points), variable=variable, agg=agg, source_type=source_type,
+            source, points, variable=variable, agg=agg, source_type=source_type,
             start=start, end=end, with_soil=with_soil, report_name=report_name,
-        ).to_dict()
+            on_progress=_progress(ctx),
+        )
+
+    # --- resources (read-only) -----------------------------------------------------------
+    @mcp.resource("apsim://examples", title="Example models", mime_type="application/json")
+    def examples() -> dict:
+        """The bundled APSIM example models, as list_models returns them."""
+        return primitives.list_models().to_dict()
+
+    @mcp.resource("apsim://sessions/{session_id}/edits", title="Session edit log",
+                  mime_type="application/json")
+    def session_edits(session_id: str) -> dict:
+        """The source model and every edit applied in a session so far."""
+        log = primitives.edit_log(session_id)
+        if not log["ok"]:
+            raise ResourceError(log["error"])
+        return log
 
     return mcp
 
 
 def _warm_engine() -> None:
-    """Load the engine ONCE on the MAIN thread at startup, so the first tool call doesn't pay
-    a cold apsimNGpy/CLR init inside FastMCP's async request handler — where it blocks the
-    event loop and the response never gets sent (the same import on a plain thread is fine;
-    inside the running loop it wedges the call past the client's timeout). ``ensure_engine``
-    disk-gates first (never hangs on a full disk) and pins scratch off the system drive, so a
-    missing/low-disk engine just logs and lets the server start — tools then fail-closed per
-    call. Skip with APSIM_MCP_NO_WARMUP=1 (e.g. to serve non-engine use faster)."""
+    """Load the engine once on the main thread at startup. pythonnet starts the .NET runtime
+    most reliably there, and the first tool call then doesn't pay the cold start (fastmcp 4
+    runs sync tools in worker threads). ``ensure_engine`` checks disk space first (it never
+    hangs on a full disk) and pins scratch off the system drive, so a missing or low-disk
+    engine just logs and lets the server start; tools then fail closed per call. Skip with
+    APSIM_MCP_NO_WARMUP=1 (e.g. to serve non-engine use faster)."""
     import sys
     import time
 
     if os.environ.get("APSIM_MCP_NO_WARMUP"):
         return
     try:
-        from . import engine
-
         t = time.time()
         engine.ensure_engine()  # disk-gate + pin scratch + import apsimNGpy (CLR) on main thread
         print(f"[apsim-mcp] engine warmed in {time.time() - t:.1f}s.", file=sys.stderr, flush=True)
@@ -228,7 +545,7 @@ def _warm_engine() -> None:
 
 def main() -> None:
     load_dotenv()   # convenience: pick up a local .env if present
-    _warm_engine()  # eager main-thread engine load so the first tool call doesn't wedge the loop
+    _warm_engine()  # load the engine on the main thread before serving
     build_server().run()
 
 

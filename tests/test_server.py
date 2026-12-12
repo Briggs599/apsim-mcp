@@ -1,10 +1,13 @@
-"""Server transport-layer tests. Chiefly _coerce_json: some MCP clients serialise list/dict
-tool arguments as JSON strings, which the FastMCP schema would otherwise reject — this lets
-factors / select / group_by / agg / events arrive either way. Pure (no fastmcp import: the
-transport dep is loaded lazily inside build_server, not when importing the module)."""
+"""_coerce_json and _coerce_args: some MCP clients send list/dict tool arguments as JSON
+strings, which the typed schema would reject. ToolCallMiddleware parses them back for list
+and object parameters only, so factors / select / group_by / agg / events work either way."""
 from __future__ import annotations
 
-from apsim_mcp.server import _coerce_json
+import pytest
+
+pytest.importorskip("fastmcp")
+
+from apsim_mcp.server import _coerce_args, _coerce_json  # noqa: E402
 
 
 def test_coerce_json_parses_stringified_list():
@@ -34,3 +37,34 @@ def test_coerce_json_none_and_scalars_passthrough():
     assert _coerce_json(None) is None
     assert _coerce_json(5) == 5
     assert _coerce_json(True) is True
+
+
+_SCHEMA = {
+    "properties": {
+        "node_path": {"type": "string"},
+        "factors": {"anyOf": [{"type": "array", "items": {"$ref": "#/$defs/Factor"}},
+                              {"type": "null"}]},
+        "changes": {"type": "object"},
+        "variables": {"anyOf": [{"type": "array"}, {"type": "string"}]},
+        "point": {"$ref": "#/$defs/Point"},
+    },
+    "$defs": {"Factor": {"type": "object"}, "Point": {"type": "object"}},
+}
+
+
+def test_coerce_args_only_touches_list_and_object_params():
+    args = {"node_path": "[1]", "factors": '[{"name": "N"}]', "changes": '{"A": 1}',
+            "point": '{"lat": 1}'}
+    assert _coerce_args(args, _SCHEMA) == {
+        "node_path": "[1]", "factors": [{"name": "N"}], "changes": {"A": 1}, "point": {"lat": 1},
+    }
+
+
+def test_coerce_args_keeps_a_plain_string_where_a_string_is_allowed():
+    assert _coerce_args({"variables": "[Clock].Today"}, _SCHEMA) == {"variables": "[Clock].Today"}
+    assert _coerce_args({"variables": '["a", "b"]'}, _SCHEMA) == {"variables": ["a", "b"]}
+
+
+def test_coerce_args_empty_string_becomes_null_only_if_allowed():
+    assert _coerce_args({"factors": ""}, _SCHEMA) == {"factors": None}
+    assert _coerce_args({"changes": ""}, _SCHEMA) == {"changes": ""}  # left for validation
