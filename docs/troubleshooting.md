@@ -117,6 +117,8 @@ Downloads need internet access to `power.larc.nasa.gov` or `www.longpaddock.qld.
 
 - **"No APSoil soil within 30 km"**: APSoil soils cluster in cropping regions. Search wider with `find_soils(..., radius_km=100)`, or use SoilGrids with `set_soil(source="isric")`.
 - **APSoil soil refused for a crop**: the soil has no crop lower limit for a crop the model grows, so `set_soil` changes nothing. `find_soils` lists the crops each soil covers; pick one that has yours.
+- **SSURGO: "no map unit" or "no horizon data"**: SSURGO covers the US and its territories only, and has no horizons for water, urban land or rock outcrop. Move the point onto farmland, pick another component with `soil_name` (the error lists them), or use `source="isric"`.
+- **SSURGO: "fails APSIM's soil checks"**: the component's data are inconsistent in a way the server could not fix. Try another component with `soil_name`.
 - **SoilGrids fails for a point**: SoilGrids has no data for some points, such as over water, and the server refuses an answer that is not for the point you asked for. Move the point into a nearby paddock.
 
 ## `plot_output` says it needs matplotlib
