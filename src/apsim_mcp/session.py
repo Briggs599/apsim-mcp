@@ -46,6 +46,11 @@ class Session:
     # After a factorial run, the ExperimentManager that holds the results (its frames
     # carry a column per factor). None => read results from `model` (a single run).
     results_model: Any = None
+    # Where the attached weather and soil came from, for provenance. Set by
+    # set_weather / set_soil; None means the shipped model's own.
+    weather_source: Optional[str] = None
+    weather_years: Optional[str] = None
+    soil_source: Optional[str] = None
 
     def __post_init__(self) -> None:
         # One tool at a time per session. fastmcp 4 runs tools in worker threads, so without

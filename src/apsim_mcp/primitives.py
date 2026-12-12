@@ -102,6 +102,9 @@ def _provenance(sess: Any) -> dict[str, Any]:
     return Provenance(
         model_source=sess.source,
         engine=_engine_label(),
+        weather_source=getattr(sess, "weather_source", None),
+        weather_years=getattr(sess, "weather_years", None),
+        soil_source=getattr(sess, "soil_source", None),
         edits=list(sess.edits),
         notes=[
             "Provenance = the shipped model plus every edit listed; outputs are model "
@@ -1088,11 +1091,18 @@ def set_weather(
     lon: Optional[float] = None, start: Optional[int] = None, end: Optional[int] = None,
     met_path: Optional[str] = None,
 ) -> EditResult:
-    """Attach climate to the loaded model: a point (real NASA POWER data; aligns the clock
-    to the start/end years) or a user-supplied .met file."""
+    """Attach climate to the loaded model: daily NASA POWER data for a point, or a
+    user-supplied .met file.
+
+    Point mode: give both start and end years, or neither. With neither, the model's
+    Clock years are downloaded and the Clock is left as it is. With both, every Clock is
+    set to 1 Jan start to 31 Dec end. The file's tav and amp are recomputed from the
+    daily data."""
     sess, err = _get_session(session_id)
     if err:
         return EditResult(ok=False, session_id=session_id, error=err)
+    notes: list[str] = []
+    entry: dict[str, Any] = {"target": "weather"}
     try:
         if mode == "met_file":
             import os
@@ -1109,6 +1119,7 @@ def set_weather(
                                   error=f"no such .met file: {met_path}")
             engine.set_weather_met(sess.model, met_path)
             src = f".met file {os.path.basename(met_path)}"
+            years = _met_years(met_path)
         elif mode == "point":
             if lat is None or lon is None:
                 return EditResult(ok=False, session_id=session_id,
@@ -1116,26 +1127,70 @@ def set_weather(
             if not (-90 <= lat <= 90 and -180 <= lon <= 180):
                 return EditResult(ok=False, session_id=session_id,
                                   error=f"lat/lon out of range: {lat}, {lon}")
-            engine.set_weather_web(sess.model, lat, lon, start=start, end=end)
-            span = f" {start}-{end}" if (start and end) else ""
-            src = f"NASA POWER for ({lat}, {lon}){span}"
+            if (start is None) != (end is None):
+                return EditResult(ok=False, session_id=session_id,
+                                  error="give both start and end years, or neither (then "
+                                        "the model's Clock years are used).")
+            info = engine.set_weather_web(sess.model, lat, lon, start=start, end=end,
+                                          out_dir=sess.scratch_dir) or {}
+            s, e = info.get("start", start), info.get("end", end)
+            years = f"{s}-{e}" if s is not None and e is not None else None
+            src = f"NASA POWER at ({lat}, {lon})"
+            notes.extend(_weather_notes(info, years))
+            entry["clock_aligned"] = info.get("clock_aligned")
+            if info.get("tav") is not None:
+                entry["tav"], entry["amp"] = info["tav"], info["amp"]
         else:
             return EditResult(ok=False, session_id=session_id,
                               error="mode must be 'point' or 'met_file'.")
     except Exception as e:
         return EditResult(ok=False, session_id=session_id,
-                          error=f"set_weather failed ({type(e).__name__}: {e})."[:300])
-    sess.log_edit("weather", {"source": src})
-    return EditResult(
-        ok=True, session_id=session_id, applied=[{"target": "weather", "source": src}],
-        notes=["Weather attached. For a point, the clock was aligned to the fetched years "
-               "if you passed start/end."],
-    )
+                          error=f"set_weather failed: {format_error(e, limit=800)}")
+    sess.weather_source, sess.weather_years = src, years
+    sess.log_edit("weather", {"source": src, "years": years})
+    entry.update({"source": src, "years": years})
+    return EditResult(ok=True, session_id=session_id, applied=[entry],
+                      notes=notes or ["Weather attached."])
+
+
+def _met_years(met_path: str) -> Optional[str]:
+    """'first-last' years of data in a .met file, or None if it can't be read."""
+    from . import metfile
+
+    try:
+        with open(met_path, encoding="utf-8", errors="replace") as f:
+            yr = metfile.year_range(f.read())
+    except Exception:
+        return None
+    return f"{yr[0]}-{yr[1]}" if yr else None
+
+
+def _weather_notes(info: dict[str, Any], years: Optional[str]) -> list[str]:
+    """Plain notes on what set_weather did to the years, the Clock and the header."""
+    notes = [f"Weather attached: NASA POWER daily data for {years}."]
+    if info.get("years_from") == "clock":
+        notes.append("No years were given, so the model's Clock years were downloaded. "
+                     "The Clock was not changed.")
+    aligned = info.get("clock_aligned")
+    if aligned is True:
+        notes.append(f"Clock set to run over {years} to match the weather.")
+    elif aligned is False:
+        notes.append(f"The Clock was not changed ({info.get('clock_error')}). Set Clock "
+                     f"Start and End inside {years} with edit before running, or the run "
+                     "may fail on missing weather days.")
+    if info.get("tav") is not None:
+        notes.append(f"tav = {info['tav']} and amp = {info['amp']} (oC) recomputed from "
+                     "the daily data.")
+    elif info:
+        notes.append("tav and amp could not be recomputed; the downloaded header values "
+                     "were kept.")
+    return notes
 
 
 @_session_locked
 def set_soil(session_id: str, lat: Optional[float] = None, lon: Optional[float] = None) -> EditResult:
-    """Attach a soil profile for a point (SoilGrids/ISRIC global grid) to the loaded model."""
+    """Attach a soil profile for a point from ISRIC SoilGrids (a 250 m global grid) to the
+    loaded model. The profile has six layers down to 1 m, the depth SoilGrids covers."""
     sess, err = _get_session(session_id)
     if err:
         return EditResult(ok=False, session_id=session_id, error=err)
@@ -1144,14 +1199,20 @@ def set_soil(session_id: str, lat: Optional[float] = None, lon: Optional[float] 
     if not (-90 <= lat <= 90 and -180 <= lon <= 180):
         return EditResult(ok=False, session_id=session_id, error=f"lat/lon out of range: {lat}, {lon}")
     try:
-        engine.set_soil_web(sess.model, lat, lon)
+        info = engine.set_soil_web(sess.model, lat, lon) or {}
     except Exception as e:
         return EditResult(ok=False, session_id=session_id,
                           error=f"set_soil failed ({type(e).__name__}: {e})."[:300])
-    src = f"SoilGrids/ISRIC for ({lat}, {lon})"
+    depth_cm = int(info.get("depth_mm", 1000)) // 10
+    src = f"ISRIC SoilGrids 2.0 at ({lat}, {lon}), 0-{depth_cm} cm"
+    sess.soil_source = src
     sess.log_edit("soil", {"source": src})
-    return EditResult(ok=True, session_id=session_id, applied=[{"target": "soil", "source": src}],
-                      notes=["Soil attached (a coarse global grid, not a paddock survey)."])
+    return EditResult(
+        ok=True, session_id=session_id,
+        applied=[{"target": "soil", "source": src, "layers_mm": info.get("layers_mm")}],
+        notes=[f"Soil attached from a coarse global grid, not a paddock survey. It stops at "
+               f"{depth_cm} cm, the depth SoilGrids covers, so roots can't use water below "
+               "that. Every SoilCrop gets LL = LL15 and generic KL and XF values."])
 
 
 @_session_locked
@@ -1237,6 +1298,10 @@ def run_points(
         if not ok:
             return PointsResult(ok=False, variable=variable, agg=agg, error=resolved)
         source = resolved
+    if (start is None) != (end is None):
+        return PointsResult(ok=False, variable=variable, agg=agg,
+                            error="give both start and end years, or neither (then the base "
+                                  "model's Clock years are used).")
     try:
         rows = engine.run_points(source, points, variable, agg=agg, source_type=source_type,
                                  start=start, end=end, with_soil=with_soil, report_name=report_name,
@@ -1246,13 +1311,17 @@ def run_points(
                             error=f"run_points could not start: {format_error(e, limit=800)}")
     n_ok = sum(1 for r in rows if r.get("ok"))
     n_soil = sum(1 for r in rows if r.get("soil_ok"))
-    soil_note = (f"SoilGrids soil localized at {n_soil}/{len(rows)} points (others ran on the "
-                 "base model's soil)" if with_soil else "soil held at the base model's profile")
+    spans = sorted({r["weather_years"] for r in rows if r.get("weather_years")})
+    soil_note = (f"a SoilGrids soil for its own lat/lon at {n_soil}/{len(rows)} points (0-100 "
+                 "cm; the rest ran on the base model's soil, see soil_error)"
+                 if with_soil else "the base model's soil")
     return PointsResult(
         ok=n_ok > 0, variable=variable, agg=agg, points=rows,
         provenance={"model_source": source, "engine": _engine_label(),
                     "weather_source": "NASA POWER",
-                    "soil_source": "SoilGrids/ISRIC" if with_soil else None},
+                    "weather_years": ", ".join(spans) or None,
+                    "soil_source": "ISRIC SoilGrids 2.0 at each point, 0-100 cm"
+                    if with_soil else None},
         notes=[
             f"{n_ok}/{len(rows)} points ran. Each = NASA POWER climate + {soil_note}; APSIM "
             "model estimates, not measurements — map RELATIVE differences, not absolute values.",
