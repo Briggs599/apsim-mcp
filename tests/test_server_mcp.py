@@ -264,7 +264,7 @@ class _PointModel:
 def _fake_point_engine(monkeypatch):
     monkeypatch.setattr(engine, "ensure_engine", lambda: None)
     monkeypatch.setattr(engine, "load_model", lambda s, t="example": (_PointModel(), None))
-    monkeypatch.setattr(engine, "set_weather_web", lambda *a, **k: None)
+    monkeypatch.setattr(engine, "set_weather_web", lambda *a, **k: {"start": 1990, "end": 2000})
     monkeypatch.setattr(engine, "set_soil_web", lambda *a, **k: None)
     monkeypatch.setattr(engine, "result_tables", lambda m: ["Report"])
     monkeypatch.setattr(engine, "results_frame",

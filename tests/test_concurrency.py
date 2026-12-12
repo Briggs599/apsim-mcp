@@ -163,7 +163,7 @@ def test_run_points_holds_the_engine_lock_while_running(monkeypatch):
     m = _LockCheckingModel()
     monkeypatch.setattr(engine, "ensure_engine", lambda: None)
     monkeypatch.setattr(engine, "load_model", lambda s, t="example": (m, None))
-    monkeypatch.setattr(engine, "set_weather_web", lambda *a, **k: None)
+    monkeypatch.setattr(engine, "set_weather_web", lambda *a, **k: {"start": 1990, "end": 2000})
     monkeypatch.setattr(engine, "result_tables", lambda model: ["Report"])
     monkeypatch.setattr(engine, "results_frame", lambda model, name=None: None)
     rows = engine.run_points("Wheat", [{"lat": -27.2, "lon": 151.3}], "Yield", with_soil=False)

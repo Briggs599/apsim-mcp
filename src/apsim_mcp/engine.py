@@ -829,31 +829,151 @@ def describe_model(model: Any) -> dict[str, Any]:
     }
 
 
-def _align_clock_years(model: Any, start: int, end: int) -> None:
-    """Set every Clock to span [start, end] whole years, so a freshly-attached weather
-    record covers the simulated period. Best-effort."""
+def _year_of(value: Any) -> Optional[int]:
+    """The year of a Clock date as apsimNGpy returns it: a datetime, a .NET DateTime
+    (``.Year``) or a string such as '1990-01-01T00:00:00'. None if unreadable."""
+    import re
+
+    for attr in ("year", "Year"):
+        y = getattr(value, attr, None)
+        if isinstance(y, int):
+            return y
+    m = re.match(r"\s*(\d{4})", str(value)) if value is not None else None
+    return int(m.group(1)) if m else None
+
+
+def clock_years(model: Any) -> Optional[tuple[int, int]]:
+    """The (first, last) calendar years the model's Clock nodes cover, or None if no
+    Clock can be read. With several clocks, the widest span."""
+    starts: list[int] = []
+    ends: list[int] = []
+    for name in list_of_type(model, "Models.Clock"):
+        params = inspect_params(model, "Models.Clock", name)
+        if "Start" not in params:  # some versions nest the values one level down
+            params = next((v for v in params.values()
+                           if isinstance(v, dict) and "Start" in v), params)
+        s, e = _year_of(params.get("Start")), _year_of(params.get("End"))
+        if s is not None and e is not None:
+            starts.append(s)
+            ends.append(e)
+    if not starts:
+        return None
+    return min(starts), max(ends)
+
+
+def _align_clock_years(model: Any, start: int, end: int) -> tuple[bool, Optional[str]]:
+    """Set every Clock to run from 1 Jan ``start`` to 31 Dec ``end`` so the fetched
+    weather covers the simulated period. Returns ``(aligned, reason_if_not)``."""
     try:
-        for clock in [str(c) for c in model.inspect_model("Models.Clock", fullpath=False)]:
+        clocks = [str(c) for c in model.inspect_model("Models.Clock", fullpath=False)]
+    except Exception as e:
+        return False, f"could not list Clock nodes ({type(e).__name__}: {e})"
+    if not clocks:
+        return False, "the model has no Clock node"
+    for clock in clocks:
+        try:
             model.edit_model(model_type="Models.Clock", model_name=clock,
                              Start=f"{int(start)}-01-01", End=f"{int(end)}-12-31")
-    except Exception:
-        pass
+        except Exception as e:
+            return False, f"could not edit Clock '{clock}' ({type(e).__name__}: {e})"
+    return True, None
+
+
+def _resolve_years(model: Any, start: Optional[int], end: Optional[int]) -> tuple[int, int, str]:
+    """Weather years to fetch: the ones given (both or neither), else the Clock's.
+    Returns ``(start, end, 'request' | 'clock')``. Raises ValueError with the fix."""
+    if (start is None) != (end is None):
+        raise ValueError("give both start and end years, or neither (then the model's "
+                         "Clock years are used)")
+    if start is None:
+        years = clock_years(model)
+        if years is None:
+            raise ValueError("no start/end given and the model's Clock dates could not be "
+                             "read; pass start and end years")
+        s, e = years
+        how = "clock"
+    else:
+        s, e = int(start), int(end)
+        how = "request"
+    if s > e:
+        raise ValueError(f"start year {s} is after end year {e}")
+    return s, e, how
+
+
+# NASA POWER's daily record starts on 1 Jan 1981. Years before that get an error reply,
+# which apsimNGpy 1.5.6 surfaces as KeyError: 'properties'.
+NASA_POWER_FIRST_YEAR = 1981
+
+
+def check_power_years(start: int, end: int, how: str) -> None:
+    """Raise ValueError if NASA POWER has no full daily record for ``start``-``end``.
+    ``how`` is 'clock' when the years came from the model's Clock. The run period is never
+    changed silently: the caller passes explicit years instead."""
+    import datetime as dt
+
+    last = dt.date.today().year - 1
+    where = ("the model's Clock runs" if how == "clock" else "you asked for") + f" {start}-{end}"
+    if start < NASA_POWER_FIRST_YEAR:
+        raise ValueError(
+            f"NASA POWER daily data starts in {NASA_POWER_FIRST_YEAR}; {where}. Pass start "
+            f"and end years from {NASA_POWER_FIRST_YEAR} on, e.g. start=1990, end=2020.")
+    if end > last:
+        raise ValueError(
+            f"NASA POWER has complete years only up to {last}; {where}. Pass an end year of "
+            f"{last} or earlier.")
 
 
 @_engine_locked
 def set_weather_web(model: Any, lat: float, lon: float,
                     start: Optional[int] = None, end: Optional[int] = None,
-                    source: str = "nasa") -> None:
-    """Fetch real climate for a point (NASA POWER by default) and attach it, aligning the
-    clock to [start, end] when both are given so the run covers the fetched period."""
-    kw: dict[str, Any] = {"lonlat": (lon, lat), "source": source}
-    if start is not None:
-        kw["start"] = int(start)
-    if end is not None:
-        kw["end"] = int(end)
-    model.get_weather_from_web(**kw)
-    if start is not None and end is not None:
-        _align_clock_years(model, start, end)
+                    source: str = "nasa", out_dir: Optional[str] = None) -> dict[str, Any]:
+    """Download daily weather for a point (NASA POWER by default) and attach it.
+
+    Years: pass both ``start`` and ``end``, or neither. With neither, the model's Clock
+    years are fetched and the Clock is left alone. With both, every Clock is set to
+    1 Jan ``start`` to 31 Dec ``end``.
+
+    The .met file goes to a new, uniquely named file under ``out_dir`` (the session's
+    scratch dir), so two sites or two sessions never share a file, and apsimNGpy's
+    download cache (keyed on the file name) cannot hand back another site's weather.
+    Its ``tav`` and ``amp`` header values are then recomputed from the data.
+
+    Returns what happened: ``{path, start, end, years_from, clock_aligned,
+    clock_error, tav, amp}``. ``clock_aligned`` is None when the Clock was not touched.
+    """
+    import os
+    import uuid
+
+    from . import metfile
+
+    s, e, how = _resolve_years(model, start, end)
+    if source == "nasa":
+        check_power_years(s, e, how)
+    folder = os.path.join(out_dir or workdir(), "weather")
+    os.makedirs(folder, exist_ok=True)
+    name = f"{source}_{float(lat):.4f}_{float(lon):.4f}_{s}-{e}_{uuid.uuid4().hex[:8]}.met"
+    path = os.path.abspath(os.path.join(folder, name))
+    try:
+        model.get_weather_from_web(lonlat=(float(lon), float(lat)), start=s, end=e,
+                                   source=source, filename=path)
+    except Exception as exc:
+        # apsimNGpy reads POWER's JSON without checking for an error reply, so a refusal
+        # shows up as KeyError: 'properties' or a JSON decode error. Say who refused.
+        detail = f"{type(exc).__name__}: {exc}"
+        if isinstance(exc, KeyError) or "JSON" in type(exc).__name__:
+            detail += " (POWER sent an error reply instead of data)"
+        name = "NASA POWER" if source == "nasa" else source
+        raise RuntimeError(f"{name} returned an error for ({float(lat)}, {float(lon)}) "
+                           f"{s}-{e}: {detail}") from exc
+    tav = amp = None
+    if os.path.isfile(path):
+        tav, amp = metfile.fix_tav_amp_file(path)
+    aligned: Optional[bool] = None
+    why: Optional[str] = None
+    if how == "request":
+        aligned, why = _align_clock_years(model, s, e)
+    return {"path": path, "start": s, "end": e, "years_from": how,
+            "clock_aligned": aligned, "clock_error": why, "tav": tav, "amp": amp}
 
 
 @_engine_locked
@@ -862,10 +982,142 @@ def set_weather_met(model: Any, met_path: str) -> None:
     model.replace_met_file(weather_file=met_path)
 
 
+# --- Soil from ISRIC SoilGrids ----------------------------------------------
+#
+# apsimNGpy 1.5.6 has two bugs on this path (both first reported in the
+# Mage4564/apsim-mcp fork):
+#
+# * apsimNGpy/soils/soilgrid.py base_soil_grid_data() ignores the lat/lon it is
+#   given and queries its module default (lat 42.0, lon -92.5, central Iowa).
+#   Every SoilGrids soil was Iowa's, wherever you asked for.
+# * soil_crop_params() builds one KL/LL/XF column per default crop (three crops), so
+#   each SoilCrop array came out three times the layer count.
+#
+# While get_soil_from_web runs, we swap the profile builder that apsimNGpy's
+# SoilManager calls (apsimNGpy.core.soiler.get_soil_profile_soil_grid) for one that
+# calls the low-level fetch (soilgrid.get_soil_grid_by_lonlat) with the real lat/lon,
+# reuses apsimNGpy's own transform/aggregate steps, and keeps one KL/LL/XF column.
+# The swap is undone afterwards and held under a lock. We also record every fetch
+# and refuse to report success unless SoilGrids was queried at the requested point.
+
+# SoilGrids publishes depth bands down to 100 cm (0-5, 5-15, 15-30, 30-60, 60-100).
+# apsimNGpy interpolates between band bottoms (5..100 cm) at each layer's mid-point
+# and extrapolates outside that range. These layers keep every mid-point inside it
+# (5, 15, 30, 50, 70, 90 cm), so nothing is extrapolated and the profile stops at
+# the 1 m the data covers.
+SOILGRIDS_LAYERS_MM: tuple[int, ...] = (100, 100, 200, 200, 200, 200)
+SOILGRIDS_MAX_DEPTH_MM = 1000
+_SOILGRIDS_COORD_TOL = 0.01  # degrees; the response echoes the queried point
+
+_SOILGRIDS_LOCK = threading.Lock()
+
+_AGGREGATE_KW = ("top_finert", "top_fom", "top_fbiom", "fom_cnr", "soil_cnr", "swcon",
+                 "top_urea", "top_nh3", "top_nh4")
+
+
+def _soilgrids_wide(data: Any) -> Any:
+    """Turn soilgrid.get_soil_grid_by_lonlat's per-property layer lists into one row per
+    depth band (sorted top to bottom), as apsimNGpy's base_soil_grid_data does. Raises
+    if any value is missing: SoilGrids has no data over water, cities or rock."""
+    import pandas as pd
+
+    rows = [r for layer in data for r in layer]
+    missing = sorted({r["name"] for r in rows if r.get("value") is None})
+    if not rows or missing:
+        raise ValueError("SoilGrids has no data at this point (missing "
+                         f"{', '.join(missing) or 'all properties'}); it may be water, "
+                         "urban or outside SoilGrids coverage")
+    wide = pd.DataFrame(rows).pivot(index="depth", columns="name", values="value")
+    order = sorted(wide.index, key=lambda d: int(str(d).split("-")[1].replace("cm", "")))
+    return wide.loc[order].reset_index()
+
+
+def _check_soilgrids_point(meta: Any, lat: float, lon: float) -> None:
+    """Raise if the SoilGrids response says it is for a different point."""
+    try:
+        rlon, rlat = (float(v) for v in meta["geometry"]["coordinates"][:2])
+    except Exception:
+        return  # no coordinates in the response; the request itself is checked
+    if abs(rlat - lat) > _SOILGRIDS_COORD_TOL or abs(rlon - lon) > _SOILGRIDS_COORD_TOL:
+        raise RuntimeError(f"SoilGrids answered for ({rlat}, {rlon}), not the requested "
+                           f"({lat}, {lon})")
+
+
+def _one_column_each(frame: Any) -> Any:
+    """Drop repeated column names (apsimNGpy's soil_crop frame has KL/LL/XF once per
+    default crop) so each SoilCrop property gets one value per layer."""
+    return frame.loc[:, ~frame.columns.duplicated()]
+
+
+def _make_soilgrids_profile(soilgrid: Any, fetched: list[tuple[float, float]]) -> Any:
+    """A drop-in for apsimNGpy's get_soil_profile_soil_grid that honours ``lonlat``."""
+
+    def get_soil_profile_soil_grid(lonlat, thickness_values_mm, **kw):
+        import datetime as dt
+
+        lon, lat = float(lonlat[0]), float(lonlat[1])
+        query = dict(soilgrid.params)
+        query["lat"], query["lon"] = lat, lon
+        data, meta = soilgrid.get_soil_grid_by_lonlat(**query)
+        fetched.append((query["lat"], query["lon"]))
+        _check_soilgrids_point(meta, lat, lon)
+        transformed = soilgrid.transform_soil_grid_data(_soilgrids_wide(data))
+        today = dt.date.today().isoformat()
+        metadata = {
+            "Latitude": lat, "Longitude": lon,
+            "DataSource": f"ISRIC SoilGrids 2.0 at ({lat}, {lon}), 0-100 cm, "
+                          f"downloaded {today} by apsim-mcp via apsimNGpy",
+        }
+        profile = soilgrid.aggregate_data(
+            transformed, thickness_mm=list(thickness_values_mm), metadata=metadata,
+            **{k: v for k, v in kw.items() if k in _AGGREGATE_KW})
+        if profile.get("soil_crop") is not None:
+            profile["soil_crop"] = _one_column_each(profile["soil_crop"])
+        return profile
+
+    return get_soil_profile_soil_grid
+
+
 @_engine_locked
-def set_soil_web(model: Any, lat: float, lon: float, source: str = "isric") -> None:
-    """Fetch a soil profile for a point (SoilGrids/ISRIC) and attach it."""
-    model.get_soil_from_web(lonlat=(lon, lat), source=source)
+def set_soil_web(model: Any, lat: float, lon: float, source: str = "isric") -> dict[str, Any]:
+    """Download a soil profile for a point from ISRIC SoilGrids and attach it.
+
+    Works around two apsimNGpy 1.5.6 bugs (see the comment above): the fixed Iowa
+    query point and the 3x-long SoilCrop arrays. The profile is six layers to 1 m
+    (``SOILGRIDS_LAYERS_MM``), the depth SoilGrids covers. Raises unless SoilGrids was
+    queried at the requested point. Returns ``{source, lat, lon, depth_mm, layers_mm}``.
+    """
+    if source != "isric":
+        raise ValueError("only source='isric' (SoilGrids) is supported")
+    from apsimNGpy.core import soiler
+    from apsimNGpy.soils import soilgrid
+
+    needed = (getattr(soiler, "get_soil_profile_soil_grid", None),
+              getattr(soilgrid, "get_soil_grid_by_lonlat", None),
+              getattr(soilgrid, "transform_soil_grid_data", None),
+              getattr(soilgrid, "aggregate_data", None))
+    if not all(callable(f) for f in needed) or not isinstance(getattr(soilgrid, "params", None), dict):
+        raise RuntimeError("this apsimNGpy version's SoilGrids code is not the one apsim-mcp "
+                           "knows how to correct, so the soil could not be confirmed as local")
+    lat, lon = float(lat), float(lon)
+    fetched: list[tuple[float, float]] = []
+    with _SOILGRIDS_LOCK:
+        original = soiler.get_soil_profile_soil_grid
+        soiler.get_soil_profile_soil_grid = _make_soilgrids_profile(soilgrid, fetched)
+        try:
+            model.get_soil_from_web(lonlat=(lon, lat), source="isric",
+                                    thickness_sequence=list(SOILGRIDS_LAYERS_MM),
+                                    max_depth=SOILGRIDS_MAX_DEPTH_MM)
+        finally:
+            soiler.get_soil_profile_soil_grid = original
+    if not fetched:
+        raise RuntimeError("SoilGrids was not queried, so the soil could not be confirmed "
+                           f"as the one at ({lat}, {lon})")
+    wrong = [p for p in fetched if (p[0], p[1]) != (lat, lon)]
+    if wrong:
+        raise RuntimeError(f"SoilGrids was queried at {wrong[0]}, not ({lat}, {lon})")
+    return {"source": "ISRIC SoilGrids 2.0", "lat": lat, "lon": lon,
+            "depth_mm": SOILGRIDS_MAX_DEPTH_MM, "layers_mm": list(SOILGRIDS_LAYERS_MM)}
 
 
 # NOTE: structural node add/remove (apsimNGpy add_model / remove_model) is intentionally
@@ -909,14 +1161,14 @@ def run_factorial(
 
 
 def _reduce(vals: list[float], agg: str) -> Optional[float]:
-    """Reduce a point's per-row values to one metric. None if empty."""
+    """Reduce a point's per-row values to one metric, unrounded. None if empty."""
     import statistics
 
     if not vals:
         return None
     fn = {"mean": statistics.fmean, "median": statistics.median, "min": min,
           "max": max, "sum": sum, "last": lambda v: v[-1]}.get(agg)
-    return round(float(fn(vals)), 3) if fn else None
+    return float(fn(vals)) if fn else None
 
 
 def run_points(
@@ -925,40 +1177,54 @@ def run_points(
     with_soil: bool = True, report_name: Optional[str] = None,
     on_progress: Optional[ProgressFn] = None,
 ) -> list[dict[str, Any]]:
-    """Run a base model at many georeferenced points — one reduced metric per point — for a
-    mappable table. The base is RELOADED FRESH per point (a bad point can't poison its
-    neighbours), each point gets NASA POWER weather (+ best-effort SoilGrids soil), is run,
-    and its ``variable`` column is reduced by ``agg``. Fail-closes PER POINT: a failed point
-    becomes a row with ok=False + a reason, never aborting the batch. Per-point scratch is
-    deleted so a big grid can't fill the disk. Returns
-    ``[{label, lat, lon, <variable>, ok, error, n_rows, soil_ok}]``. ``on_progress`` is
-    called as (done, total, message) before each point and once at the end."""
+    """Run a base model at many georeferenced points, one reduced metric per point, for a
+    mappable table. The base is reloaded fresh per point (a bad point can't poison its
+    neighbours). Each point gets NASA POWER weather for ``start``-``end`` (both or
+    neither; neither means the base model's Clock years) and, with ``with_soil``, a
+    SoilGrids soil for that point. Then it runs and its ``variable`` column is reduced by
+    ``agg``. A failed point (including a malformed one) becomes a row with ok=False and a
+    reason; it never stops the batch. Per-point scratch is deleted so a big grid can't fill
+    the disk. Returns ``[{label, lat, lon, <variable>, ok, error, n_rows, weather_years,
+    soil_ok, soil_error}]``. ``on_progress`` is called as (done, total, message) before
+    each point and once at the end."""
     from .errors import format_error
     from .session import remove_dir
 
+    if (start is None) != (end is None):
+        raise ValueError("give both start and end years, or neither")
     ensure_engine()  # disk preflight + net timeout once, up front (idempotent per point)
     timeout = run_timeout()  # per site, so one stuck site can't hold the whole batch
     out: list[dict[str, Any]] = []
     for i, pt in enumerate(points):
-        pt = pt or {}
-        label = str(pt.get("label") or f"point_{i + 1}")
-        lat, lon = pt.get("lat"), pt.get("lon")
+        row: dict[str, Any] = {"label": f"point_{i + 1}", "lat": None, "lon": None,
+                               variable: None, "ok": False, "error": None, "n_rows": 0,
+                               "weather_years": None, "soil_ok": None, "soil_error": None}
+        label = str(pt.get("label") or row["label"]) if isinstance(pt, dict) else row["label"]
         report_progress(on_progress, i, len(points), f"point {i + 1}/{len(points)}: {label}")
-        row: dict[str, Any] = {"label": label, "lat": lat, "lon": lon, variable: None,
-                               "ok": False, "error": None, "n_rows": 0, "soil_ok": None}
         scratch = None
         try:
+            if not isinstance(pt, dict):
+                raise TypeError("each point must be an object like "
+                                f'{{"label": "A", "lat": -27.18, "lon": 151.26}}, got {pt!r}'[:200])
+            row["label"] = str(pt.get("label") or row["label"])
+            lat, lon = pt.get("lat"), pt.get("lon")
+            row["lat"], row["lon"] = lat, lon
             latf, lonf = float(lat), float(lon)
             if not (-90 <= latf <= 90 and -180 <= lonf <= 180):
                 raise ValueError(f"lat/lon out of range: {lat}, {lon}")
             model, scratch = load_model(source, source_type)
-            set_weather_web(model, latf, lonf, start=start, end=end)
+            wx = set_weather_web(model, latf, lonf, start=start, end=end, out_dir=scratch)
+            row["weather_years"] = f"{wx['start']}-{wx['end']}"
+            if wx.get("clock_aligned") is False:
+                raise RuntimeError(f"weather attached but the Clock was not aligned: "
+                                   f"{wx.get('clock_error')}")
             if with_soil:
                 try:
                     set_soil_web(model, latf, lonf)
                     row["soil_ok"] = True
-                except Exception:
-                    row["soil_ok"] = False  # best-effort: run on the base soil, flag it
+                except Exception as e:
+                    row["soil_ok"] = False  # run on the base soil, and say so
+                    row["soil_error"] = format_error(e, limit=300)
             with ENGINE_LOCK:
                 model.run(verbose=False, timeout=timeout)
             tables = result_tables(model)
