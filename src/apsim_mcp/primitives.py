@@ -124,26 +124,80 @@ def _session_locked(fn: _F) -> _F:
     return wrapper  # type: ignore[return-value]
 
 
+def _upload_root() -> Optional[str]:
+    """APSIM_MCP_UPLOAD_DIR as an absolute path, or None when it is unset. A relative
+    value is taken from the folder the server was started in."""
+    import os
+
+    allowed = os.environ.get("APSIM_MCP_UPLOAD_DIR")
+    if not allowed:
+        return None
+    return os.path.normpath(os.path.join(engine.LAUNCH_CWD, os.path.expanduser(allowed)))
+
+
+def _resolve_user_path(path: str) -> str:
+    """Make a user-supplied path absolute. A relative path is read from
+    APSIM_MCP_UPLOAD_DIR when it is set, else from the folder the server was started in.
+    The process cwd is not used: once the engine starts it is the engine workdir."""
+    import os
+
+    p = os.path.expanduser(str(path))
+    if not os.path.isabs(p):
+        p = os.path.join(_upload_root() or engine.LAUNCH_CWD, p)
+    return os.path.normpath(p)
+
+
+def _is_within(child: str, parent: str, pathmod: Any = None) -> bool:
+    """True if ``child`` is ``parent`` or inside it. Compares case-folded paths, so
+    ``d:\\Models\\x`` is inside ``D:\\models`` on Windows. ``pathmod`` is for tests."""
+    import os
+
+    pm = pathmod or os.path
+    c = pm.normcase(pm.normpath(child))
+    r = pm.normcase(pm.normpath(parent))
+    try:
+        return pm.commonpath([c, r]) == r
+    except ValueError:  # different drives on Windows
+        return False
+
+
+def _jail_error(real_path: str) -> Optional[str]:
+    """None if ``real_path`` (already passed through realpath) is allowed, else the error.
+    With APSIM_MCP_UPLOAD_DIR set, the path must sit inside it after symlinks are
+    followed on both sides."""
+    import os
+
+    root = _upload_root()
+    if root is None or _is_within(real_path, os.path.realpath(root)):
+        return None
+    return f"path is outside the allowed uploads dir ({os.environ.get('APSIM_MCP_UPLOAD_DIR')})"
+
+
 def _validate_upload_path(path: str) -> tuple[bool, str]:
     """Sandbox a user-supplied .apsimx path: must exist, be a .apsimx file, and — if
     APSIM_MCP_UPLOAD_DIR is set — resolve INSIDE that directory (no path traversal)."""
     import os
 
-    p = os.path.abspath(os.path.expanduser(path))
+    p = os.path.realpath(_resolve_user_path(path))
     if not p.lower().endswith(".apsimx"):
         return False, "source must be a path to a .apsimx file"
+    jail_err = _jail_error(p)
+    if jail_err:  # checked before existence, so nothing is said about files outside
+        return False, jail_err
     if not os.path.isfile(p):
         return False, f"no such .apsimx file: {p}"
-    allowed = os.environ.get("APSIM_MCP_UPLOAD_DIR")
-    if allowed:
-        allowed_abs = os.path.abspath(os.path.expanduser(allowed))
-        try:
-            inside = os.path.commonpath([p, allowed_abs]) == allowed_abs
-        except ValueError:  # different drives on Windows
-            inside = False
-        if not inside:
-            return False, f"path is outside the allowed uploads dir ({allowed})"
     return True, p
+
+
+def _example_name_error(source: Any) -> Optional[str]:
+    """None if ``source`` looks like a bundled example name. apsimNGpy loads any string
+    ending in .apsimx as a file, so a path passed as an 'example' would skip the upload
+    jail; reject it and point to source_type='path'."""
+    s = str(source)
+    if s.lower().endswith(".apsimx") or "/" in s or "\\" in s:
+        return ("source_type='example' takes a bundled model name such as 'Wheat' (see "
+                "list_models). To open a file, use source_type='path'.")
+    return None
 
 
 def _model_summary(sess: Any, d: dict[str, Any], notes: Optional[list[str]] = None) -> ModelSummary:
@@ -194,6 +248,9 @@ def open_model(source: str, source_type: str = "example") -> ModelSummary:
     if source_type not in ("example", "path"):
         return ModelSummary(ok=False, session_id=None, source=source,
                             error="source_type must be 'example' or 'path'")
+    if source_type == "example" and _example_name_error(source):
+        return ModelSummary(ok=False, session_id=None, source=source,
+                            error=_example_name_error(source))
     if source_type == "path":
         ok, resolved = _validate_upload_path(source)
         if not ok:
@@ -247,6 +304,37 @@ def inspect(session_id: str, path: Optional[str] = None, node_type: Optional[str
     return _model_summary(sess, engine.describe_model(sess.model))
 
 
+# Edit keys that name a weather file (apsimNGpy's Weather editor accepts all three).
+_FILE_KEYS = ("FileName", "weather_file", "met_file")
+
+
+def _absolutise_file_changes(sess: Any, changes: dict[str, Any]) -> tuple[dict[str, Any], Optional[str]]:
+    """Make a weather file name in an edit absolute, so it still resolves once the model
+    runs from scratch. A relative name is read from the folder of the model the session
+    was opened from; for a bundled example, from the upload dir or the launch folder.
+    The result must pass the upload jail. Returns ``(changes, error)``."""
+    import os
+
+    if not any(isinstance(changes.get(k), str) for k in _FILE_KEYS):
+        return changes, None
+    src = str(sess.source)
+    if src.lower().endswith(".apsimx") and os.path.isabs(src):
+        base = os.path.dirname(src)
+    else:
+        base = _upload_root() or engine.LAUNCH_CWD
+    out = dict(changes)
+    for k in _FILE_KEYS:
+        v = out.get(k)
+        if not isinstance(v, str) or not v.strip() or v.strip().startswith("%"):
+            continue
+        real = os.path.realpath(engine.absolutise_file_name(os.path.expanduser(v), base))
+        err = _jail_error(real)
+        if err:
+            return changes, f"{k}: {err}"
+        out[k] = real
+    return out, None
+
+
 @_session_locked
 def edit(session_id: str, node_path: str, changes: dict[str, Any],
          replace: bool = False) -> EditResult:
@@ -261,6 +349,10 @@ def edit(session_id: str, node_path: str, changes: dict[str, Any],
     if not isinstance(changes, dict) or not changes:
         return EditResult(ok=False, session_id=session_id,
                           error="changes must be a non-empty object of {property: value}.")
+    changes, ferr = _absolutise_file_changes(sess, changes)
+    if ferr:
+        return EditResult(ok=False, session_id=session_id, error=ferr,
+                          notes=["No change was applied."])
     before = engine.inspect_params_by_path(sess.model, node_path)
     bparams = before.get("Parameters", before) if isinstance(before, dict) else {}
     try:
@@ -623,7 +715,7 @@ def export_output(
     replace an existing file unless ``overwrite`` is True. Uses read_output's to_file path."""
     import os
 
-    target = os.path.abspath(os.path.expanduser(path))
+    target = os.path.realpath(_resolve_user_path(path))
     if not overwrite and os.path.exists(target):
         return OutputPage(ok=False, table=table, mode="file",
                           error=f"{target} already exists; pass overwrite=True to replace it.")
@@ -657,18 +749,12 @@ def _validate_write_path(path: str, ext: str = ".apsimx") -> tuple[bool, str]:
     resolve inside it (no traversal). Unlike a read, the file need not already exist."""
     import os
 
-    p = os.path.abspath(os.path.expanduser(path))
+    p = os.path.realpath(_resolve_user_path(path))
     if not p.lower().endswith(ext):
         return False, f"path must end in {ext}"
-    allowed = os.environ.get("APSIM_MCP_UPLOAD_DIR")
-    if allowed:
-        allowed_abs = os.path.abspath(os.path.expanduser(allowed))
-        try:
-            inside = os.path.commonpath([p, allowed_abs]) == allowed_abs
-        except ValueError:
-            inside = False
-        if not inside:
-            return False, f"path is outside the allowed dir ({allowed})"
+    jail_err = _jail_error(p)
+    if jail_err:
+        return False, jail_err
     return True, p
 
 
@@ -690,6 +776,10 @@ def set_weather(
             if not met_path:
                 return EditResult(ok=False, session_id=session_id,
                                   error="mode='met_file' needs met_path (a .met file).")
+            met_path = os.path.realpath(_resolve_user_path(met_path))
+            jail_err = _jail_error(met_path)
+            if jail_err:
+                return EditResult(ok=False, session_id=session_id, error=jail_err)
             if not os.path.isfile(met_path):
                 return EditResult(ok=False, session_id=session_id,
                                   error=f"no such .met file: {met_path}")
@@ -814,6 +904,9 @@ def run_points(
     if source_type not in ("example", "path"):
         return PointsResult(ok=False, variable=variable, agg=agg,
                             error="source_type must be 'example' or 'path'.")
+    if source_type == "example" and _example_name_error(source):
+        return PointsResult(ok=False, variable=variable, agg=agg,
+                            error=_example_name_error(source))
     if source_type == "path":
         ok, resolved = _validate_upload_path(source)
         if not ok:

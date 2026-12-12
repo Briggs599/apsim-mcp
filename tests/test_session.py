@@ -48,10 +48,18 @@ def test_open_registers_and_sets_fields(tmp_path):
 
 
 def test_default_id_scheme_without_idgen(tmp_path):
-    reg = SessionRegistry()  # no id_gen -> counter-based ids
+    reg = SessionRegistry()  # no id_gen -> short random ids
     s1 = reg.open("m", "src", _scratch(tmp_path, "a"))
     s2 = reg.open("m", "src", _scratch(tmp_path, "b"))
-    assert s1.id == "sess_0001" and s2.id == "sess_0002"
+    assert s1.id.startswith("sess_") and len(s1.id) == len("sess_") + 12
+    assert s1.id != s2.id
+
+
+def test_ids_differ_across_registries(tmp_path):
+    # A restart builds a new registry; its first id must not match the old one's.
+    first = SessionRegistry().open("m", "src", _scratch(tmp_path, "a")).id
+    again = SessionRegistry().open("m", "src", _scratch(tmp_path, "b")).id
+    assert first != again
 
 
 def test_get_unknown_returns_none():

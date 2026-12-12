@@ -51,17 +51,47 @@ def report_progress(on_progress: Optional[ProgressFn], done: int, total: int, me
         pass
 
 
+def _startup_cwd() -> str:
+    import os
+
+    try:
+        return os.getcwd()
+    except OSError:  # the launch folder was deleted under us
+        return os.path.expanduser("~")
+
+
+# The folder the server was started from. ensure_engine() later changes the process cwd
+# to the workdir, so relative user paths are resolved against this, never os.getcwd().
+LAUNCH_CWD = _startup_cwd()
+
+
 def workdir() -> str:
     """Directory for .apsimx runs AND apsimNGpy's .scratch. MUST NOT be cloud-synced
     (OneDrive/Dropbox corrupts the SQLite results DB mid-run). Override via
     APSIM_MCP_WORKDIR; otherwise a temp subdir."""
     import os
+    import re
     import tempfile
 
-    wd = os.environ.get("APSIM_MCP_WORKDIR") or os.path.join(
-        tempfile.gettempdir(), "apsim_mcp_runs"
-    )
-    os.makedirs(wd, exist_ok=True)
+    raw = os.environ.get("APSIM_MCP_WORKDIR")
+    if raw:
+        raw = os.path.expanduser(raw)
+        if os.name != "nt" and re.match(r"^[A-Za-z]:[\\/]", raw):
+            raise RuntimeError(
+                f"APSIM_MCP_WORKDIR={raw} is a Windows path, but this is not Windows. "
+                "Set it to a local folder on this machine, or remove it to use a temp folder.")
+        # A relative value is read from the launch folder; never from os.getcwd(),
+        # which is the workdir itself once the engine has started.
+        wd = os.path.normpath(os.path.join(LAUNCH_CWD, raw))
+    else:
+        wd = os.path.join(tempfile.gettempdir(), "apsim_mcp_runs")
+    try:
+        os.makedirs(wd, exist_ok=True)
+    except OSError as e:
+        raise RuntimeError(
+            f"cannot create the work folder {wd} ({type(e).__name__}: {e}). Set "
+            "APSIM_MCP_WORKDIR to a local folder you can write to, or remove it to use a "
+            "temp folder.") from e
     return wd
 
 
@@ -151,7 +181,11 @@ def low_disk_volumes(min_gb: float) -> list[tuple[str, float]]:
     import shutil
     import tempfile
 
-    candidates = [workdir(), tempfile.gettempdir()]
+    candidates = [tempfile.gettempdir()]
+    try:
+        candidates.insert(0, workdir())
+    except Exception:
+        pass  # a bad workdir is reported by check_engine_ready / doctor, not here
     sysdrive = os.environ.get("SystemDrive")
     if sysdrive:
         candidates.append(sysdrive + os.sep)
@@ -181,8 +215,8 @@ def _pin_scratch_dirs() -> None:
     launcher's TEMP=D:\\...) is left alone. Best-effort; never raises."""
     import os
 
-    wd = workdir()
     try:
+        wd = workdir()
         dot = os.path.join(wd, "dotnet")
         os.makedirs(dot, exist_ok=True)
     except Exception:
@@ -211,6 +245,10 @@ def check_engine_ready() -> Optional[str]:
     fail-closes with an actionable message instead of a raw ImportError/FileNotFoundError.
     Refuses up front when disk is critically low, since that HANGS the CLR import rather than
     raising (no try/except can unstick a wedged native import)."""
+    try:
+        workdir()
+    except Exception as e:  # e.g. APSIM_MCP_WORKDIR on a drive this machine lacks
+        return str(e)
     # 0. Disk preflight FIRST — before the CLR-loading apsimNGpy import that a full disk
     #    hangs. low_disk_volumes uses only stdlib shutil, so this step can never hang.
     min_free = min_free_gb()
@@ -365,6 +403,64 @@ def list_examples() -> list[dict[str, str]]:
     return out
 
 
+def absolutise_file_name(name: Any, base_dir: str) -> Any:
+    """Join a relative weather file name to ``base_dir``. Absolute paths (POSIX or
+    Windows style), APSIM's ``%root%`` macro, empty values and non-strings come back
+    unchanged. APSIM reads a relative name from the folder of the .apsimx, so once a
+    model is copied to scratch it has to be absolute."""
+    import os
+    import re
+
+    if not isinstance(name, str) or not name.strip():
+        return name
+    s = name.strip()
+    if s.startswith(("%", "/", "\\")) or os.path.isabs(s) or re.match(r"^[A-Za-z]:[\\/]", s):
+        return name
+    return os.path.normpath(os.path.join(base_dir, s))
+
+
+# Weather properties that hold a file name.
+_WEATHER_FILE_PROPS = ("FileName", "ConstantsFile")
+
+
+def _absolutise_weather_files(node: Any, base_dir: str) -> int:
+    """Walk an .apsimx JSON tree in place and absolutise the file names on every
+    Models.Climate.Weather node. Returns how many values changed."""
+    changed = 0
+    if isinstance(node, dict):
+        if str(node.get("$type", "")).split(",")[0].strip() == "Models.Climate.Weather":
+            for prop in _WEATHER_FILE_PROPS:
+                old = node.get(prop)
+                new = absolutise_file_name(old, base_dir)
+                if new != old:
+                    node[prop] = new
+                    changed += 1
+        for child in node.get("Children") or []:
+            changed += _absolutise_weather_files(child, base_dir)
+    return changed
+
+
+def _prepare_source_file(source: str, scratch: str) -> str:
+    """apsimNGpy copies only the .apsimx into scratch, so a weather file named relative
+    to the original model would no longer be found. If the model has such names, write
+    a copy into ``scratch`` with them made absolute and return its path; else return
+    ``source``. A file that is not JSON is passed through for apsimNGpy to handle."""
+    import json
+    import os
+
+    try:
+        with open(source, encoding="utf-8-sig") as fh:
+            tree = json.load(fh)
+    except (OSError, ValueError):
+        return source
+    if not _absolutise_weather_files(tree, os.path.dirname(os.path.abspath(source))):
+        return source
+    patched = os.path.join(scratch, "source.apsimx")
+    with open(patched, "w", encoding="utf-8") as fh:
+        json.dump(tree, fh, indent=2)
+    return patched
+
+
 @_engine_locked
 def load_model(source: str, source_type: str = "example") -> tuple[Any, str]:
     """Load a model into a fresh isolated scratch dir. ``source_type`` is 'example' (a
@@ -375,13 +471,21 @@ def load_model(source: str, source_type: str = "example") -> tuple[Any, str]:
     import os
     import uuid
 
+    from .session import remove_dir
+
     ensure_engine()
     from apsimNGpy.core.apsim import ApsimModel
 
     scratch = os.path.join(_sessions_root(), uuid.uuid4().hex[:12])
     os.makedirs(scratch, exist_ok=True)
-    out_path = os.path.join(scratch, "model.apsimx")
-    model = ApsimModel(source, out_path=out_path)  # accepts a short name OR a full path
+    try:
+        out_path = os.path.join(scratch, "model.apsimx")
+        if source_type == "path":
+            source = _prepare_source_file(source, scratch)
+        model = ApsimModel(source, out_path=out_path)  # accepts a short name OR a full path
+    except Exception:
+        remove_dir(scratch)  # no session owns it yet, so nobody else would clean it
+        raise
     return model, scratch
 
 
@@ -536,8 +640,12 @@ def set_soil_web(model: Any, lat: float, lon: float, source: str = "isric") -> N
 
 @_engine_locked
 def save_model_to(model: Any, path: str) -> str:
-    """Write the current (edited) model to a .apsimx file at ``path``; returns the path."""
-    model.save(path)
+    """Write the current (edited) model to a .apsimx file at ``path``; returns the path.
+
+    ``reload=False`` keeps the live model bound to its scratch copy. apsimNGpy's default
+    (``reload=True``) sets ``model.path`` to the saved file, so later edits and runs would
+    rewrite the user's file and put a results ``.db`` next to it."""
+    model.save(path, reload=False)
     return path
 
 
@@ -594,7 +702,8 @@ def run_points(
     ``[{label, lat, lon, <variable>, ok, error, n_rows, soil_ok}]``. ``on_progress`` is
     called as (done, total, message) before each point and once at the end."""
     import os
-    import shutil
+
+    from .session import remove_dir
 
     ensure_engine()  # disk preflight + net timeout once, up front (idempotent per point)
     out: list[dict[str, Any]] = []
@@ -636,8 +745,7 @@ def run_points(
         except Exception as e:
             row["error"] = f"{type(e).__name__}: {e}"[:300]
         finally:
-            if scratch:
-                shutil.rmtree(scratch, ignore_errors=True)
+            remove_dir(scratch)
         out.append(row)
     report_progress(on_progress, len(points), len(points), "all points done")
     return out

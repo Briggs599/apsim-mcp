@@ -76,5 +76,26 @@ GitHub release notes.
   its scratch folder.
 - `edit` and `add_output` were marked read-only. First reported in the Mage4564/apsim-mcp fork
   (their B11).
+- `save_model` no longer rebinds the session to the saved file. Later edits and runs used to
+  rewrite it and leave a `.db` beside it. First reported in the Mage4564/apsim-mcp fork (their
+  B1).
+- Relative weather file names in a model keep working after the model is copied to scratch,
+  and in `edit(FileName=...)`. First reported in the Mage4564/apsim-mcp fork (their B2).
+- Relative paths in `open_model`, `save_model`, `export_output` and `set_weather(met_path=...)`
+  are read from `APSIM_MCP_UPLOAD_DIR` when it is set, else from the folder the server was
+  started in, not the engine's work folder. First reported in the Mage4564/apsim-mcp fork
+  (their B3).
+- The upload jail follows symlinks, ignores drive-letter case on Windows, gives the same error
+  whether or not a file outside it exists, and also covers `met_path`. A file path passed as
+  `source_type='example'` is rejected.
+- Scratch folders no longer leak: a failed load cleans up, open sessions are cleaned at exit, and
+  a folder that cannot be deleted is logged. First reported in the Mage4564/apsim-mcp fork
+  (their B11).
+- A work folder that cannot be created shows as a failing doctor row and as the reason a tool
+  fails, instead of a crash. `.env.example` no longer sets `APSIM_MCP_WORKDIR=D:\agr\runs`.
+- `.env` is found in the launch folder or the project root, and lines with a BOM, a trailing
+  `# comment` or `export ` are read correctly.
+- Session ids are random (`sess_` plus 12 hex characters), so an old id from before a restart
+  cannot point at a different model.
 
 [0.1.0]: https://github.com/Briggs599/apsim-mcp/releases/tag/v0.1.0
