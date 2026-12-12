@@ -14,7 +14,8 @@ from __future__ import annotations
 import datetime as _dt
 import json
 import re
-from typing import Any, Callable, Optional
+from collections.abc import Callable
+from typing import Any, Optional
 
 # NASA POWER daily data: meteorology from 1981, solar radiation from 1984.
 _POWER_MET_START = 1981
@@ -136,7 +137,8 @@ def _weather_notes(start: int, end: int, this_year: Optional[int] = None) -> str
     notes = []
     if start < _POWER_MET_START:
         notes.append(f"NASA POWER has no daily data before {_POWER_MET_START}. Tell me, and move "
-                     f"the start to {_POWER_SOLAR_START} unless I give you a .met file.")
+                     f"the start to {_POWER_SOLAR_START} unless I give you a .met file. For an "
+                     "Australian site, `set_weather(..., source=\"silo\")` covers years from 1889.")
     elif start < _POWER_SOLAR_START:
         notes.append(f"NASA POWER solar radiation starts in {_POWER_SOLAR_START}. Tell me, and move "
                      f"the start to {_POWER_SOLAR_START} unless I give you a .met file.")
@@ -217,24 +219,29 @@ with N rates of {rate_text} kg N/ha. Use the apsim-mcp tools and follow these st
 {_open_crop_steps(crop)}
 3. Call `set_weather(session_id, mode="point", lat={_num(la)}, lon={_num(lo)}, start={s}, \
 end={e})`. This sets the clock to 1 Jan {s} to 31 Dec {e}. {_weather_notes(s, e)}
-4. Keep the example soil and say so. Do not call `set_soil`: in apsimNGpy 1.5.6 it ignores the
-   coordinates and returns the same Iowa soil everywhere.
+4. Soil: keep the example soil and say so, unless I asked for a local one. In Australia,
+   `find_soils(lat={_num(la)}, lon={_num(lo)})` lists nearby APSoil soils with measured crop
+   lower limits; attach one with `set_soil(session_id, source="apsoil", soil_name=<name>)`.
 5. Check the report with `inspect(session_id)`: it should fire at harvest and have a yield
    column. Note the yield expression and its unit (`Grain.Total.Wt*10` is kg/ha).
 6. Run the factorial:
    `run_model(session_id, factors=[{{"name": "N", "path": "[<fertiliser manager>].Script.\
 <amount parameter>", "values": {values}}}])`
    using the names from step 2. Check `ok`, the table name and the row count.
-7. Read the results by treatment. Do not use summary mode: it pools all rates together.
+7. Read the results by treatment (summary mode also splits by the N factor, but aggregate gives
+   one clean row per rate):
    - `read_output(session_id, table=<report>, mode="aggregate", group_by=["N"],
      agg={{"Yield": "mean"}})` (use the yield column name from step 5)
    - the same call with `agg={{"Yield": "count"}}` for the number of seasons per rate
    - `read_output(session_id, table=<report>, mode="rows", select=["N", "Yield"])`, paging with
      `offset` if needed, for the spread and the worst years
-   Sort N levels as numbers.
-8. Answer with a table: N rate, seasons, mean, median, p10 and p90 yield, and the extra yield per
+8. Call `n_response(session_id, rate_column="N", yield_column=<yield column>)` for the response
+   curve, where yield levels off, and P10/P50/P90 yield per rate. Pass `grain_price` ($/t) and
+   `n_price` ($/kg N) only if I gave them; never make prices up.
+9. Answer with a table: N rate, seasons, mean, median, p10 and p90 yield, and the extra yield per
    extra kg of N between neighbouring rates. Say where the response levels off and how much that
-   point moves between good and poor seasons.
+   point moves between good and poor seasons. If I want a chart, use
+   `plot_output(session_id, kind="box", y=<yield column>, group_by="N")`.
 
 {_reporting()}"""
 
@@ -292,7 +299,7 @@ end={e})`. {_weather_notes(s, e)}
 7. Run the factorial:
    `run_model(session_id, factors=[{{"name": "SowDate", "path": "[<sowing manager>].Script.\
 <date parameter>", "values": {date_values}}}])`. Check `ok` and the row count.
-8. Read the results by treatment (summary mode pools all dates, so do not use it):
+8. Read the results by treatment:
    - `read_output(session_id, table=<report>, mode="aggregate", group_by=["SowDate"],
      agg={{"Yield": "mean"}})`, then with `agg={{"Yield": "count"}}` for seasons per date
    - `mode="rows"` with `select=["SowDate", "sow_date", "Yield"]` for the spread and the real
@@ -340,21 +347,25 @@ Sites: {pts_json}
      (kg/ha), save it with `save_model(session_id, <path>.apsimx)`, and use that file below with
      `source_type="path"`.
 3. Weather years: {_weather_notes(s, e)}
-4. Use `with_soil=false`, which keeps the example soil everywhere, so differences between
-   sites are climate only. Tell me that. Do not use `with_soil=true`: the SoilGrids fetch in
-   apsimNGpy 1.5.6 ignores the coordinates and gives every site the same Iowa soil.
+4. Soil: with `with_soil=true` (the default) each site gets a SoilGrids soil for its own point,
+   six layers to 1 m with generic crop values. With `with_soil=false` every site keeps the
+   example soil, so differences between sites are climate only. Use `true` unless I asked to
+   compare climate alone, and tell me which you used.
 5. Call `run_points(source=<example name or saved path>, points=<the sites above>,
-   variable="Yield", agg="mean", start={s}, end={e}, with_soil=false)`. Expect about
-   {minutes} minute(s): each site downloads weather and runs on its own.
-6. Check every site: `ok` and `n_rows` (seasons with a harvest). List failed sites
-   with their error. Do not drop them silently.
+   variable="Yield", agg="mean", start={s}, end={e}, with_soil=true)`. For Australian sites,
+   add `weather_source="silo"` if the server has SILO set up. Expect about {minutes}
+   minute(s): each site downloads weather and runs on its own.
+6. Check every site: `ok`, `n_rows` (seasons with a harvest), `soil_ok` and `soil_error`. List
+   failed sites, and sites that fell back to the example soil, with the reason. Do not drop
+   them silently.
 7. Answer with a table: site, lat, lon, mean yield and seasons. Rank the sites. If I want a
    map, draw it from this table. `run_points` returns one number per site, so there is no
    spread per site. Say so. If I want the spread at one site, run that site with `run_model`.
 8. Add these caveats: each site is a separate point run on NASA POWER weather (a coarse grid,
    weakest on rainfall), so compare sites with each other rather than reading the numbers as
-   expected paddock yields. Every site uses the example's soil and the example's management
-   (sowing window, cultivar), which may not suit all of them.
+   expected paddock yields. Soils from SoilGrids are a coarse global grid, not a paddock
+   survey. Every site uses the example's management (sowing window, cultivar), which may not
+   suit all of them.
 
 {_reporting()}"""
 
@@ -475,7 +486,7 @@ and follow these steps.
 9. Answer with a table by year (rain, runoff, drainage, soil evaporation, crop uptake, all in
    mm) and the long-run averages. Give the share of rain lost to drainage, runoff and soil
    evaporation, and the balance check result. Offer the daily data as a CSV via
-   `read_output(..., to_file=<path>.csv)`.
+   `export_output(session_id, <path>.csv, table=<report>)`.
 
 {_reporting(crop_yield=False)}"""
 

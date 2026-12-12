@@ -1,6 +1,6 @@
 ---
 name: apsim-modelling
-description: How to drive the APSIM Next Gen crop simulator through the apsim-mcp tools without the usual mistakes. Use when the user asks to simulate a crop, estimate yield, compare nitrogen rates, sowing dates or cultivars, run a factorial, look at soil water or drainage, run a model at several locations, or explain an .apsimx model.
+description: How to drive the APSIM Next Gen crop simulator through the apsim-mcp tools without the usual mistakes. Use when the user asks to simulate a crop, estimate yield, compare nitrogen rates, sowing dates or cultivars, run a factorial, find the economic N rate, look at soil water or drainage, run a model at several locations, chart results, or explain an .apsimx model.
 ---
 
 # Driving APSIM with apsim-mcp
@@ -23,15 +23,20 @@ For tool argument shapes, node paths, variables, units and error fixes, see
    - `inspect(session_id, node_type="Models.Manager")` for the management scripts.
    - `inspect(session_id, path=<manager path>)` for a script's parameters and current values.
    - `inspect(session_id, node_type="Models.PMF.Cultivar")` for valid cultivar names.
-4. `set_weather` if the user gave a location. Skip it if the user's own file already has the
-   weather they want. Do not use `set_soil` for now (see Soil below).
+4. `set_weather` if the user gave a location (`source="silo"` for Australian sites). Skip it if
+   the user's own file already has the weather they want. Change the soil only if asked (see
+   Soil below). `set_initial_conditions` sets starting soil water and N from grower numbers.
 5. `list_variables(session_id, node_path)` to find real output names. Do not guess them.
 6. `add_output(session_id, variables, report_name, events)` for anything the shipped report lacks.
 7. `run_model(session_id)` or `run_model(session_id, factors=[...])`. It returns a table
    manifest only. Check `ok`, the table names and the row counts.
-8. `read_output(...)`: `summary` for one treatment, `aggregate` with `group_by` for a
-   factorial, `rows` to see individual seasons, `to_file` for large daily outputs.
-9. `save_model(session_id, path)` if the user wants the configured model. `close_model` when done.
+8. `read_output(...)`: `summary` for stats (split by treatment automatically), `aggregate` with
+   `group_by` for one row per treatment, `rows` to see individual seasons. `export_output`
+   writes a whole table to CSV. `plot_output` draws a chart the user can see.
+9. Every run is kept. `list_runs` lists them, `read_output(run_id=...)` reads an older one, and
+   `compare_runs` matches two runs by year and factor. For an N-rate factorial, `n_response`
+   gives the response curve and, with prices the user gives, the economic optimum.
+10. `save_model(session_id, path)` if the user wants the configured model. `close_model` when done.
 
 Sessions expire after 30 idle minutes. If a call says the session is unknown, open the model again
 and re-apply the edits listed in the last provenance block.
@@ -56,7 +61,7 @@ and re-apply the edits listed in the last provenance block.
   report's events; it does not add to them. `add_output` only works on a report that already
   exists, so a harvest report becomes a daily one. Read the per-season results first, or use a
   second session for the daily run.
-- Daily output over many years is thousands of rows: aggregate it or use `to_file`.
+- Daily output over many years is thousands of rows: aggregate it or use `export_output`.
 - A daily flux in a harvest report (drainage, rain) is that one day's value, not a season
   total. For annual totals, report daily with a `[Clock].Today.Year as year` column and sum
   by year with `read_output(mode="aggregate")`.
@@ -87,16 +92,19 @@ crop failure and belongs in the statistics; a missing year is a season that was 
   `Fertilise at sowing` and `Harvest`.
 - Up to 4 factors and 64 treatments. Each factor gets a result column named by `name`.
 - Compare treatments with `read_output(mode="aggregate", group_by=["N"], agg={"Yield": "mean"})`,
-  then again with `agg={"Yield": "count"}` for the season count. `summary` mode pools every
-  treatment together and is wrong for a factorial.
-- Factor values can come back as text. Sort them as numbers when you present them.
+  then again with `agg={"Yield": "count"}` for the season count. `summary` mode splits by the
+  factor columns on its own; `group_by=[]` pools every treatment, which is wrong for a factorial.
 
-**Soil.** Do not rely on `set_soil` for now. The SoilGrids fetch in apsimNGpy 1.5.6 ignores the
-latitude and longitude and always returns the same Iowa soil, so a "local" soil from it is not
-local. The same applies to `run_points` with `with_soil=true`. Keep the example's soil and say so,
-or better, use a measured or local soil (in Australia, APSoil or an SLGA-derived profile) in the
-user's own `.apsimx`. Always say which soil the numbers come from. Even when fixed, SoilGrids is
-a coarse 250 m global grid: fine for a regional look, not for a paddock decision.
+**Soil.** The example's soil is rarely the user's. Options, best first:
+- The user's own `.apsimx` with a measured soil.
+- In Australia, an APSoil soil: `find_soils(lat, lon)` lists nearby soils with measured crop
+  lower limits and PAWC per crop; `set_soil(session_id, source="apsoil", soil_name=...)` swaps
+  it in. It refuses a soil that has no values for a crop the model grows.
+- `set_soil(session_id, lat=..., lon=...)`: ISRIC SoilGrids, a coarse 250 m global grid. Six
+  layers to 1 m and generic crop values. Fine for a regional look, not a paddock decision.
+`run_points` fetches a SoilGrids soil per site by default (`with_soil=true`); `soil_ok` and
+`soil_error` show where a site fell back to the base soil. Always say which soil the numbers
+come from.
 
 ## Reporting results
 
@@ -132,6 +140,9 @@ User: "How does wheat yield respond to nitrogen at Dalby, 1990 to 2023?"
    "values": [0, 40, 80, 120, 160]}])`.
 5. `read_output(sid, table="Report", mode="aggregate", group_by=["N"], agg={"Yield": "mean"})`,
    then `agg={"Yield": "count"}`, then `mode="rows"` with `select=["N", "Yield"]` for the spread.
+6. `n_response(sid, rate_column="N", yield_column="Yield")` for where yield levels off. Add
+   `grain_price` and `n_price` only if the user gave them. `plot_output(sid, kind="box",
+   y="Yield", group_by="N")` if they want a chart.
 
 A real run of this (APSIM 2026.7, NASA POWER, example soil) gave harvests in 22 of the 34 years
 from 1990 to 2023. Mean yield rose from about 1,220 kg/ha at 0 N to 2,650 at 80 N, then levelled

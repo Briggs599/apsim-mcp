@@ -10,13 +10,21 @@ Detail behind [SKILL.md](SKILL.md). Read the section you need.
 | `open_model` | `source`, `source_type` (`example` or `path`) | `session_id`, node paths, reports, plants | A path must be a `.apsimx` inside `APSIM_MCP_UPLOAD_DIR` if that is set. |
 | `inspect` | `path` or `node_type` | tree, one node's parameters, or names of a type | An empty result means a wrong path, not an empty node. |
 | `edit` | `node_path`, `changes`, `replace` | old and new values | Not checked until the run. `replace=True` resets an array instead of appending. |
-| `set_weather` | `mode`, `lat`, `lon`, `start`, `end`, `met_path` | source used | Point mode needs both years. Met mode leaves the clock alone. |
-| `set_soil` | `lat`, `lon` | source used | Unreliable for now: apsimNGpy 1.5.6 returns the same Iowa soil for any point. |
+| `set_weather` | `mode`, `lat`, `lon`, `start`, `end`, `met_path`, `source`, `station` | source and years | Point mode: both years or neither (then the Clock's years). NASA POWER from 1981; `source="silo"` for Australia. Met mode leaves the clock alone. |
+| `find_weather_stations` | `query` or `lat`, `lon` | SILO stations | Australia only. Pass an `id` to `set_weather(station=...)`. |
+| `set_soil` | `lat`, `lon`, `source`, `soil_name`, `fraction_full` | source used | `isric`: SoilGrids, 6 layers to 1 m. `apsoil`: a measured Australian soil. |
+| `find_soils` | `lat`, `lon`, `radius_km` | nearest APSoil soils | Names to pass to `set_soil(source="apsoil")`, with PAWC per crop. |
+| `set_initial_conditions` | `water_fraction_full` or `water_mm`, `nitrate_kg_ha`, `ammonium_kg_ha`, `depth_cm` | per-layer values | Start values: applied once, on the Clock start date. |
 | `list_variables` | `node_path` (full path from `inspect`) | member names | Some members are sub-nodes; inspect them a level deeper. |
 | `add_output` | `variables`, `report_name`, `events` | added variables | Report must exist. `events` replaces the report's events. |
 | `run_model` | `factors`, `permutation` | table names, row counts, columns | Never returns data. Max 4 factors, 64 treatments. |
-| `run_points` | `source`, `points`, `variable`, `agg`, `start`, `end`, `with_soil` | one value per point | Reloads the base model at every point, so session edits do not apply. Max 60 points, ~10-30 s each. Use `with_soil=false` until the soil fetch is fixed. |
-| `read_output` | `table`, `mode`, `select`, `group_by`, `agg`, `to_file` | stats, rows or a CSV path | `summary` pools all treatments. Max 1000 rows per page. |
+| `run_points` | `source`, `points`, `variable`, `agg`, `start`, `end`, `with_soil`, `weather_source` | one value per point | Reloads the base model at every point, so session edits do not apply. Max 60 points, ~10-30 s each. |
+| `read_output` | `table`, `mode`, `select`, `group_by`, `agg`, `run_id` | stats or rows | `summary` splits by treatment; `group_by=[]` pools. Max 1000 rows per page. |
+| `export_output` | `path`, `table`, `select`, `overwrite` | path written | Whole table to CSV. Will not replace a file unless `overwrite=true`. |
+| `plot_output` | `kind`, `y`, `x`, `group_by`, `run_id` | image and a text summary | Kinds: line, box, scatter, bar, cdf. At most 40 groups. |
+| `list_runs` | `session_id` | stored runs | The last 20 runs of the session, with edits between them. |
+| `compare_runs` | `run_a`, `run_b`, `variable`, `by` | a, b, diff per group | Run ids like `run2`, `latest`, `previous`. |
+| `n_response` | `rate_column`, `yield_column`, `grain_price`, `n_price` | curves, optimum N, risk per rate | Needs an N-rate factorial. Never make prices up. |
 | `save_model` | `path` (`.apsimx`) | path written | Writes the current edited model. |
 | `close_model` | `session_id` | whether a session was closed | Safe to call twice. |
 
@@ -119,14 +127,13 @@ node) or a report that did not fire daily.
 - **NASA POWER** (`set_weather` point mode): satellite and reanalysis grid, about 0.5° for
   meteorology. Meteorology from 1 Jan 1981, solar radiation from 1 Jan 1984. Rainfall is the
   weakest variable at a point. Good for regional and relative comparisons.
-- **SILO** (Australia): station-based gridded and patched-point data, usually better than NASA
-  POWER for Australian sites. The tools do not fetch it; the user can download a SILO `.met`
-  and pass it with `set_weather(mode="met_file", met_path=...)`.
+- **SILO** (Australia, `set_weather(source="silo")` or `station=<id>`): daily from 1889 on a
+  0.05° grid and at Bureau of Meteorology stations. Usually better than NASA POWER for
+  Australian sites. Needs `SILO_EMAIL` on the server. Results carry SILO's CC BY 4.0 credit.
 - **SoilGrids/ISRIC** (`set_soil`): global 250 m soil property maps, converted to an APSIM
-  profile with pedotransfer functions. In apsimNGpy 1.5.6 the fetch ignores the coordinates and
-  always returns an Iowa soil, so do not use it until that is fixed.
-- **APSoil** (Australia): characterised soils with measured lower limits per crop. Use one in the
-  user's `.apsimx` for paddock-level work.
+  profile with pedotransfer functions. Six layers to 1 m. No data over towns and water.
+- **APSoil** (Australia, `find_soils`, `set_soil(source="apsoil")`): characterised soils with
+  measured lower limits per crop. The best choice for paddock-level work in Australia.
 
 ## Errors and fixes
 
@@ -134,8 +141,9 @@ node) or a report that did not fire daily.
 |---|---|---|
 | Run fails mentioning weather dates or "no data for date" | Clock outside the weather record | Align the clock (`edit` the Clock) or fetch weather for the clock years. |
 | Run fails naming a cultivar | Cultivar not defined for that crop | `inspect(node_type="Models.PMF.Cultivar")` and pick a listed name. |
-| Run fails after `set_soil` | Fetched soil lacks parameters for the crop, or bad layer values | Report the engine message. Use the example soil or the user's soil. |
-| Same soil at every site | apsimNGpy 1.5.6 SoilGrids fetch ignores lat/lon | Do not use `set_soil` or `with_soil=true`; use a local soil. |
+| Run fails after `set_soil` | Fetched soil lacks parameters for the crop, or bad layer values | Report the engine message. Use the example soil, an APSoil soil, or the user's soil. |
+| `set_soil` says SoilGrids has no data | The point is a town, water or bare rock | Move the point to nearby farmland, or use `find_soils`. |
+| `set_weather` refuses the years | NASA POWER starts in 1981 and the Clock starts earlier | Pass `start` and `end`, or use `source="silo"` in Australia. |
 | 77 harvests from 1900 in a fresh Wheat run | The example's own clock and weather file | Call `set_weather` with your years, or `edit` the clock inside the weather file. |
 | Column present but all empty | Report variable path did not resolve | Fix the name with `list_variables`. |
 | Fewer rows than years | Sowing rule did not sow in some years, or a summer crop cut off by the end date | Count seasons per treatment and report it. |
