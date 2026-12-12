@@ -1,33 +1,89 @@
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
 name = "apsim-mcp"
-version = "0.0.1"
-description = "MCP server to drive the APSIM Next Gen farming-systems simulator in natural language: open any model, edit any node, attach weather and soil, run, and read any output."
+dynamic = ["version"]  # read from src/apsim_mcp/__init__.py (see [tool.hatch.version])
+description = "MCP server that lets an LLM drive the APSIM Next Gen crop and farming-systems simulator."
 readme = "README.md"
-requires-python = ">=3.11,<3.14"
-license = { text = "Apache-2.0" }
-keywords = ["apsim", "mcp", "crop-model", "agronomy", "simulation"]
+# 3.11 is the floor for fastmcp 4 and pythonnet 3.2 (3.10 reached end of life in
+# Oct 2026). The engine extra (apsimNGpy 1.5.6 -> pythonnet 3.2.1) resolves on 3.11-3.14
+# for Windows, macOS and Linux. pythonnet also ships 3.15 wheels, but 3.15 is new and
+# untested here, so the cap stays below it for now.
+requires-python = ">=3.11,<3.15"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "Braden Riggs" }]
+keywords = [
+    "apsim",
+    "apsim-next-gen",
+    "mcp",
+    "model-context-protocol",
+    "llm",
+    "claude",
+    "crop-model",
+    "agronomy",
+    "agriculture",
+    "simulation",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Scientific/Engineering :: Information Analysis",
+]
 
-# Runtime is deliberately thin. The engine (apsimNGpy + pandas, which need a
-# .NET 8 SDK + APSIM binaries) is an OPTIONAL extra so the pure tool logic and
-# its tests install and run WITHOUT the engine.
-dependencies = []
+# Everything the server needs to run models is a core dependency, so `uvx apsim-mcp` and
+# `pip install apsim-mcp` give a working server. apsimNGpy installs without .NET or APSIM,
+# and the engine is imported lazily, so the tests still run on a machine without APSIM.
+dependencies = [
+    "fastmcp>=4.2,<5",
+    "apsimNGpy>=1.5.6",
+    "pandas>=2.1",
+]
 
 [project.optional-dependencies]
-serve = ["fastmcp>=2.0"]
-engine = ["apsimNGpy", "pandas"]
-dev = ["pytest>=8.0", "pytest-cov>=6.0", "ruff>=0.15", "pandas"]
-all = ["fastmcp>=2.0", "apsimNGpy", "pandas", "pytest>=8.0"]
+# `serve` and `engine` are empty now that their packages are core dependencies. They stay
+# so older install commands such as `pip install "apsim-mcp[engine,serve]"` keep working.
+serve = []
+engine = []
+dev = ["pytest>=8.0", "pytest-cov>=6.0", "ruff>=0.15"]
+all = ["pytest>=8.0", "pytest-cov>=6.0", "ruff>=0.15"]
+
+[project.urls]
+Homepage = "https://github.com/Briggs599/apsim-mcp"
+Issues = "https://github.com/Briggs599/apsim-mcp/issues"
+Changelog = "https://github.com/Briggs599/apsim-mcp/blob/main/CHANGELOG.md"
 
 [project.scripts]
 apsim-mcp = "apsim_mcp.server:main"
 apsim-mcp-doctor = "apsim_mcp.doctor:main"
 
+[tool.hatch.version]
+path = "src/apsim_mcp/__init__.py"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/apsim_mcp"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src",
+    "/tests",
+    "/README.md",
+    "/CHANGELOG.md",
+    "/LICENSE",
+    "/pyproject.toml",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
