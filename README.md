@@ -1,5 +1,7 @@
 # apsim-mcp
 
+<!-- mcp-name: io.github.Briggs599/apsim-mcp -->
+
 An MCP server that lets an LLM drive the [APSIM Next Gen](https://www.apsim.info) farming-systems simulator with plain language. Any [MCP](https://modelcontextprotocol.io)-capable client should work in principle — it has only been tested with Claude (Claude Desktop and Claude Code). 
 
 Open a bundled model, a crop, a pasture, a plantation, a bare soil-water balance or your own `.apsimx` file, then inspect it, edit any node, attach weather and soil, add the outputs you want, run it (single runs or factorials), and read the results back. Each model is a session that records every edit, so what's reported is what **actually** ran.
