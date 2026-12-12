@@ -30,6 +30,9 @@ def _blocking_run(monkeypatch):
         return _FRAME()
 
     _wire(monkeypatch, run_model=slow_run)
+    # Provenance asks apsimNGpy for the APSIM version. A cold import of apsimNGpy can take
+    # several seconds on CI, longer than these tests wait for a thread, so stub it.
+    monkeypatch.setattr(primitives, "_engine_label", lambda: "APSIM Next Gen (test)")
     return started, release
 
 
