@@ -153,7 +153,7 @@ def test_whole_profile_water_mm_evenly(reg, monkeypatch):
     w = model.nodes[SOIL + ".Water"]["InitialValues"]
     cap = initial.pawc_mm(THICK, LL15, DUL)
     frac = 100 / cap
-    assert w == pytest.approx([lo + frac * (d - lo) for lo, d in zip(LL15, DUL)], abs=1e-6)
+    assert w == pytest.approx([lo + frac * (d - lo) for lo, d in zip(LL15, DUL, strict=False)], abs=1e-6)
     assert r.soils[0]["water"]["total_paw_mm"] == pytest.approx(100.0, abs=0.1)
     assert r.soils[0]["water"]["filled_from"] == "evenly"
 
