@@ -1,0 +1,188 @@
+"""Tests for checking edits before they reach the engine, without the engine.
+
+Covers: edit logging of list values (N20), numeric properties (B12), inspect errors (N22),
+add_output report and event checks (B5) and factor range counting (N16).
+
+The engine is faked as in test_primitives.py: every `engine` function primitives call is
+monkeypatched. No pandas is needed.
+"""
+
+from __future__ import annotations
+
+import itertools
+
+import pytest
+
+from apsim_mcp import engine, primitives
+from apsim_mcp.session import SessionRegistry
+
+FAKE_MODEL = object()
+
+
+@pytest.fixture
+def reg(monkeypatch):
+    c = itertools.count(1)
+    r = SessionRegistry(clock=lambda: 1000.0, id_gen=lambda: f"S{next(c)}")
+    monkeypatch.setattr(primitives, "REGISTRY", r)
+    return r
+
+
+def _wire(monkeypatch, **over):
+    """Fake every engine boundary these tools call."""
+    fns = {
+        "load_model": lambda source, source_type="example": (FAKE_MODEL, "scratch_x"),
+        "describe_model": lambda m: {"node_paths": [], "simulations": ["Simulation"],
+                                     "plants": [], "reports": [], "weather": [], "soils": []},
+        "inspect_params_by_path": lambda m, path: {"Parameters": {"Amount": "80",
+                                                                  "CultivarName": "Hartog"}},
+        "edit_by_path": lambda m, path, changes, replace=False: None,
+        "add_report_vars": lambda m, variables, report_name="Report", events=None: None,
+        "list_of_type": lambda m, t, fullpath=False: ["Report", "HarvestReport"],
+    }
+    fns.update(over)
+    for name, fn in fns.items():
+        monkeypatch.setattr(primitives.engine, name, fn)
+
+
+# --- N20: list values are logged as lists -------------------------------------------
+def test_edit_logs_list_values_as_lists(reg, monkeypatch):
+    _wire(monkeypatch, inspect_params_by_path=lambda m, p: {"Parameters": {"LL15": [0.1, 0.1]}})
+    sid = primitives.open_model("Wheat").session_id
+    er = primitives.edit(sid, "[Soil].Physical", {"LL15": [0.1, 0.2]})
+    assert er.ok and er.applied[0]["to"] == [0.1, 0.2] and er.applied[0]["from"] == [0.1, 0.1]
+    assert reg.get(sid).edits[-1]["to"] == [0.1, 0.2]
+
+
+# --- B12: numeric properties need numeric values ------------------------------------
+def test_edit_rejects_text_for_a_numeric_property(reg, monkeypatch):
+    calls = []
+    _wire(monkeypatch, edit_by_path=lambda m, p, c, replace=False: calls.append(c))
+    sid = primitives.open_model("Wheat").session_id
+    er = primitives.edit(sid, "[Fertilise at sowing]", {"Amount": "abc"})
+    assert er.ok is False and "Amount" in er.error and "abc" in er.error
+    assert calls == [] and reg.get(sid).edits == []
+
+
+@pytest.mark.parametrize("value", ["120", 120, 1.5, " 2e2 "])
+def test_edit_accepts_numbers_for_a_numeric_property(reg, monkeypatch, value):
+    _wire(monkeypatch)
+    sid = primitives.open_model("Wheat").session_id
+    assert primitives.edit(sid, "[Fertilise at sowing]", {"Amount": value}).ok
+
+
+def test_edit_text_property_and_unknown_property_not_checked(reg, monkeypatch):
+    _wire(monkeypatch)
+    sid = primitives.open_model("Wheat").session_id
+    assert primitives.edit(sid, "[Sow]", {"CultivarName": "Scout"}).ok
+    assert primitives.edit(sid, "[Sow]", {"NotListed": "abc"}).ok
+
+
+# --- N22: inspect shows the engine's reason -----------------------------------------
+def test_inspect_shows_engine_error(reg, monkeypatch):
+    def boom(m, path):
+        raise NotImplementedError("type Models.Foo is not supported")
+    _wire(monkeypatch, inspect_params_by_path=boom)
+    sid = primitives.open_model("Wheat").session_id
+    ni = primitives.inspect(sid, path=".Simulations.Foo")
+    assert ni.ok is False and "Models.Foo is not supported" in ni.error
+    vl = primitives.list_variables(sid, ".Simulations.Foo")
+    assert vl.ok is False and "Models.Foo" in vl.error
+    # an edit still works when the 'before' read fails; 'from' is just left out
+    er = primitives.edit(sid, ".Simulations.Foo", {"X": 1})
+    assert er.ok and "from" not in er.applied[0]
+
+
+def test_list_variables_empty_has_error(reg, monkeypatch):
+    _wire(monkeypatch, inspect_params_by_path=lambda m, p: {"Parameters": {"Name": "x"}})
+    sid = primitives.open_model("Wheat").session_id
+    vl = primitives.list_variables(sid, ".Simulations.Leaf")
+    assert vl.ok is False and vl.error
+
+
+def test_engine_inspect_by_path_raises():
+    class M:
+        def inspect_model_parameters_by_path(self, path):
+            raise ValueError("no node at " + path)
+    with pytest.raises(ValueError):
+        engine.inspect_params_by_path(M(), ".x")
+
+
+# --- B5: add_output -----------------------------------------------------------------
+def test_add_output_unknown_report_lists_reports(reg, monkeypatch):
+    called = []
+    _wire(monkeypatch, add_report_vars=lambda *a, **k: called.append(1))
+    sid = primitives.open_model("Wheat").session_id
+    er = primitives.add_output(sid, "[Clock].Today", report_name="Nope")
+    assert er.ok is False and "Report, HarvestReport" in er.error and called == []
+
+
+def test_add_output_string_event_is_one_event(reg, monkeypatch):
+    seen = {}
+
+    def rec(m, variables, report_name="Report", events=None):
+        seen["events"] = events
+    _wire(monkeypatch, add_report_vars=rec)
+    sid = primitives.open_model("Wheat").session_id
+    assert primitives.add_output(sid, "[Clock].Today", events="[Clock].EndOfDay").ok
+    assert seen["events"] == ["[Clock].EndOfDay"]
+    assert primitives.add_output(sid, "x", events=[1, 2]).ok is False
+
+
+def test_add_output_missing_report_error_is_readable(reg, monkeypatch):
+    def boom(*a, **k):
+        raise AttributeError("'NoneType' object has no attribute 'VariableNames'")
+    _wire(monkeypatch, add_report_vars=boom, list_of_type=lambda m, t, fullpath=False: [])
+    sid = primitives.open_model("Wheat").session_id
+    er = primitives.add_output(sid, "x", report_name="Daily")
+    assert er.ok is False and "no report named 'Daily'" in er.error
+
+
+class _ReportModel:
+    """Mimics apsimNGpy add_report_variable's event handling: list(set(...)), then lines."""
+
+    def add_report_variable(self, variable_spec, report_name=None, set_event_names=None):
+        self.kw = {"variable_spec": variable_spec, "report_name": report_name}
+        if set_event_names:
+            if isinstance(set_event_names, str):
+                set_event_names = [set_event_names]
+            set_event_names = list(set(set_event_names))
+            self.events = "\n".join(set_event_names).strip().splitlines()
+
+
+def test_engine_add_report_vars_keeps_event_order():
+    events = [f"[Clock].Event{i}" for i in range(12)] + ["[Clock].Event3"]
+    m = _ReportModel()
+    engine.add_report_vars(m, ["a"], report_name="Report", events=events)
+    assert m.events == [f"[Clock].Event{i}" for i in range(12)]  # order kept, duplicate dropped
+    m2 = _ReportModel()
+    engine.add_report_vars(m2, ["a"], events="[Clock].EndOfDay")
+    assert m2.events == ["[Clock].EndOfDay"]
+
+
+# --- N16: range syntax counts every level --------------------------------------------
+def test_range_levels_count_toward_the_cap():
+    specs, err = primitives._build_factor_specs(
+        [{"spec": "[F].Script.Amount = 0 to 1000 step 1"}])
+    assert specs == [] and "1001 treatments" in err
+
+
+def test_range_levels_within_cap():
+    specs, err = primitives._build_factor_specs(
+        [{"spec": "[F].Script.Amount = 0 to 200 step 50"},
+         {"path": "[Sow].Script.Population", "values": ["4 to 8 step 2"]}])
+    assert err is None and len(specs) == 2  # 5 x 3 = 15 treatments
+    _, err = primitives._build_factor_specs(
+        [{"spec": "[F].Script.Amount = 0 to 100 step 1"}, {"path": "[X].Y", "values": [1]}])
+    assert "101 treatments" in err
+
+
+@pytest.mark.parametrize("spec", ["[F].A = 0 to 10 step 0", "[F].A = 10 to 0 step 1",
+                                  "[F].A = 0 to ten step 1"])
+def test_bad_ranges_rejected(spec):
+    specs, err = primitives._build_factor_specs([{"spec": spec}])
+    assert specs == [] and err
+
+
+def test_count_levels():
+    assert primitives._count_levels(["0 to 1 step 0.25"]) == (5, None)
+    assert primitives._count_levels(["0", " 40", "", "Hartog"]) == (3, None)
