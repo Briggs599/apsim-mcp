@@ -38,6 +38,7 @@ from apsim_mcp.models import (
     RunManifest,
     VariableList,
 )
+from apsim_mcp.nresponse import NResponseResult
 
 INSTRUCTIONS = """\
 apsim-mcp runs APSIM Next Gen crop and farming-systems simulations.
@@ -627,6 +628,36 @@ def build_server() -> FastMCP:
             node_path: A node path from inspect, e.g. '.Simulations.Simulation.Field.Wheat.Leaf'.
         """
         return primitives.list_variables(session_id, node_path)
+
+    @mcp.tool(title="N rate response", annotations=READ)
+    def n_response(
+        session_id: str, rate_column: str = "N", yield_column: str = "Yield",
+        table: str = "Report", grain_price: Optional[float] = None,
+        n_price: Optional[float] = None, by: Union[list[str], str, None] = None,
+    ) -> NResponseResult:
+        """Answer "how much N should I put on?" from a factorial run over N rates (run_model
+        with an N factor over several seasons first). Fits linear-plateau and
+        quadratic-plateau curves per season and pooled, and returns the agronomic optimum
+        (the rate where yield levels off). With grain_price and n_price it also gives the
+        economic optimum N rate (EONR) and margin per rate (grain income minus N cost).
+        Never make prices up; ask the user. Per rate it gives P10/P50/P90 yield and margin
+        across seasons and the share of seasons where the next rate step paid. Each group
+        has a ready `text` table; pass on the `caveats` with the numbers.
+
+        Args:
+            session_id: The id from open_model.
+            rate_column: The N factor's column name.
+            yield_column: The yield column, in kg/ha.
+            table: A table name from run_model's result.
+            grain_price: Grain price in $/t.
+            n_price: N price in $/kg N (not $/kg of product).
+            by: Run the analysis separately for each value of another column, e.g. a
+                cultivar factor. A list or one name; at most 12 groups.
+        """
+        return primitives.n_response(
+            session_id, rate_column=rate_column, yield_column=yield_column, table=table,
+            grain_price=grain_price, n_price=n_price, by=_as_list(by),
+        )
 
     @mcp.tool(title="Run at many sites", annotations=READ_NET)
     def run_points(
