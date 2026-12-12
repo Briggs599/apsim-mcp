@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -227,8 +227,8 @@ def test_resolve_dates_rejects_bad_years():
 
 def test_yesterday_uses_queensland_time():
     # 20:00 UTC on 11 Dec is already 06:00 on 12 Dec in Brisbane.
-    assert silo.yesterday(datetime(2026, 12, 11, 20, 0, tzinfo=timezone.utc)) == date(2026, 12, 11)
-    assert silo.yesterday(datetime(2026, 12, 11, 10, 0, tzinfo=timezone.utc)) == date(2026, 12, 10)
+    assert silo.yesterday(datetime(2026, 12, 11, 20, 0, tzinfo=UTC)) == date(2026, 12, 11)
+    assert silo.yesterday(datetime(2026, 12, 11, 10, 0, tzinfo=UTC)) == date(2026, 12, 10)
 
 
 # --- validation -------------------------------------------------------------
@@ -554,8 +554,9 @@ def test_silo_point_hook_attaches_and_aligns(net, tmp_path, monkeypatch):
     monkeypatch.setattr(engine, "set_weather_met", lambda m, p: attached.append(p))
     model = FakeModel()
     hook = primitives._silo_point_weather(2020, 2020)
-    label = hook(model, -27.2, 151.25, str(tmp_path))
-    assert label.startswith("SILO DataDrill (-27.2, 151.25)")
+    info = hook(model, -27.2, 151.25, str(tmp_path))
+    assert info["label"].startswith("SILO DataDrill (-27.2, 151.25)")
+    assert info["years"] == "2020-2020"
     assert os.path.dirname(attached[0]) == str(tmp_path)
     assert model.edits == [("Clock", {"Start": "2020-01-01", "End": "2020-01-05"})]
 
@@ -587,6 +588,28 @@ def test_engine_run_points_uses_weather_hook(monkeypatch, tmp_path):
                              weather=lambda m, lat, lon, scr: used.append((lat, lon, scr)))
     assert rows[0]["ok"] and rows[0]["Yield"] == 2000.0
     assert used == [(-27.2, 151.25, str(tmp_path / "pt"))]
+
+
+def test_silo_point_hook_fails_the_point_when_no_clock_is_set(net, tmp_path, monkeypatch):
+    monkeypatch.setattr(silo, "yesterday", lambda now=None: date(2026, 12, 10))
+    monkeypatch.setattr(engine, "set_weather_met", lambda m, p: None)
+    monkeypatch.setattr(engine, "align_clock", lambda m, s, e: 0)
+    hook = primitives._silo_point_weather(2020, 2020)
+    with pytest.raises(RuntimeError, match="no Clock could be set"):
+        hook(FakeModel(), -27.2, 151.25, str(tmp_path))
+
+
+def test_set_weather_silo_records_provenance(monkeypatch, net, tmp_path):
+    monkeypatch.setattr(silo, "yesterday", lambda now=None: date(2026, 12, 10))
+    monkeypatch.setattr(engine, "set_weather_met", lambda m, p: None)
+    reg = SessionRegistry()
+    monkeypatch.setattr(primitives, "REGISTRY", reg)
+    sess = reg.open(FakeModel(), "Wheat", str(tmp_path))
+    er = primitives.set_weather(sess.id, lat=-27.2, lon=151.25, source="silo",
+                                start=2020, end=2020)
+    assert er.ok, er.error
+    assert sess.weather_source.startswith("SILO DataDrill (-27.2, 151.25)")
+    assert sess.weather_years == "2020-2020"
 
 
 # --- server registration ----------------------------------------------------
