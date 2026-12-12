@@ -1,0 +1,24 @@
+name: Feature request
+description: Suggest a new tool or a change to an existing one.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: What do you want to do
+      description: The task you are trying to get done, in your own words. An example prompt helps.
+      placeholder: "Compare sowing dates for wheat at three sites and show yield by date."
+    validations:
+      required: true
+
+  - type: textarea
+    id: today
+    attributes:
+      label: What happens today
+      description: How far the current tools get you, and where they stop.
+
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: How you think it could work. A rough sketch is fine.

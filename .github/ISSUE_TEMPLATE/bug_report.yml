@@ -1,0 +1,78 @@
+name: Bug report
+description: Something doesn't work as expected.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you asked for, what you expected, and what you got.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The prompt you gave, or the tool calls and arguments if you have them.
+      placeholder: |
+        1. open_model("Wheat")
+        2. set_weather(...)
+        3. run_model() fails with ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: error
+    attributes:
+      label: Error message or output
+      description: Paste the full error. It is formatted as code for you.
+      render: text
+
+  - type: input
+    id: apsim-version
+    attributes:
+      label: APSIM Next Gen version
+      placeholder: "2026.7.8065.0"
+    validations:
+      required: true
+
+  - type: input
+    id: apsimngpy-version
+    attributes:
+      label: apsimNGpy version
+      description: "`uv pip show apsimNGpy` or `pip show apsimNGpy`"
+      placeholder: "1.5.6"
+    validations:
+      required: true
+
+  - type: input
+    id: apsim-mcp-version
+    attributes:
+      label: apsim-mcp version or commit
+      placeholder: "0.0.1, or a commit hash"
+
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: "Windows 11"
+    validations:
+      required: true
+
+  - type: input
+    id: client
+    attributes:
+      label: MCP client
+      placeholder: "Claude Desktop, Claude Code, ..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Doctor output
+      description: Output of `apsim-mcp-doctor`.
+      render: text
+    validations:
+      required: true
