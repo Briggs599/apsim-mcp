@@ -1135,6 +1135,180 @@ def soil_nodes(model: Any) -> list[dict[str, Optional[str]]]:
     )
 
 
+# ---------------------------------------------------------------------------
+# APSoil soil swap. The arrays come from apsoil.map_soil (pure). They are written straight
+# onto the live .NET nodes, the way apsimNGpy's own soil download does (setattr with a
+# .NET double[]), because edit_model_by_path -> replace_soils_values_by_path can't change
+# the number of layers: longer arrays raise, shorter ones leave the old tail in place.
+# ---------------------------------------------------------------------------
+_SOIL_NODE_TYPES = {
+    "physical": "Models.Soils.Physical",
+    "soil_crop": "Models.Soils.SoilCrop",
+    "organic": "Models.Soils.Organic",
+    "chemical": "Models.Soils.Chemical",
+    "water": "Models.Soils.Water",
+    "water_balance": "Models.WaterModel.WaterBalance",
+    "layer_structure": "Models.Soils.LayerStructure",
+}
+
+
+def node_at(model: Any, path: str) -> Any:
+    """The live node at an APSIM path (e.g. '.Simulations.Simulation.Field.Soil.Physical'),
+    as its concrete type so its properties can be set. Raises if there is none."""
+    sims = model.Simulations
+    if hasattr(sims, "FindByPath"):
+        found = sims.FindByPath(path)
+        obj = getattr(found, "Value", found) if found is not None else None
+    else:
+        from apsimNGpy.core.model_loader import get_node_by_path
+
+        obj = get_node_by_path(sims, path, cast_as="auto")
+    if obj is None:
+        raise ValueError(f"no node at {path}")
+    return obj
+
+
+def _to_net(value: Any) -> Any:
+    """A Python list -> .NET double[] (or string[]); anything else unchanged."""
+    if not isinstance(value, (list, tuple)):
+        return value
+    from System import Array, Double, String  # type: ignore[import-not-found]
+
+    if value and all(isinstance(v, str) or v is None for v in value):
+        return Array[String]([v or "" for v in value])
+    return Array[Double]([float(v) for v in value])
+
+
+def _floats(arr: Any) -> Optional[list[float]]:
+    return None if arr is None else [float(x) for x in arr]
+
+
+def _set_enum(node: Any, attr: str, name: str) -> None:
+    """Set an enum property (Organic.CarbonUnits, Chemical.PHUnits) by member name."""
+    cur = getattr(node, attr)
+    if str(cur).split(".")[-1] == name:
+        return
+    try:
+        setattr(node, attr, getattr(type(cur), name))
+    except Exception:
+        from System import Enum  # type: ignore[import-not-found]
+
+        setattr(node, attr, Enum.Parse(cur.GetType(), name))
+    if str(getattr(node, attr)).split(".")[-1] != name:
+        raise RuntimeError(f"could not set {attr} to {name}")
+
+
+def _set_props(node: Any, props: dict[str, Any], skip: tuple[str, ...] = ()) -> None:
+    """Write each property the node has. None clears it. Membership is tested with dir()
+    so no .NET getter runs (a throwing getter would escape hasattr)."""
+    names = set(dir(node))
+    for key, val in props.items():
+        if key in skip or key not in names:
+            continue
+        if key in ("CarbonUnits", "PHUnits"):
+            _set_enum(node, key, val)
+        else:
+            setattr(node, key, None if val is None else _to_net(val))
+
+
+@_engine_locked
+def set_soil_apsoil(model: Any, profile: dict[str, Any],
+                    fraction_full: Optional[float] = None) -> dict[str, Any]:
+    """Replace every Soil in the model with a mapped APSoil profile (apsoil.map_soil).
+
+    Writes Physical (layers, BD, AirDry, LL15, DUL, SAT, KS), each SoilCrop (LL/KL/XF from
+    APSoil, or APSIM's defaults for crops the model doesn't grow and the soil lacks),
+    Organic, Chemical, WaterBalance and the Soil's descriptive fields. Starting water keeps
+    the model's fraction full (relative to LL15) unless ``fraction_full`` is given, spread
+    evenly over the new layers. Everything is checked before the first write, so a soil
+    that lacks the model's crop, or would fail APSIM's soil checks, leaves the model as it
+    was. Returns ``{soils, crops, fraction_full, notes}``."""
+    from . import apsoil
+
+    soils = list_of_type(model, "Models.Soils.Soil", fullpath=True)
+    if not soils:
+        raise ValueError("this model has no Soil node to replace")
+    plants = list_of_type(model, "Models.PMF.Plant")
+    all_paths = {k: list_of_type(model, t, fullpath=True) for k, t in _SOIL_NODE_TYPES.items()}
+
+    def under(kind: str, parent: str) -> list[str]:
+        return [p for p in all_paths[kind] if p.startswith(parent + ".")]
+
+    # 1. plan: work out every write, read the old starting water, check the data.
+    plans: list[dict[str, Any]] = []
+    crops_used: set[str] = set()
+    notes: list[str] = list(profile.get("notes", []))
+    for sp in soils:
+        phys = under("physical", sp)
+        if not phys:
+            raise ValueError(f"{sp} has no Physical node")
+        crop_paths = under("soil_crop", phys[0])
+        assign, missing = apsoil.match_crops(
+            profile, [p.rsplit(".", 1)[-1] for p in crop_paths], plants)
+        if missing:
+            raise ValueError(apsoil.missing_crop_message(profile, missing))
+        crops_used.update(k for k in assign.values() if k)
+        water = under("water", sp)
+        frac = fraction_full
+        if water and frac is None:
+            try:
+                old_p, old_w = node_at(model, phys[0]), node_at(model, water[0])
+                frac = apsoil.fraction_full(
+                    _floats(old_p.Thickness), _floats(old_p.LL15), _floats(old_p.DUL),
+                    _floats(old_w.InitialValues), _floats(old_w.Thickness))
+            except Exception:
+                frac = None
+            if frac is None:
+                frac = 1.0
+                notes.append(f"Could not read the starting water of {sp}; it now starts full (DUL).")
+        plans.append({"soil": sp, "physical": phys[0], "crops": dict(zip(crop_paths, assign.values(), strict=False)),
+                      "organic": under("organic", sp), "chemical": under("chemical", sp),
+                      "water": water, "water_balance": under("water_balance", sp),
+                      "layer_structure": under("layer_structure", sp), "fraction": frac})
+    problems = apsoil.check_profile(profile, crops=sorted(crops_used))
+    if problems:
+        raise ValueError(f"APSoil soil '{profile['full_name']}' fails APSIM's soil checks: "
+                         + "; ".join(problems[:8]))
+
+    # 2. write.
+    phys_vals = profile["physical"]
+    crop_report: dict[str, str] = {}
+    fractions: list[float] = []
+    for plan in plans:
+        _set_props(node_at(model, plan["physical"]), phys_vals)
+        for cpath, key in plan["crops"].items():
+            vals = profile["crops"][key] if key else apsoil.default_crop(profile)
+            _set_props(node_at(model, cpath), vals, skip=("Thickness",))
+            crop_report[cpath.rsplit(".", 1)[-1]] = key or "APSIM defaults (LL=LL15, KL=0.06, XF=1)"
+        for kind in ("organic", "chemical"):
+            if plan[kind]:
+                _set_props(node_at(model, plan[kind][0]), profile[kind])
+            else:
+                notes.append(f"{plan['soil']} has no {kind.title()} node; APSoil {kind} data not applied.")
+        if plan["water_balance"] and profile.get("water_balance"):
+            _set_props(node_at(model, plan["water_balance"][0]), profile["water_balance"])
+        elif profile.get("water_balance"):
+            notes.append(f"{plan['soil']} uses a soil water model other than WaterBalance; APSoil "
+                         "runoff and evaporation settings were not applied.")
+        if plan["water"]:
+            w = node_at(model, plan["water"][0])
+            _set_props(w, {"Thickness": phys_vals["Thickness"],
+                           "InitialValues": apsoil.initial_water(
+                               phys_vals["LL15"], phys_vals["DUL"], plan["fraction"])})
+            fractions.append(plan["fraction"])
+        _set_props(node_at(model, plan["soil"]), profile.get("soil", {}))
+        if plan["layer_structure"]:
+            notes.append(f"{plan['soil']} has a LayerStructure node; APSIM maps the soil onto "
+                         "those layers at run time.")
+    notes.append("Starting nitrate, ammonium and urea keep their old layers; APSIM maps them "
+                 "onto the new layers when the run starts.")
+    if not fractions:
+        frac_out: Any = None
+    else:
+        frac_out = fractions[0] if len(set(fractions)) == 1 else fractions
+    return {"soils": soils, "crops": crop_report, "fraction_full": frac_out, "notes": notes}
+
+
 # NOTE: structural node add/remove (apsimNGpy add_model / remove_model) is intentionally
 # NOT exposed: both are broken in APSIM 2026.7 — add_model raises on a removed .NET API
 # (FindDescendant) and remove_model silently no-ops. Revisit when the binding is fixed.

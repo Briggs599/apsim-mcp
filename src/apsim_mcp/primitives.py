@@ -1352,12 +1352,20 @@ def _weather_notes(info: dict[str, Any], years: Optional[str]) -> list[str]:
 
 
 @_session_locked
-def set_soil(session_id: str, lat: Optional[float] = None, lon: Optional[float] = None) -> EditResult:
-    """Attach a soil profile for a point from ISRIC SoilGrids (a 250 m global grid) to the
-    loaded model. The profile has six layers down to 1 m, the depth SoilGrids covers."""
+def set_soil(session_id: str, lat: Optional[float] = None, lon: Optional[float] = None,
+             source: str = "isric", soil_name: Optional[str] = None,
+             fraction_full: Optional[float] = None) -> EditResult:
+    """Attach a soil profile to the loaded model. source='isric': ISRIC SoilGrids (a 250 m
+    global grid) at lat/lon, six layers down to 1 m. source='apsoil': a characterised
+    APSoil soil, by soil_name or the nearest to lat/lon (see find_soils)."""
     sess, err = _get_session(session_id)
     if err:
         return EditResult(ok=False, session_id=session_id, error=err)
+    if source == "apsoil":
+        return _set_soil_apsoil(sess, lat, lon, soil_name, fraction_full)
+    if source != "isric":
+        return EditResult(ok=False, session_id=session_id,
+                          error="source must be 'isric' or 'apsoil'.")
     if lat is None or lon is None:
         return EditResult(ok=False, session_id=session_id, error="set_soil needs both lat and lon.")
     if not (-90 <= lat <= 90 and -180 <= lon <= 180):
@@ -1380,6 +1388,78 @@ def set_soil(session_id: str, lat: Optional[float] = None, lon: Optional[float] 
 
 
 @_session_locked
+def _check_point(lat: Optional[float], lon: Optional[float]) -> Optional[str]:
+    if (lat is None) != (lon is None):
+        return "give both lat and lon, or neither."
+    if lat is not None and not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return f"lat/lon out of range: {lat}, {lon}"
+    return None
+
+
+def find_soils(lat: float, lon: float, radius_km: float = 30, limit: int = 10) -> dict[str, Any]:
+    """List APSoil soils near a point, closest first: name, distance, soil order, layers,
+    depth, the crops each has LL/KL/XF for, and PAWC (mm) per crop. No session needed."""
+    from . import apsoil
+
+    bad = _check_point(lat, lon) if lat is not None and lon is not None else "find_soils needs lat and lon."
+    if not bad and not radius_km > 0:
+        bad = "radius_km must be > 0."
+    if not bad and int(limit) < 1:
+        bad = "limit must be at least 1."
+    if bad:
+        return {"ok": False, "error": bad}
+    limit = min(int(limit), 50)
+    try:
+        rows, url = apsoil.find_soils(lat, lon, radius_km=radius_km, limit=limit)
+    except Exception as e:
+        return {"ok": False, "error": f"APSoil search failed: {format_error(e, limit=800)}"}
+    notes = ["PAWC = sum of (DUL - crop LL) x layer thickness, stopping at the first layer with "
+             "XF = 0. Attach one with set_soil(source='apsoil', soil_name=<name>)."]
+    if not rows:
+        notes.insert(0, f"No APSoil soil within {radius_km:g} km. Soils are sparse outside the "
+                        "cropping regions: try a larger radius_km, or set_soil(source='isric').")
+    return {"ok": True, "lat": lat, "lon": lon, "radius_km": radius_km, "soils": rows,
+            "source": "APSoil (https://apsoil.apsim.info)", "query": url, "notes": notes}
+
+
+def _set_soil_apsoil(sess: Any, lat: Optional[float], lon: Optional[float],
+                     soil_name: Optional[str], fraction_full: Optional[float]) -> EditResult:
+    from . import apsoil
+
+    sid = sess.id
+    bad = _check_point(lat, lon)
+    if not bad and not soil_name and lat is None:
+        bad = "source='apsoil' needs soil_name, or lat and lon for the nearest soil."
+    if not bad and fraction_full is not None and not 0 <= fraction_full <= 1:
+        bad = "fraction_full must be between 0 (LL15) and 1 (DUL)."
+    if bad:
+        return EditResult(ok=False, session_id=sid, error=bad)
+    try:
+        profile = apsoil.fetch_soil(soil_name=soil_name, lat=lat, lon=lon)
+    except ValueError as e:
+        return EditResult(ok=False, session_id=sid, error=str(e))
+    except Exception as e:
+        return EditResult(ok=False, session_id=sid,
+                          error=f"APSoil request failed: {format_error(e, limit=800)}")
+    try:
+        res = engine.set_soil_apsoil(sess.model, profile, fraction_full=fraction_full)
+    except ValueError as e:  # raised while planning, before any write
+        return EditResult(ok=False, session_id=sid, error=str(e))
+    except Exception as e:
+        return EditResult(ok=False, session_id=sid, error=(
+            f"set_soil failed while writing the soil: {format_error(e, limit=800)} The model "
+            "may be partly changed: open it again before running."))
+    src = apsoil.provenance(profile)
+    th = profile["physical"]["Thickness"]
+    applied = {"target": "soil", "source": src, "layers": len(th), "depth_mm": round(sum(th)),
+               "crops": res.get("crops", {}), "fraction_full": res.get("fraction_full")}
+    sess.soil_source = src
+    sess.log_edit("soil", {"source": src, "query": profile.get("url"),
+                           "fraction_full": res.get("fraction_full")})
+    return EditResult(ok=True, session_id=sid, applied=[applied],
+                      notes=list(res.get("notes", [])))
+
+
 def save_model(session_id: str, path: str) -> dict[str, Any]:
     """Write the current configured model (with every edit applied) to a .apsimx file so it
     can be reopened or shared. Honours APSIM_MCP_UPLOAD_DIR as a write jail."""
