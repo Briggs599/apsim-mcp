@@ -42,6 +42,11 @@ GitHub release notes.
   and returns it as an image in the chat, with a short text summary of the numbers. `to_file`
   also saves a `.png` or `.svg`, and will not replace an existing file unless
   `overwrite=True`. Needs matplotlib: `pip install "apsim-mcp[plot]"`.
+- Run history. Every successful `run_model` is kept with its factors, edit log and result
+  tables (the last 20 per session; `APSIM_MCP_MAX_RUNS` to change). `list_runs` lists them,
+  and `read_output` and `plot_output` take `run_id` to read an older run.
+- `compare_runs` compares one variable between two runs, matched by year and shared factors:
+  a, b, diff and % change per group, overall stats, and the edits that differ.
 
 ### Changed
 
