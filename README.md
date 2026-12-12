@@ -118,7 +118,7 @@ Claude turns your request into tool calls. apsim-mcp runs each call against APSI
 - Each model you open is a session with its own scratch copy, so your file is not changed unless you save over it. The session logs every edit, and every result says which edits it came from.
 - `run_model` returns only the names and sizes of the result tables. Claude then reads what it needs, starting with summary statistics, so large outputs don't flood the chat.
 - Each run is kept (the last 20 per session), so Claude can go back to an earlier run or compare two.
-- Weather comes from your `.met` file, NASA POWER (worldwide) or SILO (Australia). Soil comes from the model, APSoil (mostly Australia) or ISRIC SoilGrids (worldwide).
+- Weather comes from your `.met` file, NASA POWER (worldwide), ERA5 via Open-Meteo (worldwide, finer grid, from 1940) or SILO (Australia). Soil comes from the model, APSoil (mostly Australia) or ISRIC SoilGrids (worldwide).
 
 ```mermaid
 flowchart LR
@@ -126,7 +126,7 @@ flowchart LR
     C <-->|"tool calls"| S["apsim-mcp<br/>21 tools, sessions, run history"]
     S <--> E["apsimNGpy + APSIM Next Gen<br/>(runs on your computer)"]
     F["Your .apsimx and .met files"] --> S
-    W["Weather: SILO, NASA POWER<br/>Soil: APSoil, SoilGrids"] -.->|"when asked"| S
+    W["Weather: SILO, ERA5, NASA POWER<br/>Soil: APSoil, SoilGrids"] -.->|"when asked"| S
 ```
 
 ## Tools
@@ -148,7 +148,7 @@ flowchart LR
 
 | Tool | What it does |
 |---|---|
-| `set_weather` | Attaches your `.met` file, or downloads daily weather for a point: NASA POWER (from 1981) or SILO (Australia, from 1889, by grid cell or station). |
+| `set_weather` | Attaches your `.met` file, or downloads daily weather for a point: NASA POWER (from 1981), ERA5 via Open-Meteo (worldwide, from 1940, about 10-25 km) or SILO (Australia, from 1889, by grid cell or station). |
 | `find_weather_stations` | Finds SILO weather stations by name, near a station, or nearest to a point. |
 | `set_soil` | Replaces the soil with an APSoil soil (by name or nearest point) or a SoilGrids profile for a point. |
 | `find_soils` | Lists APSoil soils near a point, with plant available water capacity per crop. |
@@ -191,6 +191,7 @@ All settings are optional environment variables. Put them in the `"env"` block o
 | `APSIM_MCP_WORKDIR` | `apsim_mcp_runs` in your temp folder | Where runs and scratch files go. Use a local folder, not OneDrive, Dropbox or Google Drive. |
 | `APSIM_MCP_UPLOAD_DIR` | not set (no limit) | If set, your `.apsimx` and `.met` files are read only from this folder, and files are written only inside it. Relative paths are read from it. |
 | `SILO_EMAIL` | not set | Your email address, which SILO asks for with each weather download. No sign-up. Only sent to SILO. |
+| `OPEN_METEO_API_KEY` | not set | A paid Open-Meteo key, needed only for commercial use of ERA5 weather. Without it, ERA5 comes from Open-Meteo's free, non-commercial API. Only sent to Open-Meteo. |
 | `APSIM_MCP_RUN_TIMEOUT` | `1800` | Time limit in seconds for one run, one factorial, or one `run_points` site. `0` turns it off. |
 | `APSIM_MCP_NET_TIMEOUT` | `45` | Seconds to wait on a stalled weather or soil download. |
 | `APSIM_MCP_MAX_RUNS` | `20` | How many runs each session keeps. |
@@ -201,10 +202,10 @@ All settings are optional environment variables. Put them in the `"env"` block o
 
 - **Claude can drive APSIM badly.** It can pick the wrong node, set an unrealistic value, or misread a table. Check the edit log that comes back with each result, and open saved models in the APSIM GUI when it matters.
 - **Results are model estimates, not measurements.** Check them against local trial data before you act on them.
-- **Downloaded inputs are coarse.** NASA POWER is a grid of about 50 km and starts in 1981. SoilGrids is a 250 m global grid built from maps and models, stops at 1 m, and uses generic crop values. In Australia, prefer SILO and APSoil, and your own files where you have them.
+- **Downloaded inputs are coarse.** NASA POWER is a grid of about 50 km and starts in 1981. SoilGrids is a 250 m global grid built from maps and models, stops at 1 m, and uses generic crop values. In Australia, prefer SILO and APSoil; elsewhere ERA5 (`source="era5"`) is finer than NASA POWER. Use your own files where you have them.
 - **No adding or removing nodes.** You can edit any existing node, but not add a new report or manager. Build the structure in the APSIM GUI, then open the file.
 - **Size limits.** Up to 4 factors and 64 treatments per factorial, 60 sites per `run_points` call, 1,000 rows per `read_output` page. A session closes after 30 minutes without use, and at most 8 are open at once.
-- **Licences.** APSIM is free for non-commercial use only; commercial use needs a licence from the [APSIM Initiative](https://www.apsim.info). SILO data is CC BY 4.0, and results that use it say so.
+- **Licences.** APSIM is free for non-commercial use only; commercial use needs a licence from the [APSIM Initiative](https://www.apsim.info). SILO data is CC BY 4.0, and results that use it say so. ERA5 data is CC BY 4.0 (Copernicus); Open-Meteo's free API is for non-commercial use only, so commercial users need an Open-Meteo key (`OPEN_METEO_API_KEY`).
 
 ## Development
 
@@ -231,4 +232,5 @@ Apache-2.0. See [LICENSE](https://github.com/Briggs599/apsim-mcp/blob/main/LICEN
 - Richard Magala for [apsimNGpy](https://github.com/MAGALA-RICHARD/apsimNGpy), the Python library this server is built on.
 - [SILO](https://www.longpaddock.qld.gov.au/silo/) (Queensland Government) for Australian daily climate data, under CC BY 4.0.
 - [NASA POWER](https://power.larc.nasa.gov) for daily weather data.
+- ERA5 reanalysis, generated using Copernicus Climate Change Service information, served by [Open-Meteo](https://open-meteo.com), under CC BY 4.0.
 - [ISRIC SoilGrids](https://soilgrids.org) for global soil data.

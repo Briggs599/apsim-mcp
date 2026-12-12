@@ -23,7 +23,8 @@ For tool argument shapes, node paths, variables, units and error fixes, see
    - `inspect(session_id, node_type="Models.Manager")` for the management scripts.
    - `inspect(session_id, path=<manager path>)` for a script's parameters and current values.
    - `inspect(session_id, node_type="Models.PMF.Cultivar")` for valid cultivar names.
-4. `set_weather` if the user gave a location (`source="silo"` for Australian sites). Skip it if
+4. `set_weather` if the user gave a location (`source="silo"` for Australian sites,
+   `source="era5"` elsewhere for a finer grid and years from 1940). Skip it if
    the user's own file already has the weather they want. Change the soil only if asked (see
    Soil below). `set_initial_conditions` sets starting soil water and N from grower numbers.
 5. `list_variables(session_id, node_path)` to find real output names. Do not guess them.
