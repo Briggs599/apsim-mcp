@@ -1,6 +1,6 @@
 """Tests for plot_output: the pure chart module (plotting.py), the primitive, and the server
 tool. Charts are drawn from small synthetic DataFrames, so no engine is needed. Skipped when
-pandas or matplotlib is missing (pip install "apsim-mcp[plot]")."""
+pandas or matplotlib is missing."""
 
 from __future__ import annotations
 
@@ -164,7 +164,7 @@ def test_missing_matplotlib_gives_install_hint(monkeypatch):
     for mod in [m for m in list(sys.modules) if m == "matplotlib" or m.startswith("matplotlib.")]:
         monkeypatch.delitem(sys.modules, mod)
     monkeypatch.setitem(sys.modules, "matplotlib", None)  # makes `import matplotlib` fail
-    with pytest.raises(plotting.PlotUnavailable, match=r'apsim-mcp\[plot\]'):
+    with pytest.raises(plotting.PlotUnavailable, match=r'matplotlib'):
         plotting.render(_factorial(), "box", y="Yield", group_by="N")
 
 
@@ -269,7 +269,7 @@ def test_plot_output_missing_matplotlib_failcloses(sid, monkeypatch):
 
     monkeypatch.setattr(plotting, "render", unavailable)
     res = primitives.plot_output(sid, "box", y="Yield")
-    assert res.ok is False and "apsim-mcp[plot]" in res.error
+    assert res.ok is False and "matplotlib" in res.error
 
 
 # --- server tool ---------------------------------------------------------------
