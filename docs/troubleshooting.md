@@ -3,10 +3,10 @@
 Start with the setup check. It runs the same checks the server runs before it loads APSIM:
 
 ```bash
-uvx --from "apsim-mcp[plot] @ git+https://github.com/Briggs599/apsim-mcp" apsim-mcp-doctor
+uvx --from "apsim-mcp @ git+https://github.com/Briggs599/apsim-mcp" apsim-mcp-doctor
 ```
 
-Once apsim-mcp 0.1.0 is on PyPI, `uvx --from "apsim-mcp[plot]" apsim-mcp-doctor` does the same. From a clone, run `uv run apsim-mcp-doctor`. Each `--` row names the problem, and the check exits with code 1 when the engine is not ready. The sections below explain each row, and cover problems the check can't see.
+Once apsim-mcp 0.1.0 is on PyPI, `uvx apsim-mcp-doctor` does the same. From a clone, run `uv run apsim-mcp-doctor`. Each `--` row names the problem, and the check exits with code 1 when the engine is not ready. The sections below explain each row, and cover problems the check can't see.
 
 The server also writes a line to its log when it starts: `engine warmed in N s` if APSIM loaded, or `engine not warmed (...)` with the reason. In Claude Desktop, open Settings > Developer, or read `mcp-server-apsim-mcp.log` in Claude's logs folder (`%APPDATA%\Claude\logs` on Windows, `~/Library/Logs/Claude` on macOS).
 
@@ -37,7 +37,7 @@ Opening an example by name (`open_model(source="Wheat")`) reads APSIM's `Example
 
 The engine row loads apsimNGpy and starts .NET, the same way a run does, and shows the error if that fails.
 
-- **A Python import error**, such as a missing `clr_loader`: the install is broken. Reinstall with `uvx --refresh --from "apsim-mcp[plot] @ git+https://github.com/Briggs599/apsim-mcp" apsim-mcp-doctor`, then restart your client.
+- **A Python import error**, such as a missing `clr_loader`: the install is broken. Reinstall with `uvx --refresh --from "apsim-mcp @ git+https://github.com/Briggs599/apsim-mcp" apsim-mcp-doctor`, then restart your client.
 - **A .NET or `clr` error**: APSIM runs on .NET, and each APSIM release needs a matching .NET runtime. apsim-mcp is tested on APSIM 2026.7. The newest release, 2026.12 (build 8148), needs .NET 10 and has not been tested. Check that the APSIM GUI itself opens, install the .NET runtime your APSIM version asks for, or try APSIM 2026.7.
 
 ## The server hangs, or "only N GB free"
@@ -121,4 +121,4 @@ Downloads need internet access to `power.larc.nasa.gov` or `www.longpaddock.qld.
 
 ## `plot_output` says it needs matplotlib
 
-Charts need the `plot` extra. Install the server as `apsim-mcp[plot]`, as in the commands above, and restart your client. The Claude Code plugin and the Claude Desktop bundle don't include it yet. To get charts in Claude Code now, add the server with `claude mcp add` (see the README) instead of the plugin.
+matplotlib installs with apsim-mcp, so this means the install is incomplete or out of date. Reinstall with `uvx --refresh` (or `pip install -U apsim-mcp`) and restart your client.
