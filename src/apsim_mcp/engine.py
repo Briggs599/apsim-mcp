@@ -1261,7 +1261,7 @@ def set_soil_apsoil(model: Any, profile: dict[str, Any],
             if frac is None:
                 frac = 1.0
                 notes.append(f"Could not read the starting water of {sp}; it now starts full (DUL).")
-        plans.append({"soil": sp, "physical": phys[0], "crops": dict(zip(crop_paths, assign.values())),
+        plans.append({"soil": sp, "physical": phys[0], "crops": dict(zip(crop_paths, assign.values(), strict=False)),
                       "organic": under("organic", sp), "chemical": under("chemical", sp),
                       "water": water, "water_balance": under("water_balance", sp),
                       "layer_structure": under("layer_structure", sp), "fraction": frac})
