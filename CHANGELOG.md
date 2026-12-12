@@ -111,6 +111,12 @@ GitHub release notes.
   Longitude and DataSource on the Soil node.
 - Downloaded `.met` files go to a uniquely named file in the session's scratch folder.
 
+- matplotlib is now a core dependency, so `plot_output` works in every install, including the
+  Claude Code plugin and the Claude Desktop bundle. The `plot` extra stays as an empty alias.
+- The Claude Desktop bundle lists all 21 tools, asks for an optional SILO email, and names the
+  Queensland Government privacy policy for SILO.
+- `.env.example` is rewritten in plain language and lists every setting the server reads.
+
 ### Fixed
 
 - Overlapping tool calls are safe. fastmcp 4 runs tools in worker threads, so every tool that

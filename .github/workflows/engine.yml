@@ -57,9 +57,12 @@ jobs:
 
       # APSIM loads the system SQLite by its unversioned name (libsqlite3.so), which
       # only the -dev package provides.
+      # The runner's extra apt sources (e.g. packages.microsoft.com) sometimes return 403,
+      # which fails `apt-get update`. Drop them first: Ubuntu's own archive has the package.
       - name: Install SQLite
         run: |
-          sudo apt-get update -q
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          for attempt in 1 2 3; do sudo apt-get update -q && break; sleep 10; done
           sudo apt-get install -yq --no-install-recommends libsqlite3-dev
 
       - name: Cache the APSIM installer

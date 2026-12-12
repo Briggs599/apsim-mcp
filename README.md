@@ -52,10 +52,10 @@ More worked examples, with the tool calls each one makes: [docs/recipes.md](http
 Run this in a terminal (Command Prompt or PowerShell on Windows):
 
 ```bash
-uvx --from "apsim-mcp[plot] @ git+https://github.com/Briggs599/apsim-mcp" apsim-mcp-doctor
+uvx --from "apsim-mcp @ git+https://github.com/Briggs599/apsim-mcp" apsim-mcp-doctor
 ```
 
-Once 0.1.0 is on PyPI, the shorter form is `uvx --from "apsim-mcp[plot]" apsim-mcp-doctor`. The `[plot]` part adds matplotlib for charts; leave it out if you don't want them. The first run downloads the packages, so it takes a minute or two. You should see:
+Once 0.1.0 is on PyPI, the shorter form is `uvx apsim-mcp-doctor`. The first run downloads the packages, so it takes a minute or two. You should see:
 
 ```text
 apsim-mcp setup check
@@ -84,7 +84,7 @@ A row marked `--` says what to fix. [docs/troubleshooting.md](https://github.com
      "mcpServers": {
        "apsim-mcp": {
          "command": "C:\\Users\\you\\.local\\bin\\uvx.exe",
-         "args": ["--from", "apsim-mcp[plot] @ git+https://github.com/Briggs599/apsim-mcp", "apsim-mcp"],
+         "args": ["--from", "apsim-mcp @ git+https://github.com/Briggs599/apsim-mcp", "apsim-mcp"],
          "env": { "SILO_EMAIL": "you@example.com" }
        }
      }
@@ -104,10 +104,10 @@ A row marked `--` says what to fix. [docs/troubleshooting.md](https://github.com
 The plugin starts the server with `uv run`, so `uv` must be on your PATH. It doesn't install the `plot` extra yet, so for charts add the server this way instead:
 
 ```bash
-claude mcp add --env SILO_EMAIL=you@example.com --transport stdio apsim-mcp -- uvx --from "apsim-mcp[plot] @ git+https://github.com/Briggs599/apsim-mcp" apsim-mcp
+claude mcp add --env SILO_EMAIL=you@example.com --transport stdio apsim-mcp -- uvx --from "apsim-mcp @ git+https://github.com/Briggs599/apsim-mcp" apsim-mcp
 ```
 
-**Other MCP clients.** The server talks MCP over stdio. Set the command to `uvx --from "apsim-mcp[plot] @ git+https://github.com/Briggs599/apsim-mcp" apsim-mcp`. It is listed in the [MCP Registry](https://registry.modelcontextprotocol.io) as `io.github.Briggs599/apsim-mcp` once 0.1.0 is released. Only Claude Code and Claude Desktop have been tested.
+**Other MCP clients.** The server talks MCP over stdio. Set the command to `uvx --from "apsim-mcp @ git+https://github.com/Briggs599/apsim-mcp" apsim-mcp`. It is listed in the [MCP Registry](https://registry.modelcontextprotocol.io) as `io.github.Briggs599/apsim-mcp` once 0.1.0 is released. Only Claude Code and Claude Desktop have been tested.
 
 `SILO_EMAIL` is only needed for SILO weather. See [Settings](#settings).
 
