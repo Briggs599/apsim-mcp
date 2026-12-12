@@ -65,6 +65,12 @@ GitHub release notes.
   `set_soil(source="apsoil")` replaces the model's soil by name or nearest point. It checks the
   soil the way APSIM does before writing anything, and refuses a soil that lacks values for a
   crop the model grows.
+- A Claude Code skill, `apsim-modelling`, shipped with the plugin: the usual workflow, the
+  checks that stop wrong answers (clock vs weather, report events, units, sowing rules,
+  factorials), how to report results, and worked examples.
+- Five MCP prompts: `nitrogen_rate_trial`, `sowing_date_comparison`, `yield_at_locations`,
+  `explain_model` and `soil_water_balance`. Each one lists the tools to call in order and the
+  checks to make.
 
 ### Changed
 
