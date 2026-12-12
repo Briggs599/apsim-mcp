@@ -10,7 +10,7 @@ Detail behind [SKILL.md](SKILL.md). Read the section you need.
 | `open_model` | `source`, `source_type` (`example` or `path`) | `session_id`, node paths, reports, plants | A path must be a `.apsimx` inside `APSIM_MCP_UPLOAD_DIR` if that is set. |
 | `inspect` | `path` or `node_type` | tree, one node's parameters, or names of a type | An empty result means a wrong path, not an empty node. |
 | `edit` | `node_path`, `changes`, `replace` | old and new values | Not checked until the run. `replace=True` resets an array instead of appending. |
-| `set_weather` | `mode`, `lat`, `lon`, `start`, `end`, `met_path`, `source`, `station` | source and years | Point mode: both years or neither (then the Clock's years). NASA POWER from 1981; `source="silo"` for Australia. Met mode leaves the clock alone. |
+| `set_weather` | `mode`, `lat`, `lon`, `start`, `end`, `met_path`, `source`, `station` | source and years | Point mode: both years or neither (then the Clock's years). NASA POWER from 1981; `source="silo"` for Australia; `source="daymet"` for North America (from 1980). Met mode leaves the clock alone. |
 | `find_weather_stations` | `query` or `lat`, `lon` | SILO stations | Australia only. Pass an `id` to `set_weather(station=...)`. |
 | `set_soil` | `lat`, `lon`, `source`, `soil_name`, `fraction_full` | source used | `isric`: SoilGrids, 6 layers to 1 m. `apsoil`: a measured Australian soil. |
 | `find_soils` | `lat`, `lon`, `radius_km` | nearest APSoil soils | Names to pass to `set_soil(source="apsoil")`, with PAWC per crop. |
@@ -130,6 +130,10 @@ node) or a report that did not fire daily.
 - **SILO** (Australia, `set_weather(source="silo")` or `station=<id>`): daily from 1889 on a
   0.05° grid and at Bureau of Meteorology stations. Usually better than NASA POWER for
   Australian sites. Needs `SILO_EMAIL` on the server. Results carry SILO's CC BY 4.0 credit.
+- **Daymet** (United States, Canada, Mexico, Hawaii, Puerto Rico; `set_weather(source="daymet")`,
+  `run_points(weather_source="daymet")`): daily from 1980 on a 1 km grid, from NASA ORNL DAAC.
+  No key. With no years, the last 30 full years. Leap years have no 31 December in Daymet;
+  it is filled from 30 December. Results carry the Daymet citation.
 - **SoilGrids/ISRIC** (`set_soil`): global 250 m soil property maps, converted to an APSIM
   profile with pedotransfer functions. Six layers to 1 m. No data over towns and water.
 - **APSoil** (Australia, `find_soils`, `set_soil(source="apsoil")`): characterised soils with

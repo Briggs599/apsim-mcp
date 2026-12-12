@@ -118,7 +118,7 @@ Claude turns your request into tool calls. apsim-mcp runs each call against APSI
 - Each model you open is a session with its own scratch copy, so your file is not changed unless you save over it. The session logs every edit, and every result says which edits it came from.
 - `run_model` returns only the names and sizes of the result tables. Claude then reads what it needs, starting with summary statistics, so large outputs don't flood the chat.
 - Each run is kept (the last 20 per session), so Claude can go back to an earlier run or compare two.
-- Weather comes from your `.met` file, NASA POWER (worldwide) or SILO (Australia). Soil comes from the model, APSoil (mostly Australia) or ISRIC SoilGrids (worldwide).
+- Weather comes from your `.met` file, NASA POWER (worldwide), SILO (Australia) or Daymet (United States, Canada, Mexico). Soil comes from the model, APSoil (mostly Australia) or ISRIC SoilGrids (worldwide).
 
 ```mermaid
 flowchart LR
@@ -126,7 +126,7 @@ flowchart LR
     C <-->|"tool calls"| S["apsim-mcp<br/>21 tools, sessions, run history"]
     S <--> E["apsimNGpy + APSIM Next Gen<br/>(runs on your computer)"]
     F["Your .apsimx and .met files"] --> S
-    W["Weather: SILO, NASA POWER<br/>Soil: APSoil, SoilGrids"] -.->|"when asked"| S
+    W["Weather: SILO, Daymet, NASA POWER<br/>Soil: APSoil, SoilGrids"] -.->|"when asked"| S
 ```
 
 ## Tools
@@ -148,7 +148,7 @@ flowchart LR
 
 | Tool | What it does |
 |---|---|
-| `set_weather` | Attaches your `.met` file, or downloads daily weather for a point: NASA POWER (from 1981) or SILO (Australia, from 1889, by grid cell or station). |
+| `set_weather` | Attaches your `.met` file, or downloads daily weather for a point: NASA POWER (from 1981), SILO (Australia, from 1889, by grid cell or station) or Daymet (United States, Canada, Mexico, Hawaii and Puerto Rico, from 1980, 1 km grid). |
 | `find_weather_stations` | Finds SILO weather stations by name, near a station, or nearest to a point. |
 | `set_soil` | Replaces the soil with an APSoil soil (by name or nearest point) or a SoilGrids profile for a point. |
 | `find_soils` | Lists APSoil soils near a point, with plant available water capacity per crop. |
@@ -201,10 +201,10 @@ All settings are optional environment variables. Put them in the `"env"` block o
 
 - **Claude can drive APSIM badly.** It can pick the wrong node, set an unrealistic value, or misread a table. Check the edit log that comes back with each result, and open saved models in the APSIM GUI when it matters.
 - **Results are model estimates, not measurements.** Check them against local trial data before you act on them.
-- **Downloaded inputs are coarse.** NASA POWER is a grid of about 50 km and starts in 1981. SoilGrids is a 250 m global grid built from maps and models, stops at 1 m, and uses generic crop values. In Australia, prefer SILO and APSoil, and your own files where you have them.
+- **Downloaded inputs are coarse.** NASA POWER is a grid of about 50 km and starts in 1981. SoilGrids is a 250 m global grid built from maps and models, stops at 1 m, and uses generic crop values. In Australia, prefer SILO and APSoil, and in North America Daymet; use your own files where you have them.
 - **No adding or removing nodes.** You can edit any existing node, but not add a new report or manager. Build the structure in the APSIM GUI, then open the file.
 - **Size limits.** Up to 4 factors and 64 treatments per factorial, 60 sites per `run_points` call, 1,000 rows per `read_output` page. A session closes after 30 minutes without use, and at most 8 are open at once.
-- **Licences.** APSIM is free for non-commercial use only; commercial use needs a licence from the [APSIM Initiative](https://www.apsim.info). SILO data is CC BY 4.0, and results that use it say so.
+- **Licences.** APSIM is free for non-commercial use only; commercial use needs a licence from the [APSIM Initiative](https://www.apsim.info). SILO data is CC BY 4.0, and results that use it say so. Daymet is free to use with a citation, which results that use it carry.
 
 ## Development
 
@@ -231,4 +231,5 @@ Apache-2.0. See [LICENSE](https://github.com/Briggs599/apsim-mcp/blob/main/LICEN
 - Richard Magala for [apsimNGpy](https://github.com/MAGALA-RICHARD/apsimNGpy), the Python library this server is built on.
 - [SILO](https://www.longpaddock.qld.gov.au/silo/) (Queensland Government) for Australian daily climate data, under CC BY 4.0.
 - [NASA POWER](https://power.larc.nasa.gov) for daily weather data.
+- [Daymet](https://daymet.ornl.gov) (NASA ORNL DAAC) for North American daily weather: Thornton et al. 2022, Daymet V4 R1, https://doi.org/10.3334/ORNLDAAC/2129.
 - [ISRIC SoilGrids](https://soilgrids.org) for global soil data.

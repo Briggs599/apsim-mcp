@@ -111,7 +111,12 @@ A session closes after 30 minutes without a call, and only 8 can be open at once
 - SILO covers Australia only. For other sites use NASA POWER or your own `.met` file.
 - `find_weather_stations` searches at most 10 characters of a name. If a name finds nothing, try a shorter one, or search by `lat` and `lon`.
 
-Downloads need internet access to `power.larc.nasa.gov` or `www.longpaddock.qld.gov.au`. A proxy or firewall that blocks them makes the download fail after `APSIM_MCP_NET_TIMEOUT` seconds.
+**Daymet**
+
+- Daymet covers the United States, Canada, Mexico, Hawaii and Puerto Rico from 1980. A point outside that, or over water, is refused; use NASA POWER or your own `.met` file.
+- Daymet publishes a year some months after it ends. With no years asked for, the download steps back a year if last year is not out yet. With an end year asked for, pick an earlier one.
+
+Downloads need internet access to `power.larc.nasa.gov`, `www.longpaddock.qld.gov.au` or `daymet.ornl.gov`. A proxy or firewall that blocks them makes the download fail after `APSIM_MCP_NET_TIMEOUT` seconds.
 
 ## Soil download fails
 
