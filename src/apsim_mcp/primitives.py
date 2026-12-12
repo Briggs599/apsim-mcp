@@ -27,11 +27,12 @@ import re
 from collections.abc import Callable
 from typing import Any, Optional, TypeVar
 
-from . import engine, frames, history, summary
+from . import engine, frames, history, initial, summary
 from .errors import format_error, is_timeout
 from .models import (
     EditResult,
     ExampleList,
+    InitialConditionsResult,
     ModelSummary,
     NodeInfo,
     NodeList,
@@ -42,8 +43,6 @@ from .models import (
     VariableList,
 )
 from .session import REGISTRY
-from . import initial
-from .models import InitialConditionsResult
 
 _ROW_CAP = 1000   # hard server-side ceiling on rows returned in one read_output page
 _MAX_POINTS = 60  # cap on run_points batch size (each point = a weather+soil fetch + a run)
@@ -1658,7 +1657,7 @@ def set_initial_conditions(
     except Exception as e:
         return InitialConditionsResult(
             ok=False, session_id=session_id,
-            error=f"could not find the soil nodes ({type(e).__name__}: {e})"[:300])
+            error=f"could not find the soil nodes: {format_error(e, limit=800)}")
     if not records:
         return InitialConditionsResult(
             ok=False, session_id=session_id,
@@ -1670,10 +1669,10 @@ def set_initial_conditions(
         try:
             plans.append(_plan_soil(sess.model, rec, req))
         except Exception as e:
-            reason = str(e) if isinstance(e, ValueError) else f"{type(e).__name__}: {e}"
+            reason = str(e) if isinstance(e, ValueError) else format_error(e, limit=800)
             return InitialConditionsResult(
                 ok=False, session_id=session_id,
-                error=reason[:400], notes=["Nothing was changed."])
+                error=reason, notes=["Nothing was changed."])
 
     written: list[tuple[str, list[float], list[float]]] = []
     for plan in plans:
@@ -1693,8 +1692,8 @@ def set_initial_conditions(
                              "Reopen the model to be safe."]
                 return InitialConditionsResult(
                     ok=False, session_id=session_id,
-                    error=f"APSIM rejected InitialValues on {path} "
-                          f"({type(e).__name__}: {e})"[:400],
+                    error=f"APSIM rejected InitialValues on {path}: "
+                          f"{format_error(e, limit=800)}",
                     notes=notes)
             written.append((path, old, new))
 

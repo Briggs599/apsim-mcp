@@ -27,7 +27,8 @@ thickness-weighted mix.
 from __future__ import annotations
 
 import math
-from typing import Any, Optional, Sequence
+from collections.abc import Sequence
+from typing import Any, Optional
 
 _TOL = 1e-6
 
@@ -90,13 +91,13 @@ def map_concentration(values: Sequence[float], from_thickness: Sequence[float],
     dst = list(to_thickness)
     if len(vals) != len(src):
         raise ValueError("values and thickness have different lengths")
-    if len(src) == len(dst) and all(abs(a - b) < _TOL for a, b in zip(src, dst)):
+    if len(src) == len(dst) and all(abs(a - b) < _TOL for a, b in zip(src, dst, strict=False)):
         return vals
     src_bounds = layer_bounds(src)
     out = []
     for top, bottom in layer_bounds(dst):
         total, covered = 0.0, 0.0
-        for (s_top, s_bottom), v in zip(src_bounds, vals):
+        for (s_top, s_bottom), v in zip(src_bounds, vals, strict=False):
             overlap = max(0.0, min(bottom, s_bottom) - max(top, s_top))
             total += overlap * v
             covered += overlap
@@ -110,13 +111,13 @@ def map_concentration(values: Sequence[float], from_thickness: Sequence[float],
 def ppm_to_kg_ha(ppm: Sequence[float], thickness: Sequence[float],
                  bd: Sequence[float]) -> list[float]:
     """APSIM's ppm2kgha: kg/ha = ppm * BD * thickness_mm / 100."""
-    return [p * b * t / 100.0 for p, b, t in zip(ppm, bd, thickness)]
+    return [p * b * t / 100.0 for p, b, t in zip(ppm, bd, thickness, strict=False)]
 
 
 def kg_ha_to_ppm(kg_ha: Sequence[float], thickness: Sequence[float],
                  bd: Sequence[float]) -> list[float]:
     """APSIM's kgha2ppm: ppm = kg/ha * 100 / (BD * thickness_mm)."""
-    return [k * 100.0 / (b * t) for k, b, t in zip(kg_ha, bd, thickness)]
+    return [k * 100.0 / (b * t) for k, b, t in zip(kg_ha, bd, thickness, strict=False)]
 
 
 def parse_units(raw: Any) -> str:
@@ -210,7 +211,7 @@ def pawc_mm(thickness: Sequence[float], ll15: Sequence[float], dul: Sequence[flo
     """Plant available water capacity (mm) from the surface to ``depth_mm`` (None = whole
     profile)."""
     frac = fraction_in_depth(thickness, depth_mm)
-    return sum(f * t * max(0.0, d - lo) for f, t, lo, d in zip(frac, thickness, ll15, dul))
+    return sum(f * t * max(0.0, d - lo) for f, t, lo, d in zip(frac, thickness, ll15, dul, strict=False))
 
 
 def water_layers(
@@ -237,7 +238,7 @@ def water_layers(
     old = list(current) if current is not None and len(current) == n else list(ll15)
     frac_in = fraction_in_depth(thickness, depth_mm)
     cap_layer = [f * t * max(0.0, d - lo)
-                 for f, t, lo, d in zip(frac_in, thickness, ll15, dul)]
+                 for f, t, lo, d in zip(frac_in, thickness, ll15, dul, strict=False)]
     cap = sum(cap_layer)
     where = "the whole profile" if depth_mm is None else f"the top {depth_mm / 10:g} cm"
 
@@ -285,14 +286,15 @@ def water_report(thickness: Sequence[float], ll15: Sequence[float], dul: Sequenc
     layers = []
     for (top, bottom), t, lo, d, v, o in zip(
             layer_bounds(thickness), thickness, ll15, dul, values,
-            old if old is not None and len(old) == len(values) else [None] * len(values)):
+            old if old is not None and len(old) == len(values) else [None] * len(values),
+            strict=False):
         row = {"depth": depth_label(top, bottom), "thickness_mm": round(t, 3),
                "sw_mm_per_mm": round(v, 4), "paw_mm": round((v - lo) * t, 2),
                "pawc_mm": round(max(0.0, d - lo) * t, 2)}
         if o is not None:
             row["was_sw_mm_per_mm"] = round(o, 4)
         layers.append(row)
-    paw = sum((v - lo) * t for v, lo, t in zip(values, ll15, thickness))
+    paw = sum((v - lo) * t for v, lo, t in zip(values, ll15, thickness, strict=False))
     cap = pawc_mm(thickness, ll15, dul)
     return {"layers": layers, "total_paw_mm": round(paw, 1), "profile_pawc_mm": round(cap, 1),
             "fraction_full": round(paw / cap, 3) if cap > 0 else None}
@@ -321,11 +323,11 @@ def nitrogen_layers(
     old_vals = list(current) if current is not None and len(current) == n else [0.0] * n
     old_kg = old_vals if units == "kgha" else ppm_to_kg_ha(old_vals, thickness, bd)
     frac_in = fraction_in_depth(thickness, depth_mm)
-    depth_total = sum(f * t for f, t in zip(frac_in, thickness))
+    depth_total = sum(f * t for f, t in zip(frac_in, thickness, strict=False))
     if depth_total <= 0:
         raise ValueError("no soil layers within depth_cm")
     kg = [total_kg_ha * f * t / depth_total + (1.0 - f) * o
-          for f, t, o in zip(frac_in, thickness, old_kg)]
+          for f, t, o in zip(frac_in, thickness, old_kg, strict=False)]
     values = kg if units == "kgha" else kg_ha_to_ppm(kg, thickness, bd)
     return {"values": values, "kg_ha": kg}
 
@@ -340,7 +342,7 @@ def nitrogen_report(thickness: Sequence[float], bd: Sequence[float], units: str,
     if old is not None and len(old) == len(values):
         old_kg = list(old) if units == "kgha" else ppm_to_kg_ha(old, thickness, bd)
     layers = []
-    for i, ((top, bottom), t) in enumerate(zip(layer_bounds(thickness), thickness)):
+    for i, ((top, bottom), t) in enumerate(zip(layer_bounds(thickness), thickness, strict=False)):
         row = {"depth": depth_label(top, bottom), "thickness_mm": round(t, 3),
                "kg_ha": round(kg[i], 2), "ppm": round(ppm[i], 3)}
         if old_kg is not None:
@@ -364,7 +366,8 @@ def group_soil_nodes(soils: Sequence[str], physicals: Sequence[str], waters: Seq
     Solutes are matched by name (NO3, NH4), ignoring case."""
     out = []
     for soil in soils:
-        def child(paths: Sequence[str], name: Optional[str] = None) -> Optional[str]:
+        def child(paths: Sequence[str], name: Optional[str] = None,
+                  soil: str = soil) -> Optional[str]:
             for p in paths:
                 if _parent(p) != soil:
                     continue
