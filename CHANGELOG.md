@@ -67,6 +67,10 @@ GitHub release notes.
   `ok=false` is flagged as an MCP error (`isError: true`); the body is the same.
 - `read_output` no longer takes `to_file`, so it is read-only. Use `export_output`.
 - `select`, `group_by` and `events` take a list or one plain string, e.g. `select="Yield"`.
+- The engine label in provenance reads `APSIM Next Gen 2026.7.8065.0 via apsimNGpy` and is
+  worked out once per bin folder, not with a new `Models --version` process on every call.
+- `apsim-mcp-doctor` and the startup warm-up now start .NET, so "Engine ready" means a run can
+  really start. The engine row alone decides it and shows the APSIM version.
 
 ### Fixed
 
@@ -97,5 +101,19 @@ GitHub release notes.
   `# comment` or `export ` are read correctly.
 - Session ids are random (`sess_` plus 12 hex characters), so an old id from before a restart
   cannot point at a different model.
+- Every run has a time limit: single runs, factorials and each `run_points` site.
+  `APSIM_MCP_RUN_TIMEOUT` sets it in seconds (default 1800, `0` for none; `600.0` works). First
+  reported in the Mage4564/apsim-mcp fork (their B6).
+- Engine errors keep the root cause. The innermost .NET exception comes first, stack-frame lines
+  are dropped, and up to about 1500 characters are kept. First reported in the
+  Mage4564/apsim-mcp fork (their B6).
+- `list_models` with no engine returns `ok=false` and the reason, not "0 model(s)".
+- Readiness checks report the real import error (for example a missing `clr_loader`) instead
+  of "apsimNGpy not installed", and flag an `APSIM_BIN_PATH` that is not a folder.
+- A partly applied `edit` names the property that failed, keeps the ones that worked in the edit
+  log, and lists the ones not tried.
+- On Windows without APSIM, the first tool call no longer waits minutes while apsimNGpy searches
+  every drive for an install. The server passes apsimNGpy the folder it found, or reports that
+  APSIM is not installed.
 
 [0.1.0]: https://github.com/Briggs599/apsim-mcp/releases/tag/v0.1.0

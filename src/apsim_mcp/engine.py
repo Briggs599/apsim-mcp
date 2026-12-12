@@ -238,13 +238,87 @@ def _pin_scratch_dirs() -> None:
             os.environ[var] = wd
 
 
-def check_engine_ready() -> Optional[str]:
+_NOT_FOUND = (
+    "APSIM Next Gen is not installed or could not be found on this device. Install "
+    "it (free non-commercial: https://registration.apsim.info); a standard install "
+    "is auto-detected on Windows, macOS and Linux, or set APSIM_BIN_PATH to its bin "
+    "directory."
+)
+# Environment variables apsimNGpy reads for the APSIM bin folder when it is first imported.
+_APSIMNGPY_ENV = ("APSIM_BIN_PATH", "APSIM_PATH", "APSIM", "Models")
+
+
+def _is_windows() -> bool:
+    import platform
+
+    return platform.system() == "Windows"
+
+
+def _apsimngpy_config_bin() -> Optional[str]:
+    """The APSIM_LOCATION in apsimNGpy's own config file, read without importing apsimNGpy.
+    None if it is not set or not a folder."""
+    import configparser
+    import os
+
+    cfg = os.path.join(os.path.expanduser("~"), ".APSIMNGpy_meta_data", "apsimNGpy_config.ini")
+    parser = configparser.ConfigParser()
+    try:
+        parser.read(cfg)
+        loc = parser.get("Paths", "APSIM_LOCATION", fallback="")
+    except Exception:
+        return None
+    return loc if loc and os.path.isdir(loc) else None
+
+
+def _prepare_apsimngpy_import() -> Optional[str]:
+    """Run before anything imports apsimNGpy. Its first import looks for APSIM: in its
+    config file, then the environment, and on Windows it then walks every drive, which
+    takes minutes when APSIM is not installed. If we found the bin folder, hand it over in
+    APSIM_PATH (only apsimNGpy reads it). If nothing would be found on Windows, return the
+    not-found reason so the caller skips the import. None when importing is safe."""
+    import os
+    import sys
+
+    if "apsimNGpy.config" in sys.modules:
+        return None  # already imported: its lookup has run
+    if any(os.path.isdir(os.environ.get(k) or "") for k in _APSIMNGPY_ENV):
+        return None
+    found = find_apsim_bin()
+    if found and os.path.isdir(found):
+        os.environ["APSIM_PATH"] = found
+        return None
+    if _is_windows() and _apsimngpy_config_bin() is None:
+        return _NOT_FOUND
+    return None
+
+
+def _apsimngpy_installed() -> bool:
+    """True if apsimNGpy can be imported, without importing it (its import searches for
+    APSIM)."""
+    import importlib.util
+    import sys
+
+    if "apsimNGpy" in sys.modules:
+        return True
+    try:
+        return importlib.util.find_spec("apsimNGpy") is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def check_engine_ready(load_clr: bool = False) -> Optional[str]:
     """None if a real run can proceed on THIS device; otherwise a clear, cross-platform
     reason plus the fix. Two things are needed: the apsimNGpy Python binding (the ``engine``
     extra) and the APSIM Next Gen binaries. Called from ``ensure_engine`` so a run
     fail-closes with an actionable message instead of a raw ImportError/FileNotFoundError.
     Refuses up front when disk is critically low, since that HANGS the CLR import rather than
-    raising (no try/except can unstick a wedged native import)."""
+    raising (no try/except can unstick a wedged native import).
+
+    ``import apsimNGpy`` alone does not start .NET. With ``load_clr=True`` this also points
+    apsimNGpy at the bin folder and imports ``apsimNGpy.core.apsim``, which does start it,
+    so a missing or broken .NET runtime shows up here (doctor uses this)."""
+    import os
+
     try:
         workdir()
     except Exception as e:  # e.g. APSIM_MCP_WORKDIR on a drive this machine lacks
@@ -262,41 +336,121 @@ def check_engine_ready() -> Optional[str]:
             "you have already pinned all scratch off the full drive, lower the bar with "
             "APSIM_MCP_MIN_FREE_GB."
         )
-    try:
-        import apsimNGpy  # noqa: F401
-    except Exception:
+    if not _apsimngpy_installed():
         return (
             "the APSIM engine binding (apsimNGpy) is not installed. Add the engine extra - "
             'pip install -e ".[serve,engine]", or set the plugin .mcp.json extra to '
             "--extra serve --extra engine - then restart."
         )
-    if find_apsim_bin() is None:
-        # Our globs missed it; let apsimNGpy's own config have the final say before we
-        # declare APSIM absent (avoids a false negative when it is on PATH / configured).
-        try:
-            from apsimNGpy.config import get_apsim_bin_path
-
-            if get_apsim_bin_path():
-                return None
-        except Exception:
-            pass
+    env_bin = os.environ.get("APSIM_BIN_PATH")
+    if env_bin and not os.path.isdir(env_bin):
         return (
-            "APSIM Next Gen is not installed or could not be found on this device. Install "
-            "it (free non-commercial: https://registration.apsim.info); a standard install "
-            "is auto-detected on Windows, macOS and Linux, or set APSIM_BIN_PATH to its bin "
-            "directory."
+            f"APSIM_BIN_PATH is set to '{env_bin}', which is not a folder on this device. "
+            "Point it at the APSIM bin folder (the one that holds Models.dll), or unset it "
+            "to auto-detect a standard install."
+        )
+    skip = _prepare_apsimngpy_import()
+    if skip:
+        return skip
+    try:
+        import apsimNGpy  # noqa: F401
+    except ModuleNotFoundError as e:
+        if (e.name or "").split(".")[0] == "apsimNGpy":
+            return (
+                "the APSIM engine binding (apsimNGpy) is not installed. Add the engine extra - "
+                'pip install -e ".[serve,engine]", or set the plugin .mcp.json extra to '
+                "--extra serve --extra engine - then restart."
+            )
+        return _import_failed(e)
+    except Exception as e:
+        return _import_failed(e)
+
+    if find_apsim_bin() is None and _apsimngpy_bin() is None:
+        return _NOT_FOUND
+    if load_clr:
+        # apsimNGpy fixes its scratch folder to the current directory when it loads, so
+        # load from the workdir (as ensure_engine does), then step back.
+        cwd = os.getcwd()
+        try:
+            os.chdir(workdir())
+            return _point_apsimngpy_at_bin() or _load_clr()
+        finally:
+            os.chdir(cwd)
+    return None
+
+
+def _import_failed(e: BaseException) -> str:
+    """Reason text when apsimNGpy is installed but its import raised."""
+    from .errors import format_error
+
+    return (
+        f"apsimNGpy is installed but failed to import: {format_error(e, limit=600)}. "
+        "Reinstall the engine extra (pip install -e \".[serve,engine]\") in the Python "
+        "environment the server runs in, then restart."
+    )
+
+
+def _apsimngpy_bin() -> Optional[str]:
+    """The bin folder apsimNGpy's own config knows about, if it exists. Lets a user who
+    configured apsimNGpy directly (set_apsim_bin_path) run without APSIM_BIN_PATH."""
+    import os
+
+    if _prepare_apsimngpy_import():
+        return None
+    try:
+        from apsimNGpy.config import get_apsim_bin_path
+
+        p = get_apsim_bin_path()
+    except Exception:
+        return None
+    return str(p) if p and os.path.isdir(str(p)) else None
+
+
+def _point_apsimngpy_at_bin() -> Optional[str]:
+    """Tell apsimNGpy which bin folder to use (ours wins when we found one; otherwise
+    apsimNGpy keeps its own setting). None on success, else a reason."""
+    bin_path = find_apsim_bin()
+    if not bin_path:
+        return None
+    try:
+        from apsimNGpy.config import set_apsim_bin_path
+
+        set_apsim_bin_path(bin_path)
+    except Exception as e:
+        from .errors import format_error
+
+        return (
+            f"apsimNGpy rejected the APSIM bin folder '{bin_path}': {format_error(e, limit=600)}. "
+            "It must hold Models.dll and the Models executable; fix APSIM_BIN_PATH or "
+            "reinstall APSIM."
+        )
+    return None
+
+
+def _load_clr() -> Optional[str]:
+    """Import the part of apsimNGpy that starts .NET and loads APSIM's Models.dll. None on
+    success (later calls are free: Python caches the module), else a reason."""
+    try:
+        import apsimNGpy.core.apsim  # noqa: F401
+    except Exception as e:
+        from .errors import format_error
+
+        return (
+            f"APSIM's .NET runtime could not start: {format_error(e, limit=800)}. Check that "
+            "the .NET runtime APSIM needs is installed (on Linux and macOS it is a separate "
+            "install) and that the bin folder is a complete APSIM Next Gen install."
         )
     return None
 
 
 def ensure_engine() -> None:
-    """Configure the engine before apsimNGpy is imported. Fail-closed early with an
-    actionable message if the engine isn't set up OR disk is critically low
-    (``check_engine_ready``); pin .NET/temp scratch off a possibly-full system drive
-    (``_pin_scratch_dirs``); chdir to the workdir so apsimNGpy's SCRATCH (`<cwd>/.scratch`,
-    resolved at import) lands there and not in the repo/cloud; point apsimNGpy at the APSIM
-    bin (auto-detected if not set); and bound network reads so a stalled climate/soil fetch
-    can't freeze a call forever."""
+    """Configure the engine and start it. Fail-closed early with an actionable message if
+    the engine isn't set up OR disk is critically low (``check_engine_ready``); pin
+    .NET/temp scratch off a possibly-full system drive (``_pin_scratch_dirs``); chdir to the
+    workdir so apsimNGpy's SCRATCH (`<cwd>/.scratch`, resolved at import) lands there and
+    not in the repo/cloud; point apsimNGpy at the APSIM bin (auto-detected if not set);
+    start .NET; and bound network reads so a stalled climate/soil fetch can't freeze a call
+    forever."""
     import os
     import socket
 
@@ -318,18 +472,69 @@ def ensure_engine() -> None:
         socket.setdefaulttimeout(45.0)
 
     os.chdir(workdir())
-    bin_path = find_apsim_bin()
-    if bin_path:
-        from apsimNGpy.config import set_apsim_bin_path
+    reason = _point_apsimngpy_at_bin() or _load_clr()
+    if reason:
+        raise RuntimeError(reason)
 
-        set_apsim_bin_path(bin_path)
+
+_DEFAULT_RUN_TIMEOUT = 1800.0
+
+
+def run_timeout() -> Optional[float]:
+    """Seconds one APSIM run may take before it is stopped: a single run, a factorial, or
+    one run_points site. Set APSIM_MCP_RUN_TIMEOUT to change it ("600" and "600.0" both
+    work); 0 or a negative number turns the limit off. Unset or unreadable values give the
+    default of 1800 s (30 minutes)."""
+    import math
+    import os
+
+    raw = (os.environ.get("APSIM_MCP_RUN_TIMEOUT") or "").strip()
+    if not raw:
+        return _DEFAULT_RUN_TIMEOUT
+    try:
+        val = float(raw)
+    except ValueError:
+        return _DEFAULT_RUN_TIMEOUT
+    if math.isnan(val):
+        return _DEFAULT_RUN_TIMEOUT
+    if val <= 0 or math.isinf(val):
+        return None
+    return val
+
+
+_VERSION_CACHE: dict[str, str] = {}
+
+
+def engine_version() -> Optional[str]:
+    """The APSIM release number, e.g. '2026.7.8065.0', or None if it can't be read.
+
+    apsimNGpy gets it by running ``Models --version`` (a new .NET process), so the answer
+    is cached per bin folder for the life of the server. Failures are not cached."""
+    bin_path = find_apsim_bin() or ""
+    if bin_path in _VERSION_CACHE:
+        return _VERSION_CACHE[bin_path]
+    if _prepare_apsimngpy_import():
+        return None
+    try:
+        from apsimNGpy.config import apsim_version
+
+        raw = apsim_version(bin_path=bin_path) if bin_path else apsim_version()
+    except Exception:
+        return None
+    ver = str(raw or "").strip()
+    if ver.upper().startswith("APSIM"):
+        ver = ver[len("APSIM"):].strip()
+    if not ver:
+        return None
+    _VERSION_CACHE[bin_path] = ver
+    return ver
 
 
 @_engine_locked
 def run_model(model: Any) -> Any:
     """Run the model and return the results DataFrame (apsimNGpy: run() then the
-    .results property, per-year harvest rows)."""
-    model.run(verbose=False)
+    .results property, per-year harvest rows). Stopped after ``run_timeout()`` seconds."""
+    model.run(verbose=False, timeout=run_timeout())
     return model.results
 
 
@@ -377,6 +582,8 @@ def examples_dir() -> Optional[str]:
     found = examples_beside_bin(find_apsim_bin())
     if found:
         return found
+    if _prepare_apsimngpy_import():
+        return None
     try:
         from apsimNGpy.core.base_data import EXAMPLES_DATA
 
@@ -661,9 +868,7 @@ def run_factorial(
     becomes a crossed factor. Uses ``core.experiment.ExperimentManager`` (the 2026.7
     replacement for the deprecated ApsimModel.create_experiment). Raises on failure so the
     caller fail-closes. Results carry one column per factor (named by 'name'), read back
-    with results_frame like any other run. Honours APSIM_MCP_RUN_TIMEOUT (seconds)."""
-    import os
-
+    with results_frame like any other run. Stopped after ``run_timeout()`` seconds."""
     ensure_engine()
     from apsimNGpy.core.experiment import ExperimentManager
 
@@ -671,8 +876,7 @@ def run_factorial(
     em.init_experiment(permutation=permutation)
     for fs in factor_specs:
         em.add_factor(specification=fs["spec"], factor_name=fs.get("name"))
-    to = os.environ.get("APSIM_MCP_RUN_TIMEOUT")
-    em.run(verbose=False, timeout=int(to) if to else None)
+    em.run(verbose=False, timeout=run_timeout())
     return em
 
 
@@ -701,11 +905,11 @@ def run_points(
     deleted so a big grid can't fill the disk. Returns
     ``[{label, lat, lon, <variable>, ok, error, n_rows, soil_ok}]``. ``on_progress`` is
     called as (done, total, message) before each point and once at the end."""
-    import os
-
+    from .errors import format_error
     from .session import remove_dir
 
     ensure_engine()  # disk preflight + net timeout once, up front (idempotent per point)
+    timeout = run_timeout()  # per site, so one stuck site can't hold the whole batch
     out: list[dict[str, Any]] = []
     for i, pt in enumerate(points):
         pt = pt or {}
@@ -727,9 +931,8 @@ def run_points(
                     row["soil_ok"] = True
                 except Exception:
                     row["soil_ok"] = False  # best-effort: run on the base soil, flag it
-            to = os.environ.get("APSIM_MCP_RUN_TIMEOUT")
             with ENGINE_LOCK:
-                model.run(verbose=False, timeout=int(to) if to else None)
+                model.run(verbose=False, timeout=timeout)
             tables = result_tables(model)
             frame = results_frame(model, report_name or (tables[0] if tables else None))
             if frame is None or not hasattr(frame, "columns"):
@@ -743,7 +946,8 @@ def run_points(
             row[variable] = _reduce(vals, agg)
             row["ok"] = row[variable] is not None
         except Exception as e:
-            row["error"] = f"{type(e).__name__}: {e}"[:300]
+            # Shorter than a single run's error: up to 60 of these share one response.
+            row["error"] = format_error(e, limit=600)
         finally:
             remove_dir(scratch)
         out.append(row)

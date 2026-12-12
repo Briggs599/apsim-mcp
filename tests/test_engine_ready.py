@@ -128,6 +128,9 @@ def test_doctor_disk_ok_row(monkeypatch):
     monkeypatch.setattr(engine, "low_disk_volumes", lambda mg: [])
     # stub the heavy import so this stays a pure, fast test
     monkeypatch.setitem(sys.modules, "apsimNGpy", types.ModuleType("apsimNGpy"))
+    # doctor's engine row runs the server's own readiness check (with .NET loading)
+    monkeypatch.setattr(engine, "check_engine_ready", lambda load_clr=False: None)
+    monkeypatch.setattr(engine, "engine_version", lambda: "2026.7.8065.0")
     d = {label: (ok, detail) for label, ok, detail in doctor.check()}
     assert d["Disk free"][0] is True and "free" in d["Disk free"][1]
     ap = next(v for k, v in d.items() if k.startswith("apsimNGpy"))
