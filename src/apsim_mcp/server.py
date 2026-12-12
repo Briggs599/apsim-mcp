@@ -592,7 +592,7 @@ def build_server() -> FastMCP:
         session_id: str, mode: Literal["point", "met_file"] = "point",
         lat: Optional[float] = None, lon: Optional[float] = None,
         start: Optional[int] = None, end: Optional[int] = None,
-        met_path: Optional[str] = None, source: Literal["nasa", "silo"] = "nasa",
+        met_path: Optional[str] = None, source: Literal["nasa", "silo", "chirps"] = "nasa",
         station: Union[str, int, None] = None,
     ) -> EditResult:
         """Attach weather to the loaded model: daily NASA POWER data for a point, or your own
@@ -608,6 +608,12 @@ def build_server() -> FastMCP:
         years, and every Clock is set to the dates in the file. Needs SILO_EMAIL set on the
         server.
 
+        For Africa, Latin America and South and Southeast Asia (50 S to 50 N), source='chirps'
+        takes rain from CHIRPS (satellite plus gauges, about 5 km, the usual rain record for
+        African cropping) and temperature and radiation from NASA POWER. From 1984, no key.
+        With no years it takes the last 30 full years CHIRPS has, and every Clock is set to
+        the dates in the file.
+
         Args:
             session_id: The id from open_model.
             mode: 'point' to download data for a place, 'met_file' to use a .met file.
@@ -616,7 +622,8 @@ def build_server() -> FastMCP:
             start: First year. For NASA POWER, 1981 or later. Give start and end, or neither.
             end: Last year.
             met_path: Path to a .met file for mode='met_file'.
-            source: 'nasa' (NASA POWER, worldwide) or 'silo' (SILO, Australia only).
+            source: 'nasa' (NASA POWER, worldwide), 'silo' (SILO, Australia only) or
+                'chirps' (CHIRPS rain + NASA POWER, 50 S to 50 N, from 1984).
             station: A SILO station number, e.g. 41023. Implies source='silo'. Find one with
                 find_weather_stations.
         """
@@ -789,7 +796,7 @@ def build_server() -> FastMCP:
         source_type: Literal["example", "path"] = "example",
         start: Optional[int] = None, end: Optional[int] = None,
         with_soil: bool = True, report_name: Optional[str] = None,
-        weather_source: Literal["nasa", "silo"] = "nasa",
+        weather_source: Literal["nasa", "silo", "chirps"] = "nasa",
     ) -> PointsResult:
         """Run one base model at many sites and return one number per site, ready to map.
         Each site gets a fresh copy of the model, NASA POWER (or SILO) weather for start-end
@@ -810,8 +817,9 @@ def build_server() -> FastMCP:
             end: Last weather year.
             with_soil: Fetch SoilGrids soil for each site (default true).
             report_name: The report table to read. Default: the first table.
-            weather_source: 'nasa' (NASA POWER) or 'silo' (SILO grid, Australian sites
-                only; needs SILO_EMAIL on the server).
+            weather_source: 'nasa' (NASA POWER), 'silo' (SILO grid, Australian sites
+                only; needs SILO_EMAIL on the server) or 'chirps' (CHIRPS rain + NASA POWER,
+                50 S to 50 N; last 30 full years when no years are given).
         """
         return primitives.run_points(
             source, points, variable=variable, agg=agg, source_type=source_type,

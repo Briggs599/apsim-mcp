@@ -111,7 +111,13 @@ A session closes after 30 minutes without a call, and only 8 can be open at once
 - SILO covers Australia only. For other sites use NASA POWER or your own `.met` file.
 - `find_weather_stations` searches at most 10 characters of a name. If a name finds nothing, try a shorter one, or search by `lat` and `lon`.
 
-Downloads need internet access to `power.larc.nasa.gov` or `www.longpaddock.qld.gov.au`. A proxy or firewall that blocks them makes the download fail after `APSIM_MCP_NET_TIMEOUT` seconds.
+**CHIRPS + NASA POWER**
+
+- CHIRPS covers 50 S to 50 N on land. "CHIRPS has no rain for ..." usually means the point is over water or a large lake; move it onto land.
+- The CHIRPS copy on NOAA's ERDDAP server runs some months behind. With no years the download ends at the last full year it has; asking for a later year is refused with the years it does have.
+- Years start in 1984, when NASA POWER's radiation starts.
+
+Downloads need internet access to `power.larc.nasa.gov`, `www.longpaddock.qld.gov.au` or `coastwatch.pfeg.noaa.gov`. A proxy or firewall that blocks them makes the download fail after `APSIM_MCP_NET_TIMEOUT` seconds.
 
 ## Soil download fails
 

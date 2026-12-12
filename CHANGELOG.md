@@ -12,6 +12,10 @@ GitHub release notes.
 
 ### Added
 
+- CHIRPS rain with NASA POWER temperature and radiation as a weather source for Africa, Latin
+  America and South and Southeast Asia: `set_weather(source="chirps")` and
+  `run_points(weather_source="chirps")`. 50 S to 50 N, from 1984, rain on a 5 km grid, no key.
+  Results carry both credits.
 - Shared plumbing (`metsource.py`) that turns any daily weather table into an APSIM `.met` file,
   so new weather sources plug into `set_weather` and `run_points` the same way.
 - CI on every push and pull request: the pure tests on Ubuntu and Windows with Python 3.11 to
