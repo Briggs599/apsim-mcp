@@ -406,3 +406,50 @@ def test_stored_table_outside_scratch_is_not_loaded(two, tmp_path):
     rec.tables[0]["file"] = str(planted)
     page = primitives.read_output(sid, run_id="run1")
     assert page.ok is False and "outside the scratch dir" in page.error
+
+
+# --- other tools that read a stored run ----------------------------------------
+def test_plot_output_plots_an_older_run(eng):
+    pytest.importorskip("matplotlib")
+    sid = _open()
+    eng.tables = {"Report": _harvests([1000, 2000, 3000])}
+    primitives.run_model(sid)
+    eng.tables = {"Report": _harvests([10, 20, 30])}
+    primitives.run_model(sid)
+
+    old = primitives.plot_output(sid, "bar", y="Yield", run_id="run1")
+    assert old.ok, old.error
+    assert old.groups[0]["mean"] == 2000.0
+    assert any("stored run S1-run1" in n for n in old.notes)
+    latest = primitives.plot_output(sid, "bar", y="Yield")
+    assert latest.groups[0]["mean"] == 20.0
+    bad = primitives.plot_output(sid, "bar", y="Yield", run_id="run9")
+    assert bad.ok is False and bad.error
+
+
+def test_history_tools_through_the_server(eng):
+    pytest.importorskip("fastmcp")
+    import asyncio
+
+    from fastmcp import Client
+
+    from apsim_mcp.server import build_server
+
+    sid = _open()
+    eng.tables = {"Report": _harvests([1000, 2000, 3000])}
+    primitives.run_model(sid)
+    eng.tables = {"Report": _harvests([1100, 2100, 2900])}
+    primitives.run_model(sid)
+
+    async def go():
+        async with Client(build_server()) as c:
+            runs = await c.call_tool("list_runs", {"session_id": sid})
+            cmp = await c.call_tool("compare_runs", {
+                "session_id": sid, "run_a": "previous", "run_b": "latest",
+                "variable": "Yield", "by": "year"}, raise_on_error=False)
+            return runs, cmp
+
+    runs, cmp = asyncio.run(go())
+    assert [r["run_id"] for r in runs.structured_content["runs"]] == ["S1-run1", "S1-run2"]
+    assert cmp.is_error is False, cmp.content
+    assert [r["diff"] for r in cmp.structured_content["rows"]] == [100.0, 100.0, -100.0]
