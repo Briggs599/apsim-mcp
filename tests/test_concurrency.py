@@ -138,7 +138,7 @@ class _LockCheckingModel:
     def add_report_variable(self, **kw):
         self.held["add_output"] = _held_elsewhere()
 
-    def save(self, path):
+    def save(self, path, reload=True):
         self.held["save"] = _held_elsewhere()
 
     def run(self, verbose=False, timeout=None):

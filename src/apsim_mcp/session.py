@@ -14,9 +14,13 @@ suite. The clock and id generator are injectable for deterministic tests.
 
 from __future__ import annotations
 
+import atexit
+import logging
+import os
 import shutil
 import threading
 import time
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Optional
@@ -78,11 +82,17 @@ class SessionRegistry:
         self._ttl = ttl_seconds
         self._clock = clock
         self._id_gen = id_gen
-        self._counter = 0
 
     def _new_id(self) -> str:
-        self._counter += 1
-        return self._id_gen() if self._id_gen else f"sess_{self._counter:04d}"
+        """A short random id. Counting from 1 made a new process reuse the ids of the
+        last one, so a client holding 'sess_0001' from before a restart silently got a
+        different model."""
+        if self._id_gen:
+            return self._id_gen()
+        while True:
+            sid = f"sess_{uuid.uuid4().hex[:12]}"
+            if sid not in self._sessions:
+                return sid
 
     def open(self, model: Any, source: str, scratch_dir: str) -> Session:
         """Register a freshly-loaded model and return its Session handle."""
@@ -117,6 +127,16 @@ class SessionRegistry:
             _cleanup(sess)
         return True
 
+    def close_all(self) -> int:
+        """Close every session and clean its scratch dir. Runs at interpreter exit so a
+        normal shutdown leaves no scratch behind. Returns how many were closed."""
+        with self._lock:
+            sessions = list(self._sessions.values())
+            self._sessions.clear()
+        for sess in sessions:
+            _cleanup(sess)
+        return len(sessions)
+
     def count(self) -> int:
         with self._lock:
             return len(self._sessions)
@@ -136,14 +156,31 @@ class SessionRegistry:
             _cleanup(self._sessions.pop(lru.id))
 
 
-def _cleanup(sess: Session) -> None:
-    """Best-effort removal of a session's scratch dir; never raises."""
+_log = logging.getLogger("apsim_mcp")
+
+
+def remove_dir(path: Optional[str]) -> bool:
+    """Delete a scratch dir; never raises. Logs a warning when something is left behind
+    (on Windows a results DB can still be locked), so leaks are visible. True if gone."""
+    if not path:
+        return True
     try:
-        shutil.rmtree(sess.scratch_dir, ignore_errors=True)
+        shutil.rmtree(path, ignore_errors=True)
     except Exception:
         pass
+    if os.path.exists(path):
+        _log.warning("could not fully remove scratch dir %s (a file may still be open); "
+                     "delete it by hand once the server stops.", path)
+        return False
+    return True
+
+
+def _cleanup(sess: Session) -> None:
+    """Best-effort removal of a session's scratch dir; never raises."""
+    remove_dir(sess.scratch_dir)
 
 
 # Module-level default registry the primitive tools use. Tests may construct their own
 # SessionRegistry with an injected clock/id_gen for determinism.
 REGISTRY = SessionRegistry()
+atexit.register(REGISTRY.close_all)
