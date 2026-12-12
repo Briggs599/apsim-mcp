@@ -635,3 +635,43 @@ def test_tool_set_soil_isric_path_unchanged(reg, monkeypatch):
 
 def test_nan_becomes_none_in_json():
     assert apsoil.json_safe({"a": [1.0, math.nan]}) == {"a": [1.0, None]}
+
+
+# --- real engine (skipped without APSIM) ------------------------------------------
+@pytest.mark.engine
+@pytest.mark.network
+def test_engine_wheat_with_an_apsoil_soil():
+    """Wheat on the nearest APSoil soil to Dalby, then a run. Checks the parts the fakes
+    can't: FindByPath, list -> double[], enum units through pythonnet, and a layer-count
+    change that APSIM accepts."""
+    import os
+
+    pytest.importorskip("apsimNGpy")
+    if not os.environ.get("APSIM_BIN_PATH"):
+        pytest.skip("set APSIM_BIN_PATH to run the real engine")
+    if engine.low_disk_volumes(engine.min_free_gb()):
+        pytest.skip("disk below the engine floor (APSIM_MCP_MIN_FREE_GB)")
+    cwd = os.getcwd()
+    sid = None
+    try:
+        opened = primitives.open_model("Wheat", "example")
+        assert opened.ok, opened.error
+        sid = opened.session_id
+        wx = primitives.set_weather(sid, lat=-27.18, lon=151.26, start=1990, end=2000)
+        assert wx.ok, wx.error
+        found = primitives.find_soils(-27.18, 151.26, radius_km=50, limit=5)
+        assert found["ok"] and found["soils"], found
+        soil = None
+        for row in found["soils"]:  # the nearest soil with wheat values
+            soil = primitives.set_soil(sid, source="apsoil", soil_name=row["name"])
+            if soil.ok:
+                break
+        assert soil is not None and soil.ok, soil.error if soil else found
+        run = primitives.run_model(sid).to_dict()
+        assert run["ok"], run.get("error")
+        assert run["provenance"]["soil_source"].startswith("APSoil: ")
+        assert run["tables"] and run["tables"][0]["n_rows"] > 0
+    finally:
+        if sid:
+            primitives.close_model(sid)
+        os.chdir(cwd)
