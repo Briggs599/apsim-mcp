@@ -355,6 +355,29 @@ def test_primitive_reads_factorial_results(sid):
     assert out["groups"][0]["pooled"]["eonr"] == pytest.approx(100, abs=1)
 
 
+def test_tool_through_the_server(sid):
+    pytest.importorskip("fastmcp")
+    import asyncio
+
+    from fastmcp import Client
+
+    from apsim_mcp.server import build_server
+
+    session_id, _ = sid
+    primitives.run_model(session_id, factors=[{"name": "N", "path": "[Fert].Amount",
+                                               "values": RATES}])
+
+    async def go():
+        async with Client(build_server()) as c:
+            return await c.call_tool("n_response", {
+                "session_id": session_id, "grain_price": 350, "n_price": 1.4},
+                raise_on_error=False)
+
+    r = asyncio.run(go())
+    assert r.is_error is False, r.content
+    assert r.structured_content["groups"][0]["pooled"]["eonr"] == pytest.approx(100, abs=1)
+
+
 def test_primitive_needs_a_run_and_a_session(sid):
     session_id, _ = sid
     out = primitives.n_response(session_id)
