@@ -48,7 +48,6 @@ Where code goes:
 ## Style
 
 - Lint with ruff: `uv run ruff check .` (settings are in `pyproject.toml`).
-- Optional: `uvx pre-commit install` runs ruff and a few file checks on each commit.
 - Tool docstrings are read by the LLM. Keep them precise, complete and short.
 - Write docs and comments in plain words and short sentences.
 
