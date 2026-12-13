@@ -79,6 +79,13 @@ GitHub release notes.
 
 ### Changed
 
+- The top level of the repository is shorter, so the README shows sooner on GitHub. Release
+  packaging moved into `packaging/`: the Claude Desktop bundle manifest, `server.json` for
+  the MCP Registry, the Dockerfile, and the Claude Code plugin with its skill
+  (`packaging/claude-code`). The plugin now starts the server with `uvx`. CONTRIBUTING.md moved
+  to `.github/`. `glama.json`, `.mcpbignore` and the pre-commit config were removed (CI runs
+  ruff on every pull request).
+
 - The README and docs are model-provider agnostic: apsim-mcp works with any MCP app and model,
   with Claude used for the examples. The warning that AI models aren't natively good APSIM
   drivers is back at the top of the README.

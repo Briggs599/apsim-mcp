@@ -1,6 +1,7 @@
-# Image for MCP directories (Glama and others) that start the server to list its tools.
+# Image for MCP directories that start the server to list its tools. Build it from the repo
+# root:  docker build -f packaging/Dockerfile -t apsim-mcp .
 # It has the Python package but not APSIM Next Gen or .NET: the server starts over stdio and
-# lists all 13 tools, but tools that run APSIM report that the engine is not available.
+# lists all its tools, but tools that run APSIM report that the engine is not available.
 # To run real simulations, install apsim-mcp next to an APSIM Next Gen install instead.
 
 FROM python:3.13-slim AS build
