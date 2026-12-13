@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "apsim-mcp": {
+      "command": "uvx",
+      "args": [
+        "--from",
+        "apsim-mcp @ git+https://github.com/Briggs599/apsim-mcp",
+        "apsim-mcp"
+      ]
+    }
+  }
+}
