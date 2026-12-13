@@ -99,7 +99,7 @@ Every app below starts the same command, `uvx --from "apsim-mcp @ git+https://gi
 3. Quit Claude Desktop fully (on Windows, also from the system tray) and start it again.
 4. Ask: "List the APSIM example models."
 
-**Claude Code.** Install the plugin. It adds the server, five study prompts and the `apsim-modelling` skill (`uv` must be on your PATH):
+**Claude Code.** Install the plugin. It adds the server, five study prompts and the `apsim-modelling` skill (`uvx` must be on your PATH):
 
 ```text
 /plugin marketplace add Briggs599/apsim-mcp
@@ -240,7 +240,7 @@ uv run ruff check .
 
 Engine tests need APSIM installed and are marked `engine`: `APSIM_BIN_PATH=/path/to/APSIM/bin uv run pytest -m engine`. CI runs them against APSIM 2026.7 on every pull request.
 
-`server.py` only registers the tools. The tool logic is in `primitives.py`, sessions in `session.py`, and the setup check in `doctor.py`. See [CONTRIBUTING.md](https://github.com/Briggs599/apsim-mcp/blob/main/CONTRIBUTING.md) and the [changelog](https://github.com/Briggs599/apsim-mcp/blob/main/CHANGELOG.md). Bug reports and pull requests are welcome on [GitHub](https://github.com/Briggs599/apsim-mcp/issues).
+`server.py` only registers the tools. The tool logic is in `primitives.py`, sessions in `session.py`, and the setup check in `doctor.py`. Release packaging (the Claude Desktop bundle, the MCP Registry entry, the Claude Code plugin and a Dockerfile) lives in `packaging/`. See [CONTRIBUTING.md](https://github.com/Briggs599/apsim-mcp/blob/main/.github/CONTRIBUTING.md) and the [changelog](https://github.com/Briggs599/apsim-mcp/blob/main/CHANGELOG.md). Bug reports and pull requests are welcome on [GitHub](https://github.com/Briggs599/apsim-mcp/issues).
 
 ## Licence
 

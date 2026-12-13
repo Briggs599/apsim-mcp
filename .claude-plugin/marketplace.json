@@ -8,7 +8,7 @@
   "plugins": [
     {
       "name": "apsim-mcp",
-      "source": "./",
+      "source": "./packaging/claude-code",
       "description": "Drive APSIM Next Gen in plain language: open and edit any model, attach weather and soil, run, and read the results.",
       "category": "development"
     }

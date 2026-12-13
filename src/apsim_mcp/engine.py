@@ -338,9 +338,8 @@ def check_engine_ready(load_clr: bool = False) -> Optional[str]:
         )
     if not _apsimngpy_installed():
         return (
-            "the APSIM engine binding (apsimNGpy) is not installed. Add the engine extra - "
-            'pip install -e ".[serve,engine]", or set the plugin .mcp.json extra to '
-            "--extra serve --extra engine - then restart."
+            "the APSIM engine binding (apsimNGpy) is not installed. It installs with apsim-mcp, so "
+            "reinstall it (e.g. `uvx --refresh apsim-mcp` or `pip install -U apsim-mcp`) and restart."
         )
     env_bin = os.environ.get("APSIM_BIN_PATH")
     if env_bin and not os.path.isdir(env_bin):
@@ -357,9 +356,9 @@ def check_engine_ready(load_clr: bool = False) -> Optional[str]:
     except ModuleNotFoundError as e:
         if (e.name or "").split(".")[0] == "apsimNGpy":
             return (
-                "the APSIM engine binding (apsimNGpy) is not installed. Add the engine extra - "
-                'pip install -e ".[serve,engine]", or set the plugin .mcp.json extra to '
-                "--extra serve --extra engine - then restart."
+                "the APSIM engine binding (apsimNGpy) is not installed. It installs with apsim-mcp, "
+                "so reinstall it (e.g. `uvx --refresh apsim-mcp` or `pip install -U apsim-mcp`) "
+                "and restart."
             )
         return _import_failed(e)
     except Exception as e:
