@@ -861,10 +861,36 @@ def _warm_engine() -> None:
               "until it is available.", file=sys.stderr, flush=True)
 
 
-def main() -> None:
+def _parse_args(argv: Optional[list[str]] = None):
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        prog="apsim-mcp",
+        description="Run the apsim-mcp server. By default it talks MCP over stdio, which is what "
+                    "desktop and command-line AI apps expect.")
+    parser.add_argument(
+        "--http", action="store_true",
+        help="Serve MCP over streamable HTTP instead of stdio, for apps that connect to a URL.")
+    parser.add_argument(
+        "--host", default="127.0.0.1",
+        help="Address to listen on with --http (default 127.0.0.1, this computer only). "
+             "The server has no login: don't expose it to a network you don't trust.")
+    parser.add_argument("--port", type=int, default=8000,
+                        help="Port to listen on with --http (default 8000).")
+    parser.add_argument("--path", default="/mcp",
+                        help="URL path of the MCP endpoint with --http (default /mcp).")
+    return parser.parse_args(argv)
+
+
+def main(argv: Optional[list[str]] = None) -> None:
+    args = _parse_args(argv)
     load_dotenv()   # convenience: pick up a local .env if present
     _warm_engine()  # load the engine on the main thread before serving
-    build_server().run()
+    server = build_server()
+    if args.http:
+        server.run(transport="http", host=args.host, port=args.port, path=args.path)
+    else:
+        server.run()
 
 
 if __name__ == "__main__":

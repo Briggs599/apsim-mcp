@@ -64,7 +64,7 @@ body:
     id: client
     attributes:
       label: MCP client
-      placeholder: "Claude Desktop, Claude Code, ..."
+      placeholder: "Claude Desktop, Claude Code, Cursor, Codex CLI, ChatGPT, ... (and the model, if you know it)"
     validations:
       required: true
 
