@@ -12,6 +12,11 @@ GitHub release notes.
 
 ### Added
 
+- `apsim-mcp --http` serves MCP over streamable HTTP (default `http://127.0.0.1:8000/mcp`), for
+  apps that connect to a URL, such as ChatGPT custom MCP servers and web front ends.
+- Set-up instructions for apps beyond Claude: Cursor, LM Studio, Gemini CLI, VS Code with
+  GitHub Copilot, OpenAI Codex CLI, and URL-based apps.
+
 - CI on every push and pull request: the pure tests on Ubuntu and Windows with Python 3.11 to
   3.13, and a ruff lint job. CI installs from `uv.lock` and fails if the lock is out of date.
 - ruff config, a `uv.lock`, Dependabot (uv, GitHub Actions, pre-commit) and a pre-commit config.
@@ -73,6 +78,10 @@ GitHub release notes.
   checks to make.
 
 ### Changed
+
+- The README and docs are model-provider agnostic: apsim-mcp works with any MCP app and model,
+  with Claude used for the examples. The warning that AI models aren't natively good APSIM
+  drivers is back at the top of the README.
 
 - The `dev` extra now includes ruff, pytest-cov and pandas, so the DataFrame tests run.
 - Finding APSIM: a folder counts only if it holds `Models.dll`, the newest install wins by

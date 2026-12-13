@@ -2,11 +2,14 @@
 
 <!-- mcp-name: io.github.Briggs599/apsim-mcp -->
 
-Ask Claude to run the [APSIM Next Gen](https://www.apsim.info) crop simulator for you, in plain language.
+Ask an AI assistant to run the [APSIM Next Gen](https://www.apsim.info) crop simulator for you, in plain language.
 
-You ask a question like "what N rate pays for wheat at Dalby?". Claude opens an APSIM model, attaches weather and soil, runs the trial on your computer and reports the numbers. It works with the example models that come with APSIM and with your own `.apsimx` files.
+You ask a question like "what N rate pays for wheat at Dalby?". The assistant opens an APSIM model, attaches weather and soil, runs the trial on your computer and reports the numbers. It works with the example models that come with APSIM and with your own `.apsimx` files.
 
-apsim-mcp is an MCP server. [MCP](https://modelcontextprotocol.io) (Model Context Protocol) is the standard way AI apps such as Claude connect to outside tools.
+apsim-mcp is an MCP server. [MCP](https://modelcontextprotocol.io) (Model Context Protocol) is the open standard AI apps use to connect to outside tools, so apsim-mcp works with any MCP app and any model behind it: Claude, ChatGPT, Gemini, Copilot, or a local model. The examples here use Claude, which is what it has been tested with most.
+
+> [!WARNING]
+> AI models, Claude and GPT included, aren't natively good drivers of APSIM. They can pick the wrong node, set an unrealistic value or misread a table, and smaller models may struggle more. Treat answers with some scepticism: check the edit log that comes with every result, and review outputs carefully before you rely on them.
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/Briggs599/apsim-mcp/blob/main/LICENSE)
 ![Python 3.11–3.14](https://img.shields.io/badge/python-3.11%E2%80%933.14-blue.svg)
@@ -19,7 +22,7 @@ apsim-mcp is an MCP server. [MCP](https://modelcontextprotocol.io) (Model Contex
 
 ## What you can do
 
-These prompts follow on from each other in one chat. Claude picks the tool calls; the right-hand column says what they do.
+These prompts follow on from each other in one chat. The assistant picks the tool calls; the right-hand column says what they do.
 
 | You type | What happens |
 |---|---|
@@ -72,11 +75,13 @@ Engine ready. You can open, run and read models.
 
 A row marked `--` says what to fix. [docs/troubleshooting.md](https://github.com/Briggs599/apsim-mcp/blob/main/docs/troubleshooting.md) explains each one.
 
-### 3. Connect Claude
+### 3. Connect your AI app
 
-**Claude Desktop.** From release 0.1.0 on, download `apsim-mcp-<version>.mcpb` from the [releases page](https://github.com/Briggs599/apsim-mcp/releases) and open it. Claude Desktop installs it and asks for the APSIM folder, a work folder and a models folder; leave them empty to use the defaults. Or edit the config yourself:
+Every app below starts the same command, `uvx --from "apsim-mcp @ git+https://github.com/Briggs599/apsim-mcp" apsim-mcp`. Once 0.1.0 is on PyPI it shortens to `uvx apsim-mcp`. Only Claude Desktop and Claude Code have been tested end to end; the other set-ups follow each app's documented MCP config.
 
-1. Find the full path to `uvx`: `where uvx` in Command Prompt, `where.exe uvx` in PowerShell, `which uvx` on macOS. Claude Desktop often can't see your terminal's PATH.
+**Claude Desktop.** From release 0.1.0 on, download `apsim-mcp-<version>.mcpb` from the [releases page](https://github.com/Briggs599/apsim-mcp/releases) and open it. Claude Desktop installs it and asks for the APSIM folder, a work folder, a models folder and an optional SILO email; leave them empty to use the defaults. Or edit the config yourself:
+
+1. Find the full path to `uvx`: `where uvx` in Command Prompt, `where.exe uvx` in PowerShell, `which uvx` on macOS. Desktop apps often can't see your terminal's PATH.
 2. In Claude Desktop, open Settings > Developer > Edit Config, and add this with your own `uvx` path. In JSON, write each backslash twice.
 
    ```json
@@ -92,37 +97,53 @@ A row marked `--` says what to fix. [docs/troubleshooting.md](https://github.com
    ```
 
 3. Quit Claude Desktop fully (on Windows, also from the system tray) and start it again.
-4. Ask Claude: "List the APSIM example models."
+4. Ask: "List the APSIM example models."
 
-**Claude Code.** Install the plugin. It adds the server, five study prompts and the `apsim-modelling` skill:
+**Claude Code.** Install the plugin. It adds the server, five study prompts and the `apsim-modelling` skill (`uv` must be on your PATH):
 
 ```text
 /plugin marketplace add Briggs599/apsim-mcp
 /plugin install apsim-mcp@apsim-mcp
 ```
 
-The plugin starts the server with `uv run`, so `uv` must be on your PATH. It doesn't install the `plot` extra yet, so for charts add the server this way instead:
+Or add just the server: `claude mcp add --env SILO_EMAIL=you@example.com --transport stdio apsim-mcp -- uvx --from "apsim-mcp @ git+https://github.com/Briggs599/apsim-mcp" apsim-mcp`
+
+**Apps with an `mcpServers` JSON file.** Cursor (`~/.cursor/mcp.json`), LM Studio (Program tab > Install > Edit mcp.json), Gemini CLI (`~/.gemini/settings.json`) and many others use the same shape as the Claude Desktop example above. Paste the `apsim-mcp` entry into their `mcpServers` section. On Windows, use the full `uvx` path as above.
+
+**VS Code with GitHub Copilot.** Add the server to `~/.copilot/mcp-config.json` (or `.mcp.json` in a workspace) with `"type": "stdio"` and the same `command`, `args` and `env`.
+
+**OpenAI Codex CLI.**
 
 ```bash
-claude mcp add --env SILO_EMAIL=you@example.com --transport stdio apsim-mcp -- uvx --from "apsim-mcp @ git+https://github.com/Briggs599/apsim-mcp" apsim-mcp
+codex mcp add apsim-mcp --env SILO_EMAIL=you@example.com -- uvx --from "apsim-mcp @ git+https://github.com/Briggs599/apsim-mcp" apsim-mcp
 ```
 
-**Other MCP clients.** The server talks MCP over stdio. Set the command to `uvx --from "apsim-mcp @ git+https://github.com/Briggs599/apsim-mcp" apsim-mcp`. It is listed in the [MCP Registry](https://registry.modelcontextprotocol.io) as `io.github.Briggs599/apsim-mcp` once 0.1.0 is released. Only Claude Code and Claude Desktop have been tested.
+APSIM runs can outlast Codex's default 60 s tool limit. Raise `tool_timeout_sec` under `[mcp_servers.apsim-mcp]` in `~/.codex/config.toml`.
+
+**Apps that connect to a URL** (ChatGPT custom MCP servers, Open WebUI, LibreChat and other web front ends). Start the server over HTTP on the computer that has APSIM:
+
+```bash
+uvx --from "apsim-mcp @ git+https://github.com/Briggs599/apsim-mcp" apsim-mcp --http --port 8000
+```
+
+The endpoint is `http://127.0.0.1:8000/mcp`. It listens on this computer only. The server has no login, so if an app outside your computer must reach it (ChatGPT does), put it behind a tunnel or proxy that adds authentication; don't open the port to the internet.
+
+The server is listed in the [MCP Registry](https://registry.modelcontextprotocol.io) as `io.github.Briggs599/apsim-mcp` once 0.1.0 is released, so apps that browse the registry can find it.
 
 `SILO_EMAIL` is only needed for SILO weather. See [Settings](#settings).
 
 ## How it works
 
-Claude turns your request into tool calls. apsim-mcp runs each call against APSIM on your computer, through the [apsimNGpy](https://github.com/MAGALA-RICHARD/apsimNGpy) Python library.
+Your AI app turns your request into tool calls. apsim-mcp runs each call against APSIM on your computer, through the [apsimNGpy](https://github.com/MAGALA-RICHARD/apsimNGpy) Python library.
 
 - Each model you open is a session with its own scratch copy, so your file is not changed unless you save over it. The session logs every edit, and every result says which edits it came from.
-- `run_model` returns only the names and sizes of the result tables. Claude then reads what it needs, starting with summary statistics, so large outputs don't flood the chat.
-- Each run is kept (the last 20 per session), so Claude can go back to an earlier run or compare two.
+- `run_model` returns only the names and sizes of the result tables. The model then reads what it needs, starting with summary statistics, so large outputs don't flood the chat.
+- Each run is kept (the last 20 per session), so the assistant can go back to an earlier run or compare two.
 - Weather comes from your `.met` file, NASA POWER (worldwide) or SILO (Australia). Soil comes from the model, APSoil (mostly Australia) or ISRIC SoilGrids (worldwide).
 
 ```mermaid
 flowchart LR
-    U["You"] <--> C["Claude or another MCP client"]
+    U["You"] <--> C["AI app (Claude, ChatGPT, Gemini, ...)"]
     C <-->|"tool calls"| S["apsim-mcp<br/>21 tools, sessions, run history"]
     S <--> E["apsimNGpy + APSIM Next Gen<br/>(runs on your computer)"]
     F["Your .apsimx and .met files"] --> S
@@ -167,7 +188,7 @@ flowchart LR
 | Tool | What it does |
 |---|---|
 | `read_output` | Reads results: summary stats, rows, monthly or yearly series, or grouped tables. Takes `run_id` for an older run. |
-| `plot_output` | Draws a line, box, scatter, bar or exceedance chart and shows it in the chat. Needs the `plot` extra. |
+| `plot_output` | Draws a line, box, scatter, bar or exceedance chart and shows it in the chat (in apps that display images). |
 | `export_output` | Writes a whole result table to a `.csv` file. |
 
 **Analysis**
@@ -179,11 +200,11 @@ flowchart LR
 
 `save_model` replaces an existing file. `export_output` and `plot_output` (with `to_file`) don't, unless you ask them to overwrite. Other tools only write to the work folder.
 
-The server also has five MCP prompts, ready-made study plans that ask for a crop, a site and years: `nitrogen_rate_trial`, `sowing_date_comparison`, `yield_at_locations`, `explain_model` and `soil_water_balance`. In Claude Code they appear as slash commands. The Claude Code plugin also adds the `apsim-modelling` skill, which teaches Claude the checks that stop common wrong answers, such as a clock outside the weather record or a report that writes daily when you wanted harvest.
+The server also has five MCP prompts, ready-made study plans that ask for a crop, a site and years: `nitrogen_rate_trial`, `sowing_date_comparison`, `yield_at_locations`, `explain_model` and `soil_water_balance`. Apps that support MCP prompts list them in their prompt or slash-command menu; in Claude Code they are slash commands. The Claude Code plugin also adds the `apsim-modelling` skill, which teaches the model the checks that stop common wrong answers, such as a clock outside the weather record or a report that writes daily when you wanted harvest.
 
 ## Settings
 
-All settings are optional environment variables. Put them in the `"env"` block of your client config, or in a `.env` file in the folder the server starts in (see [.env.example](https://github.com/Briggs599/apsim-mcp/blob/main/.env.example)). The Claude Desktop bundle asks for the first three in its settings.
+All settings are optional environment variables. Put them in the `"env"` block of your client config, or in a `.env` file in the folder the server starts in (see [.env.example](https://github.com/Briggs599/apsim-mcp/blob/main/.env.example)). The Claude Desktop bundle asks for the first four in its settings.
 
 | Variable | Default | What it does |
 |---|---|---|
@@ -199,7 +220,7 @@ All settings are optional environment variables. Put them in the `"env"` block o
 
 ## Limits
 
-- **Claude can drive APSIM badly.** It can pick the wrong node, set an unrealistic value, or misread a table. Check the edit log that comes back with each result, and open saved models in the APSIM GUI when it matters.
+- **Any model can drive APSIM badly** (see the warning at the top). Check the edit log that comes back with each result, and open saved models in the APSIM GUI when it matters. Larger models with strong tool use do best; a small local model may not cope with 21 tools.
 - **Results are model estimates, not measurements.** Check them against local trial data before you act on them.
 - **Downloaded inputs are coarse.** NASA POWER is a grid of about 50 km and starts in 1981. SoilGrids is a 250 m global grid built from maps and models, stops at 1 m, and uses generic crop values. In Australia, prefer SILO and APSoil, and your own files where you have them.
 - **No adding or removing nodes.** You can edit any existing node, but not add a new report or manager. Build the structure in the APSIM GUI, then open the file.
