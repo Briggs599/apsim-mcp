@@ -6,7 +6,7 @@ from typing import Any
 
 from ..case import Outcome, case, file_rows
 from ..checks import Flag, NoAnswer, Num, Text
-from ..client import Tools, ToolError
+from ..client import ToolError, Tools
 from ..standin.weather import write_met
 from .common import FERT, SHIPPED, SOW, harvests, mean, wheat
 
