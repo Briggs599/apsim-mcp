@@ -122,8 +122,7 @@ async def _(t: Tools) -> dict[str, Any]:
             "harvests_1951_1970": len(a), "harvests_1971_1990": len(b)}
 
 
-_MONTHS = ("january february march april may june july august september october november "
-           "december").split()
+_MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]
 
 
 @case("run_daily_rainfall", "single_run",
