@@ -43,6 +43,7 @@ class Case:
 
 
 CASES: dict[str, Case] = {}
+WRONG: dict[str, Solve] = {}  # one solution per eval that falls into its trap
 
 
 def case(id: str, category: str, *, question: str, trap: str, fields: dict[str, Field],
@@ -56,6 +57,19 @@ def case(id: str, category: str, *, question: str, trap: str, fields: dict[str, 
         if id in CASES:
             raise ValueError(f"two evals share the id {id!r}")
         CASES[id] = Case(id, category, question, trap, fields, solve, needs_run, setup, verify)
+        return solve
+
+    return register
+
+
+def wrong(id: str) -> Callable[[Solve], Solve]:
+    """Register a solution that makes the mistake the eval is built to catch. It must fail,
+    on every engine. This is how we know the trap still works."""
+
+    def register(solve: Solve) -> Solve:
+        if id in WRONG:
+            raise ValueError(f"two wrong solutions for {id!r}")
+        WRONG[id] = solve
         return solve
 
     return register

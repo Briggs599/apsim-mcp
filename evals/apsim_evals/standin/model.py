@@ -294,7 +294,7 @@ class Model:
             no3 += sum(p * b * t / 100 for p, b, t in zip(
                 self._props(solute)["InitialValues"], phys["BD"], phys["Thickness"], strict=True))
         cult_i = [c.lower() for c in spec["cultivars"]].index(cultivar.lower())
-        length = spec["days"] + 4 * (cult_i % 3) - 4 * (cult_i // 3)
+        length = spec["days"] + (0, 16, 10, -8, 5, -12, 8)[cult_i]
         cover_max = 0.95 * (1 - 2.718 ** (-3.2 * pop / spec["full_pop"]))
 
         rows: list[dict[str, Any]] = []

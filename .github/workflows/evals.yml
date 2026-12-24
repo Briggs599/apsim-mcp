@@ -1,5 +1,5 @@
-# Checks the evals themselves (evals/), not a model: every reference solution must pass and
-# an empty answer must never pass. Once on the stand-in engine, once on real APSIM.
+# Checks the evals themselves (evals/), not a model: every reference solution must pass, and
+# an empty answer or a solution that falls into the eval's trap must never pass. Once on the stand-in engine, once on real APSIM.
 # No API key is needed. To score a model, run this workflow by hand with a model name; that
 # job needs the matching API key as a repository secret and costs money.
 
@@ -41,10 +41,11 @@ jobs:
           python-version: "3.13"
       - run: uv sync --locked --extra dev
       - run: uv run --no-sync pytest -q
-      - name: Reference solutions pass, empty answers fail
+      - name: Right answers pass, wrong and empty answers fail
         run: |
-          uv run --no-sync inspect eval apsim_evals/tasks.py@oracle apsim_evals/tasks.py@null --model mockllm/model --display plain --log-dir logs
+          uv run --no-sync inspect eval apsim_evals/tasks.py@oracle apsim_evals/tasks.py@trapped apsim_evals/tasks.py@null --model mockllm/model --display plain --log-dir logs
           uv run --no-sync python -m apsim_evals.show logs --task oracle --require 1
+          uv run --no-sync python -m apsim_evals.show logs --task trapped --require 0
           uv run --no-sync python -m apsim_evals.show logs --task null --require 0
 
   apsim:
@@ -83,10 +84,11 @@ jobs:
         run: sudo dpkg -x ~/.cache/apsim/apsim.deb /
       - run: uv sync --locked --extra dev
       - run: uv run --no-sync apsim-mcp-doctor
-      - name: Reference solutions pass, empty answers fail
+      - name: Right answers pass, wrong and empty answers fail
         run: |
-          uv run --no-sync inspect eval apsim_evals/tasks.py@oracle apsim_evals/tasks.py@null -T engine=apsim --model mockllm/model --max-samples 3 --display plain --log-dir logs
+          uv run --no-sync inspect eval apsim_evals/tasks.py@oracle apsim_evals/tasks.py@trapped apsim_evals/tasks.py@null -T engine=apsim --model mockllm/model --max-samples 4 --display plain --log-dir logs
           uv run --no-sync python -m apsim_evals.show logs --task oracle --require 1
+          uv run --no-sync python -m apsim_evals.show logs --task trapped --require 0
           uv run --no-sync python -m apsim_evals.show logs --task null --require 0
       - uses: actions/upload-artifact@v7
         if: always()

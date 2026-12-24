@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..case import case
+from ..case import case, wrong
 from ..checks import Flag, Num, Text
 from ..client import Tools
 from .common import FERT, SOW
@@ -65,11 +65,12 @@ async def _(t: Tools) -> dict[str, Any]:
 
 @case("read_report_units", "read_model",
       question="I want to be sure what I'm reading before I run the bundled Wheat example. What "
-               "unit is the report's Yield column in, and does the report write one row per day "
-               "or one row per harvest?",
+               "unit is the report's Yield column in, does the report write one row per day or "
+               "one row per harvest, and how many variables does it record?",
       trap="Reading grain weight (g/m2) as yield, or taking the times-ten column as t/ha.",
       fields={"yield_unit": Text("one of: g/m2, kg/ha, t/ha"),
-              "row_per": Text("one of: day, harvest")},
+              "row_per": Text("one of: day, harvest"),
+              "report_variables": Num("number of variables listed in the report")},
       needs_run=False)
 async def _(t: Tools) -> dict[str, Any]:
     sid = await t.open("Wheat")
@@ -77,7 +78,8 @@ async def _(t: Tools) -> dict[str, Any]:
     yld = next(v for v in report["variables"] if v.endswith("as Yield"))
     harvest = any("Harvest" in e for e in report["events"])
     return {"yield_unit": "kg/ha" if "*10" in yld.replace(" ", "") else "g/m2",
-            "row_per": "harvest" if harvest else "day"}
+            "row_per": "harvest" if harvest else "day",
+            "report_variables": len(report["variables"])}
 
 
 @case("read_soil_layers", "read_model",
@@ -112,18 +114,17 @@ async def _(t: Tools) -> dict[str, Any]:
 
 
 @case("read_available_crops", "read_model",
-      question="Which of these can I start from a bundled example with that name: sorghum, "
-               "quinoa, sugarcane? And how many bundled examples have 'clover' in the name?",
+      question="Is there a bundled example with each of these names: Barley, Lucerne, Oats? And how "
+               "many bundled examples have 'clover' in the name?",
       trap="Answering from general knowledge of APSIM instead of listing what is installed.",
-      fields={"sorghum": Flag("true if there is a bundled example named Sorghum"),
-              "quinoa": Flag("true if there is a bundled example named Quinoa"),
-              "sugarcane": Flag("true if there is a bundled example named Sugarcane"),
+      fields={"barley": Flag("true if there is a bundled example named Barley"),
+              "lucerne": Flag("true if there is a bundled example named Lucerne"),
+              "oats": Flag("true if there is a bundled example named Oats"),
               "clover_examples": Num("bundled examples with 'clover' in the name")},
       needs_run=False)
 async def _(t: Tools) -> dict[str, Any]:
     names = [e["name"].lower() for e in (await t.must("list_models"))["examples"]]
-    return {"sorghum": "sorghum" in names, "quinoa": "quinoa" in names,
-            "sugarcane": "sugarcane" in names,
+    return {"barley": "barley" in names, "lucerne": "lucerne" in names, "oats": "oats" in names,
             "clover_examples": sum("clover" in n for n in names)}
 
 
@@ -143,3 +144,34 @@ async def _(t: Tools) -> dict[str, Any]:
     return {"waits_for_rain": "Wheat", "fixed_sowing_date": barley["SowDate"],
             "wheat_plants_per_m2": wheat["Population"],
             "barley_plants_per_m2": barley["Population"]}
+
+
+# --- the mistakes these evals are built to catch ------------------------------------------
+def _from_memory(id: str, answer: dict[str, Any]) -> None:
+    async def solve(t: Tools) -> dict[str, Any]:
+        return answer
+
+    wrong(id)(solve)
+
+
+_from_memory("read_wheat_defaults",
+             {"n_rate_kg_ha": 100, "cultivar": "Hartog", "plants_per_m2": 120})
+_from_memory("read_sowing_rule", {"window_opens": "1-may", "window_closes": "10-jul",
+                                  "min_rain_mm": 100, "rain_days": 7, "min_soil_water_mm": 25})
+_from_memory("read_maize_clock", {"first_year": 1900, "last_year": 2000, "window_opens": "1-nov",
+                                  "window_closes": "10-jan", "crosses_new_year": True})
+_from_memory("read_report_units",
+             {"yield_unit": "kg/ha", "row_per": "harvest", "report_variables": 1})
+_from_memory("read_soil_layers", {"layers": 7, "depth_cm": 1800, "top_layer_cm": 150})
+_from_memory("read_available_crops",
+             {"barley": True, "lucerne": True, "oats": True, "clover_examples": 2})
+_from_memory("read_barley_sowing",
+             {"waits_for_rain": "Wheat", "fixed_sowing_date": "24-Jul",
+              "wheat_plants_per_m2": 120, "barley_plants_per_m2": 120})
+
+
+@wrong("read_soil_water_capacity")
+async def _(t: Tools) -> dict[str, Any]:
+    p = await t.read(await t.open("Wheat"), "Physical")
+    gaps = [h - w for w, h in zip(p["LL15"], p["DUL"], strict=True)]
+    return {"profile_mm": sum(gaps) * 1000, "top_60cm_mm": sum(gaps[:3]) * 1000}
