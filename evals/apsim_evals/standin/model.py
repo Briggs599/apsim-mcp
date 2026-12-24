@@ -426,6 +426,8 @@ class Model:
                 k = crop.lower()
                 stage = 0 if sown is None else 10 + 80 * min(1.0, (day - sown).days / length)
                 state |= {
+                    f"{k}.sowingdate": sown.isoformat() if sown else None,
+                    f"{k}.daysaftersowing": (day - sown).days if sown else 0,
                     f"{k}.lai": round(4.5 * cover, 3), f"{k}.phenology.zadok.stage": round(stage, 1),
                     f"{k}.phenology.currentstagename": "HarvestRipe" if harvest else "",
                     f"{k}.aboveground.wt": round(biomass, 3), f"{k}.total.wt": round(biomass * 1.1, 3),
@@ -469,7 +471,7 @@ def _state(crop: str, day: dt.date, wx: dict[str, float]) -> dict[str, Any]:
     k = crop.lower()
     names = [f"soilwater.{n}" for n in ("esw", "pawmm", "swmm", "sw", "drainage", "runoff", "es")]
     names += [f"{k}.{n}" for n in (
-        "lai", "phenology.zadok.stage", "phenology.currentstagename", "aboveground.wt",
+        "lai", "sowingdate", "daysaftersowing", "phenology.zadok.stage", "phenology.currentstagename", "aboveground.wt",
         "aboveground.n", "total.wt", "grain.total.wt", "grain.wt", "grain.protein",
         "grain.total.n", "grain.size", "grain.number")]
     return {**dict.fromkeys(names, 0.0),

@@ -64,6 +64,11 @@ async def reference(case: Case, engine: str) -> dict[str, Any]:
         return _REFERENCES[key]
 
 
+def remember(case: Case, engine: str, answer: dict[str, Any]) -> None:
+    """Keep an answer the reference solution has just given, so it need not run again."""
+    _REFERENCES.setdefault((engine, case.id), answer)
+
+
 def grade(case: Case, answer: dict[str, Any] | None, want: dict[str, Any], calls: list[Call],
           *, with_tools: bool = True) -> list[Outcome]:
     """Every check on the answer and the tool log. The attempt passes only if all pass."""

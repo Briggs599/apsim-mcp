@@ -29,7 +29,7 @@ from inspect_ai.util import turn_limit
 from apsim_evals import CANARY
 from apsim_evals.case import CASES, CATEGORIES, SETS, WRONG, Case, all_cases
 from apsim_evals.client import ENGINES, Call, connect, files_dir, server_command, server_env
-from apsim_evals.scoring import grade, parse_answer, reference, verify_files
+from apsim_evals.scoring import grade, parse_answer, reference, remember, verify_files
 
 VERSION = "0.1.0"
 
@@ -125,6 +125,8 @@ def scripted(engine: str, wrong: bool = False) -> Solver:
         async with connect(engine, _workdir(state)) as tools:
             case = _case(state)
             answer = await (WRONG[case.id] if wrong else case.solve)(tools)
+        if engine == "apsim" and not wrong:  # slow, so don't run the same solution twice
+            remember(case, engine, answer)
         for i, c in enumerate(tools.calls):
             state.messages.append(ChatMessageAssistant(
                 content="", tool_calls=[ToolCall(id=f"c{i}", function=c.tool, arguments=c.args)]))

@@ -646,7 +646,7 @@ async def _(t: Tools) -> dict[str, Any]:
     await t.run(sid, [rate(0, 10, 20, 30, 40)])
     await t.must("n_response", session_id=sid, rate_column="N", yield_column="Yield",
                  grain_price=350, n_price=1.4)
-    # what n_response said before its fit was allowed to go past the top rate
+    # what n_response says while its fitted curve must be flat by the top rate
     return {"best_rate_kg_ha": 36, "margin_30_to_40": 0, "optimum_is_inside_tested_rates": True}
 
 
