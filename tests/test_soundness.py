@@ -101,7 +101,7 @@ def test_sum_of_an_empty_column_is_not_zero(reg, monkeypatch):  # noqa: F811
     assert [r["rain"] for r in page.rows] == [3, 3]
     assert [r["runof"] for r in page.rows] == [None, None]
     assert [r["drain"] for r in page.rows] == [None, 4]
-    assert any("misspelt" in n and "runof" in n for n in page.notes)
+    assert any("missing values" in n and "runof" in n for n in page.notes)
 
 
 # --- per-layer arrays ----------------------------------------------------------------------
@@ -117,6 +117,15 @@ def test_edit_needs_a_value_for_every_layer(reg, monkeypatch):  # noqa: F811
     assert done == []
     assert primitives.edit(sid, "[Physical]", {"BD": [1.6, 1.6, 1.6]}).ok
     assert primitives.edit(sid, "[Report]", {"VariableNames": ["a"]}, replace=True).ok
+
+
+def test_add_output_refuses_a_name_already_in_use(reg, monkeypatch):  # noqa: F811
+    _wire(monkeypatch, list_of_type=lambda m, t, fullpath=False: ["Report"],
+          inspect_params_by_path=lambda m, p: {"VariableNames": ["[Wheat].Grain.Protien as Pro"]})
+    sid = primitives.open_model("Wheat").session_id
+    er = primitives.add_output(sid, ["[Wheat].Grain.Protein as Pro"])
+    assert er.ok is False and "already has a column named Pro" in er.error
+    assert primitives.add_output(sid, ["[Wheat].Grain.Protein as Protein"]).ok
 
 
 # --- sessions ------------------------------------------------------------------------------

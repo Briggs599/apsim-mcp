@@ -103,3 +103,16 @@ def test_unknown_cultivar_is_refused_when_it_runs(wheat):
     assert _edit(wheat, SOW, CultivarName="Hartogg").ok
     rm = primitives.run_model(wheat)
     assert rm.ok is False
+
+
+def test_a_bad_report_line_can_be_repaired(wheat):
+    assert primitives.add_output(wheat, ["[Wheat].Grain.Protien as Pro"]).ok
+    assert primitives.run_model(wheat).ok is False
+    model = primitives.REGISTRY.get(wheat).model
+    path = next(p for p in engine.model_paths(model) if p.endswith(".Report"))
+    lines = primitives.inspect(wheat, path=path).parameters["VariableNames"]
+    fixed = [v.replace("Protien", "Protein") for v in lines]
+    assert primitives.edit(wheat, path, {"VariableNames": fixed}, replace=True).ok
+    assert primitives.inspect(wheat, path=path).parameters["VariableNames"] == fixed
+    rm = primitives.run_model(wheat)
+    assert rm.ok, rm.error

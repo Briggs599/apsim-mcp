@@ -186,7 +186,7 @@ export_output(session_id, path="D:\\out\\maize_daily.csv")
 ```
 
 Tips:
-- Call `list_variables` before `add_output`. A name that doesn't exist gives an empty column, not an error.
+- Call `list_variables` before `add_output`. A name or event that doesn't exist makes the next run fail.
 - `events=["[Clock].EndOfDay"]` makes the report record every day. It replaces the report's events, so the whole report becomes daily, including columns like Yield. Read your harvest results first; they stay readable as the previous run.
 - `SWmm` is a per-layer array and becomes one column per layer.
 - `resample` gives means (`daily`, `monthly`, `seasonal` for calendar quarters, `yearly`). For monthly drainage totals, use the CSV or ask the assistant to sum the rows.
