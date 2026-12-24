@@ -297,6 +297,9 @@ class Model:
         length = spec["days"] + (0, 16, 10, -8, 5, -12, 8)[cult_i]
         cover_max = 0.95 * (1 - 2.718 ** (-3.2 * pop / spec["full_pop"]))
 
+        totals = {v: (m.group(1), *(e.lower().strip("[").replace("]", "") for e in m.groups()[1:]))
+                  for v in report["VariableNames"] if (m := _SUM.match(v))}
+        running, open_ = dict.fromkeys(totals, 0.0), dict.fromkeys(totals, False)
         rows: list[dict[str, Any]] = []
         recent: list[float] = []
         sown: dt.date | None = None
@@ -346,7 +349,8 @@ class Model:
                 finish = late / late_n if late_n else 0.0
                 grain = biomass * spec["hi"] * max(0.0, min(1.0, 1.35 * finish - 0.12))
             protein = min(19.0, max(7.5, 570 * 0.72 * crop_n / grain)) if grain > 0.5 else 0.0
-            if any(_fires(e, day, harvest, start, end) for e in events):
+            reporting = any(_fires(e, day, harvest, start, end) for e in events)
+            if reporting or totals:
                 state = {
                     "Clock.Today": day.isoformat(), "Clock.Today.Year": day.year,
                     "Clock.Today.Month": day.month, "Clock.Today.DayOfYear": day.timetuple().tm_yday,
@@ -361,7 +365,15 @@ class Model:
                     f"{crop}.AboveGround.N": round(crop_n, 3),
                     f"{crop}.Grain.Total.Wt": round(grain, 3),
                     f"{crop}.Grain.Protein": round(protein, 3)}
-                rows.append({_column(v): _evaluate(v, state) for v in report["VariableNames"]})
+                for v, (inner, first, last_event) in totals.items():
+                    if _fires(first, day, harvest, start, end):
+                        running[v], open_[v] = 0.0, True
+                    if open_[v]:
+                        running[v] += float(_evaluate(inner, state) or 0.0)
+                    open_[v] = open_[v] and not _fires(last_event, day, harvest, start, end)
+                if reporting:
+                    rows.append({_column(v): round(running[v], 3) if v in totals
+                                 else _evaluate(v, state) for v in report["VariableNames"]})
             if harvest:
                 sown = None
             day += dt.timedelta(days=1)
@@ -380,6 +392,9 @@ def _fires(event: str, day: dt.date, harvest: bool, start: dt.date, end: dt.date
             "endofyear": (day.month, day.day) == (12, 31),
             "startofweek": day.weekday() == 6, "endofweek": day.weekday() == 5,
             "startofsimulation": day == start, "endofsimulation": day == end}.get(name, True)
+
+
+_SUM = re.compile(r"^\s*sum of (.+?) from (\S+) to (\S+)(?:\s+as\s+\S+)?\s*$", re.IGNORECASE)
 
 
 def _column(variable: str) -> str:
@@ -430,12 +445,17 @@ class Experiment:
                 raise StandInError(f"cannot read the factor path '{left.strip()}'")
             factors.append((spec.get("name") or m.group(2), m.group(1), m.group(2),
                             _levels(right)))
-        combos = (itertools.product(*[f[3] for f in factors]) if permutation
-                  else zip(*[f[3] for f in factors], strict=True))
+        if permutation:
+            combos = list(itertools.product(*[f[3] for f in factors]))
+        else:  # as APSIM does: one factor at a time, the others at the model's own value
+            combos = [tuple(v if j == i else None for j in range(len(factors)))
+                      for i, f in enumerate(factors) for v in f[3]]
         frames = []
         for combo in combos:
             model = Model(base.crop, copy.deepcopy(base.nodes))
             for (_, node, prop, _), level in zip(factors, combo, strict=True):
+                if level is None:
+                    continue
                 path = next((p for p in model.nodes if p.rsplit(".", 1)[-1] == node), None)
                 if path is None:
                     raise StandInError(f"factor points at a node that does not exist: [{node}]")

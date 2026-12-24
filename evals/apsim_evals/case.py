@@ -39,7 +39,7 @@ class Case:
     trap: str                 # the mistake this eval is built to catch
     fields: dict[str, Field]
     solve: Solve              # reference solution: gives the right answer on any engine
-    needs_tool: str = "run_model"  # a right answer needs a successful call to this tool
+    needs_tool: str = "run_model"  # a right answer needs a successful call to it; "a|b" is either
     setup: Setup | None = None    # puts files in the folder before the attempt
     verify: Verify | None = None  # checks files after the attempt
     set: str = "regression"       # "regression" must stay green; "hillclimb" is for improving

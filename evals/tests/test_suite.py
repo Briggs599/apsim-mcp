@@ -1,4 +1,4 @@
-"""The suite is complete and fair: 50 evals, none of which an empty answer can pass."""
+"""The suite is complete and fair: no eval is one that an empty answer can pass."""
 
 from __future__ import annotations
 
@@ -13,8 +13,8 @@ from apsim_evals.scoring import grade
 CASES = all_cases()
 
 
-def test_fifty_evals_across_every_category():
-    assert len(CASES) == 50
+def test_both_sets_and_every_category_are_covered():
+    assert collections.Counter(c.set for c in CASES) == {"regression": 40, "hillclimb": 20}
     assert set(collections.Counter(c.category for c in CASES)) == set(CATEGORIES)
 
 

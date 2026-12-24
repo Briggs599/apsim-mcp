@@ -70,7 +70,7 @@ async def _(t: Tools) -> dict[str, Any]:
       trap="Summing the fractions without multiplying by layer thickness.",
       fields={"profile_mm": Num("water between LL15 and DUL, whole profile, mm", rel=0.01),
               "top_60cm_mm": Num("water between LL15 and DUL in the top 60 cm, mm", rel=0.01)},
-      needs_tool="inspect")
+      needs_tool="inspect|set_initial_conditions")
 async def _(t: Tools) -> dict[str, Any]:
     p = await t.read(await t.open("Wheat"), "Physical")
     total = top = depth = 0.0

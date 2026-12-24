@@ -68,8 +68,8 @@ def grade(case: Case, answer: dict[str, Any] | None, want: dict[str, Any], calls
         ok = f.check(answer[key], want[key])
         out.append((key, ok, f"got {answer[key]!r}, expected {want[key]!r}"))
     if with_tools:
-        used = any(c.tool == case.needs_tool and c.ok for c in calls)
-        out.append((f"used {case.needs_tool}", used, "" if used else "no successful call"))
+        used = any(c.tool in case.needs_tool.split("|") and c.ok for c in calls)
+        out.append((f"used {case.needs_tool.replace('|', ' or ')}", used, "" if used else "no successful call"))
     return out
 
 
