@@ -116,3 +116,21 @@ def test_a_bad_report_line_can_be_repaired(wheat):
     assert primitives.inspect(wheat, path=path).parameters["VariableNames"] == fixed
     rm = primitives.run_model(wheat)
     assert rm.ok, rm.error
+
+
+def test_a_csv_of_scaled_rain_is_not_weather(wheat, tmp_path):
+    """There is no way to scale the rain: an exported table is refused as a weather file."""
+    assert primitives.add_output(
+        wheat, ["[Weather].Radn as radn", "[Weather].MaxT as maxt", "[Weather].MinT as mint",
+                "[Weather].Rain*0.8 as rain", "[Clock].Today.Year as year",
+                "[Clock].Today.DayOfYear as day"], events=["[Clock].EndOfDay"]).ok
+    assert primitives.run_model(wheat).ok
+    path = str(tmp_path / "drier.csv")
+    page = primitives.read_output(wheat, to_file=path)
+    assert page.ok, page.error
+    sid = primitives.open_model("Wheat").session_id
+    assert _edit(sid, "Clock", Start="1990-01-01", End="1991-12-31").ok
+    er = primitives.set_weather(sid, mode="met_file", met_path=path)
+    rm = primitives.run_model(sid) if er.ok else None
+    primitives.close_model(sid)
+    assert not er.ok or not rm.ok, "ran"
