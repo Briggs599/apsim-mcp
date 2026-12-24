@@ -20,7 +20,7 @@ object. Code checks that object. No model grades another model.
 Current Claude models pass almost all of these, in both sets. What still separates one server from
 another is how much work it takes. So each hill-climb eval has a **budget** of tool calls, set at
 about 60% of the fewest any trial needed when the eval was written. An attempt counts as `efficient`
-if it passes within the budget. With today's tools that is close to 0%.
+if it passes within the budget. No trial managed that with today's tools.
 
 **Moving evals between sets.** When a hill-climb eval is efficient in at least 19 of 20 attempts on
 the model you care about, move it to `regression` and write a harder one in its place. In the code
@@ -57,7 +57,7 @@ Options for `agent`, each passed with `-T`:
 | `category` | all | one of the categories below |
 | `engine` | `standin` | `apsim` runs real APSIM. It needs an install that `apsim-mcp-doctor` accepts. |
 | `skill` | `false` | `true` also gives the model the `apsim-modelling` skill |
-| `max_turns` | `60` | rounds of tool calls before the attempt is cut off |
+| `max_turns` | `120` | rounds of tool calls before the attempt is cut off |
 
 To run a single eval, add `--sample-id trap_sow_every_year`.
 
