@@ -1,0 +1,36 @@
+[project]
+name = "apsim-mcp-evals"
+version = "0.1.0"
+description = "Agent evals for apsim-mcp, built on Inspect AI."
+readme = "README.md"
+requires-python = ">=3.11,<3.15"
+license = "Apache-2.0"
+dependencies = [
+    "apsim-mcp",
+    "inspect-ai>=0.3.298,<0.4",
+]
+
+[project.optional-dependencies]
+# Install the client for the model you want to test, e.g. `uv sync --extra anthropic`.
+anthropic = ["anthropic"]
+openai = ["openai"]
+google = ["google-genai"]
+dev = ["pytest>=8.0", "ruff>=0.15"]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["apsim_evals"]
+
+[tool.uv.sources]
+apsim-mcp = { path = "..", editable = true }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["apsim: needs a real APSIM install (APSIM_BIN_PATH)."]
+
+[tool.ruff]
+extend = "../pyproject.toml"
+src = [".", "tests"]
