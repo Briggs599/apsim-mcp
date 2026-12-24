@@ -84,3 +84,28 @@ def test_tool_log_pairs_calls_with_results():
                         error=ToolCallError("unknown", "it broke")),
     ]
     assert [c.ok for c in tool_log(messages)] == [True, False]
+
+
+def test_simulations_counts_treatments_and_failed_runs():
+    from apsim_evals.client import Call
+    from apsim_evals.scoring import simulations
+
+    two = [{"name": "N", "values": [0, 80, 160]}, {"name": "D", "values": [50, 100]}]
+    assert simulations(Call("run_model", {}, {"ok": False})) == 1
+    assert simulations(Call("run_model", {"factors": two}, {"ok": True})) == 6
+    assert simulations(Call("run_model", {"factors": two, "permutation": False}, {"ok": True})) == 5
+    assert simulations(Call("run_points", {"points": [1, 2, 3]}, {"ok": True})) == 3
+    assert simulations(Call("read_output", {}, {"ok": True})) == 0
+
+
+def test_going_over_the_simulation_limit_fails():
+    from apsim_evals.case import CASES, all_cases
+    from apsim_evals.client import Call
+
+    all_cases()
+    case = CASES["limited_best_plan"]
+    want = {"score": 100.0, **dict.fromkeys([k for k in case.fields if k != "score"], "1")}
+    one = Call("run_model", {}, {"ok": True})
+    ok = {n: p for n, p, _ in grade(case, want, want, [one] * case.max_sims)}
+    over = {n: p for n, p, _ in grade(case, want, want, [one] * (case.max_sims + 1))}
+    assert all(ok.values()) and [n for n, p in over.items() if not p] == ["ran at most 20 simulations"]

@@ -323,3 +323,56 @@ def test_engine_saved_model_runs_after_the_session_closes(wheat, tmp_path):
 def test_engine_layer_count_is_checked(wheat):
     er = primitives.edit(wheat, _path(wheat, "Models.Soils.Physical"), {"BD": [1.6, 1.6]})
     assert er.ok is False and "one per layer" in er.error
+
+
+# --- found by Claude while it took the evals -------------------------------------------------
+def test_resample_honours_agg_and_leaves_empty_periods_null():
+    import pandas as pd
+
+    from apsim_mcp import frames
+
+    f = pd.DataFrame({"Clock.Today": ["2001-01-01", "2001-01-02", "2001-03-01"],
+                      "Rain": [3.0, 4.0, 5.0], "T": [10.0, 20.0, 30.0]})
+    out = frames.resample(f, "Clock.Today", ["Rain", "T"], [], "MS", {"Rain": "sum"})
+    assert out["Rain"].tolist()[0] == 7.0 and out["Rain"].isna().tolist() == [False, True, False]
+    assert out["T"].tolist()[0] == 15.0
+    assert frames.resample(f, "Clock.Today", ["Rain"], [], "MS")["Rain"].tolist()[0] == 3.5
+    f["N"] = ["0", "0", "80"]
+    split = frames.resample(f, "Clock.Today", ["Rain", "T"], ["N"], "MS", {"Rain": "sum"})
+    assert split.columns.tolist() == ["N", "Clock.Today", "Rain", "T"]
+    assert split[["Rain", "T"]].values.tolist() == [[7.0, 15.0], [5.0, 30.0]]
+
+
+def test_reading_after_a_failed_run_says_the_rows_are_older(reg, monkeypatch, tmp_path):  # noqa: F811
+    frame = pd.DataFrame({"Yield": [3000.0, 3200.0]})
+    sid = _open_and_run(monkeypatch, frame,
+                        load_model=lambda source, source_type="example": (FAKE_MODEL, str(tmp_path)))
+    assert not any("FAILED" in n for n in primitives.read_output(sid).notes)
+    good = primitives.engine.run_model
+
+    def dies(m):
+        raise RuntimeError("no weather")
+
+    monkeypatch.setattr(primitives.engine, "run_model", dies)
+    assert primitives.run_model(sid).ok is False
+    assert "FAILED" in primitives.read_output(sid).notes[0]
+    monkeypatch.setattr(primitives.engine, "run_model", good)
+    assert primitives.run_model(sid).ok
+    assert not any("FAILED" in n for n in primitives.read_output(sid).notes)
+
+
+def test_set_weather_refuses_a_file_that_is_not_met(reg, monkeypatch, tmp_path):  # noqa: F811
+    attached = []
+    _wire(monkeypatch, set_weather_met=lambda m, p: attached.append(p),
+          clock_years=lambda m: (1900, 2000))
+    monkeypatch.delenv("APSIM_MCP_UPLOAD_DIR", raising=False)
+    sid = primitives.open_model("Wheat").session_id
+    bad = tmp_path / "w.csv"
+    bad.write_text("Clock.Today,Rain\n2001-01-01,3\n")
+    res = primitives.set_weather(sid, mode="met_file", met_path=str(bad))
+    assert res.ok is False and "not a readable .met" in res.error and not attached
+    met = tmp_path / "w.met"
+    met.write_text("[weather.met.weather]\nyear day radn maxt mint rain\n() () (MJ/m^2) (oC) (oC) (mm)\n"
+                   + "".join(f"2003 {d} 20 30 15 0\n" for d in range(1, 366)))
+    res = primitives.set_weather(sid, mode="met_file", met_path=str(met))
+    assert res.ok and any("outside the file's years" in n for n in res.notes)

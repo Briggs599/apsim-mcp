@@ -50,6 +50,18 @@ class Num(Field):
 
 
 @dataclass(frozen=True)
+class AtLeast(Field):
+    """A number that reaches ``share`` of the reference. For searches with no single right answer;
+    the eval's ``verify`` must check that the number is true."""
+
+    share: float = 1.0
+
+    def passes(self, got: Any, want: Any) -> bool:
+        g, w = as_number(got), as_number(want)
+        return g is not None and w is not None and g >= self.share * w
+
+
+@dataclass(frozen=True)
 class Text(Field):
     """The same text, ignoring case and spacing."""
 
