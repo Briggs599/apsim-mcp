@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import collections
+from pathlib import Path
 
 import pytest
 
+from apsim_evals import CANARY, cases
 from apsim_evals.case import CATEGORIES, WRONG, all_cases
 from apsim_evals.checks import NoAnswer
 from apsim_evals.scoring import grade
@@ -42,3 +44,12 @@ def test_empty_answer_fails(case):
     want = {k: None if isinstance(f, NoAnswer) else 1 for k, f in case.fields.items()}
     results = grade(case, dict.fromkeys(case.fields), want, [])
     assert not all(ok for _, ok, _ in results)
+
+
+def test_every_case_file_has_the_canary():
+    for path in (Path(cases.__file__).parent).glob("*.py"):
+        assert CANARY in path.read_text("utf-8"), path.name
+
+
+def test_only_the_hill_climb_set_has_a_budget():
+    assert all((c.budget is not None) == (c.set == "hillclimb") for c in CASES)

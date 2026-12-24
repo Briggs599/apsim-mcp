@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from apsim_evals.checks import Flag, NoAnswer, Num, Text, Years
+from apsim_evals.checks import DayMonth, Flag, NoAnswer, Num, Text, Years
 
 
 @pytest.mark.parametrize(("got", "want", "ok"), [
@@ -44,3 +44,14 @@ def test_years_any_order_no_repeats():
 def test_no_answer_only_takes_null():
     f = NoAnswer("x")
     assert f.check(None, None) and not f.check(0, None) and not f.check("unknown", None)
+
+
+@pytest.mark.parametrize(("got", "ok"), [
+    ("1-may", True), ("01-May", True), ("1 May", True), ("2-may", False), ("1-mar", False),
+    ("May 1", False), (None, False)])
+def test_day_month(got, ok):
+    assert DayMonth("d").passes(got, "1-may") is ok
+
+
+def test_a_huge_whole_number_fails_quietly():
+    assert not Num("n").passes(10 ** 400, 5)

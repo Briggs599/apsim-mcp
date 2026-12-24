@@ -13,27 +13,36 @@ import anyio
 from .case import Case, Outcome
 from .client import Call, connect
 
-_BLOCK = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
+_FENCE = re.compile(r"```[ \t]*(?:json)?\s*(\{.*?)(?:```|\Z)", re.DOTALL | re.IGNORECASE)
 
 
 def parse_answer(text: str) -> dict[str, Any] | None:
-    """The last JSON object in the reply: a fenced block, or a bare object at the end."""
-    for raw in reversed(_BLOCK.findall(text or "")):
+    """The last JSON object in the reply, fenced or bare. If the last fenced block is broken or
+    cut off, there is no answer: an earlier draft doesn't count."""
+    text = text or ""
+    fence = next(reversed(list(_FENCE.finditer(text))), None)
+    late = _last_object(text, fence.end() if fence else 0)
+    if late is not None or fence is None:
+        return late
+    try:
+        obj = json.loads(fence.group(1))
+    except (ValueError, RecursionError):
+        return None
+    return obj if isinstance(obj, dict) else None
+
+
+def _last_object(text: str, start: int) -> dict[str, Any] | None:
+    decoder, found = json.JSONDecoder(), None
+    pos = text.find("{", start)
+    while pos >= 0:
         try:
-            obj = json.loads(raw)
-        except ValueError:
-            continue
-        if isinstance(obj, dict):
-            return obj
-    decoder = json.JSONDecoder()
-    for m in reversed(list(re.finditer(r"\{", text or ""))):
-        try:
-            obj, _ = decoder.raw_decode(text, m.start())
-        except ValueError:
-            continue
-        if isinstance(obj, dict):
-            return obj
-    return None
+            obj, end = decoder.raw_decode(text, pos)
+        except (ValueError, RecursionError):
+            end = pos + 1
+        else:
+            found = obj if isinstance(obj, dict) else found
+        pos = text.find("{", end)
+    return found
 
 
 _REFERENCES: dict[tuple[str, str], dict[str, Any]] = {}
@@ -68,14 +77,25 @@ def grade(case: Case, answer: dict[str, Any] | None, want: dict[str, Any], calls
         ok = f.check(answer[key], want[key])
         out.append((key, ok, f"got {answer[key]!r}, expected {want[key]!r}"))
     if with_tools:
-        used = any(c.tool in case.needs_tool.split("|") and c.ok for c in calls)
-        out.append((f"used {case.needs_tool.replace('|', ' or ')}", used, "" if used else "no successful call"))
+        used = any(_counts(c, case.needs_tool) for c in calls)
+        out.append((f"used {case.needs_tool.replace('|', ' or ')}", used,
+                    "" if used else "no successful call"))
     return out
+
+
+def _counts(call: Call, needs: str) -> bool:
+    """A successful call to a needed tool. Listing a model's nodes is not reading a setting, so
+    inspect only counts with a path."""
+    return call.ok and call.tool in needs.split("|") and (
+        call.tool != "inspect" or bool(call.args.get("path")))
 
 
 async def verify_files(case: Case, answer: dict[str, Any] | None, engine: str,
                        workdir: Path) -> list[Outcome]:
     if case.verify is None:
         return []
-    async with connect(engine, workdir) as tools:
-        return await case.verify(tools, answer or {})
+    try:
+        async with connect(engine, workdir) as tools:
+            return await case.verify(tools, answer or {})
+    except Exception as e:  # a bad file must fail this attempt, not stop the whole run
+        return [("files can be checked", False, f"{type(e).__name__}: {e}"[:300])]

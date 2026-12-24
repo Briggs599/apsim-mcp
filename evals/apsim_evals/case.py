@@ -43,6 +43,7 @@ class Case:
     setup: Setup | None = None    # puts files in the folder before the attempt
     verify: Verify | None = None  # checks files after the attempt
     set: str = "regression"       # "regression" must stay green; "hillclimb" is for improving
+    budget: int | None = None     # tool calls a good toolset should need (hill-climb only)
 
     def prompt(self) -> str:
         keys = "\n".join(f'- "{k}": {f.about}' for k, f in self.fields.items())
@@ -55,7 +56,8 @@ WRONG: dict[str, Solve] = {}  # one solution per eval that falls into its trap
 
 def case(id: str, category: str, *, question: str, trap: str, fields: dict[str, Field],
          needs_tool: str = "run_model", setup: Setup | None = None,
-         verify: Verify | None = None, set: str = "regression") -> Callable[[Solve], Solve]:
+         verify: Verify | None = None, set: str = "regression",
+         budget: int | None = None) -> Callable[[Solve], Solve]:
     """Register an eval. The decorated function is its reference solution."""
     if category not in CATEGORIES or set not in SETS:
         raise ValueError(f"unknown category or set: {category!r}, {set!r}")
@@ -63,7 +65,8 @@ def case(id: str, category: str, *, question: str, trap: str, fields: dict[str, 
     def register(solve: Solve) -> Solve:
         if id in CASES:
             raise ValueError(f"two evals share the id {id!r}")
-        CASES[id] = Case(id, category, question, trap, fields, solve, needs_tool, setup, verify, set)
+        CASES[id] = Case(id, category, question, trap, fields, solve, needs_tool, setup, verify, set,
+                         budget)
         return solve
 
     return register
