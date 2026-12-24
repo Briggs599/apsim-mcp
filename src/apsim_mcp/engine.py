@@ -9,6 +9,7 @@ in the pure suite.
 from __future__ import annotations
 
 import functools
+import re
 import threading
 from collections.abc import Callable
 from typing import Any, Optional, TypeVar
@@ -442,6 +443,32 @@ def _load_clr() -> Optional[str]:
     return None
 
 
+def _bound_requests() -> None:
+    """Give every ``requests`` call without a timeout the socket default. apsimNGpy calls
+    ``requests.get(url)`` for POWER and SoilGrids, and requests ignores the socket default,
+    so a stalled server would block the call, and the engine lock, for good."""
+    import functools
+    import socket
+
+    try:
+        from requests.sessions import Session
+    except ImportError:
+        return
+    original = Session.request
+    if getattr(original, "_apsim_mcp_bounded", False):
+        return
+
+    @functools.wraps(original)
+    def request(self: Any, method: Any, url: Any, *args: Any, **kwargs: Any) -> Any:
+        # timeout is the 7th optional argument of Session.request
+        if len(args) < 7 and kwargs.get("timeout") is None:
+            kwargs["timeout"] = socket.getdefaulttimeout()
+        return original(self, method, url, *args, **kwargs)
+
+    request._apsim_mcp_bounded = True  # type: ignore[attr-defined]
+    Session.request = request  # type: ignore[method-assign]
+
+
 def ensure_engine() -> None:
     """Configure the engine and start it. Fail-closed early with an actionable message if
     the engine isn't set up OR disk is critically low (``check_engine_ready``); pin
@@ -469,6 +496,7 @@ def ensure_engine() -> None:
         socket.setdefaulttimeout(float(os.environ.get("APSIM_MCP_NET_TIMEOUT", "45")))
     except (TypeError, ValueError):
         socket.setdefaulttimeout(45.0)
+    _bound_requests()
 
     os.chdir(workdir())
     reason = _point_apsimngpy_at_bin() or _load_clr()
@@ -703,9 +731,17 @@ def model_paths(model: Any) -> list[str]:
         return []
 
 
+_TYPE_NAME_RE = re.compile(r"[A-Za-z_]\w*(\.[A-Za-z_]\w*)*")
+
+
 def list_of_type(model: Any, model_type: str, fullpath: bool = False) -> list[str]:
     """Names (or full paths) of every node of an APSIM type, e.g. 'Models.PMF.Plant',
-    'Models.Manager', 'Models.Report', 'Models.Core.Simulation'. [] on failure."""
+    'Models.Manager', 'Models.Report', 'Models.Core.Simulation'. [] on failure.
+
+    Raises ValueError unless ``model_type`` is a plain dotted class name: apsimNGpy passes
+    a string it does not know to ``eval``, so anything else could run code."""
+    if not _TYPE_NAME_RE.fullmatch(str(model_type)):
+        raise ValueError("node_type must be an APSIM class name such as 'Models.Manager'")
     try:
         return [str(x) for x in model.inspect_model(model_type, fullpath=fullpath)]
     except Exception:
@@ -899,9 +935,9 @@ def _resolve_years(model: Any, start: Optional[int], end: Optional[int]) -> tupl
     return s, e, how
 
 
-# NASA POWER's daily record starts on 1 Jan 1981. Years before that get an error reply,
-# which apsimNGpy 1.5.6 surfaces as KeyError: 'properties'.
-NASA_POWER_FIRST_YEAR = 1981
+# NASA POWER's daily temperature and rain start on 1 Jan 1981, but its solar radiation starts
+# on 1 Jan 1984. Before that radiation comes back as the fill value -999, and a crop can't grow.
+NASA_POWER_FIRST_YEAR = 1984
 
 
 def check_power_years(start: int, end: int, how: str) -> None:
@@ -914,7 +950,7 @@ def check_power_years(start: int, end: int, how: str) -> None:
     where = ("the model's Clock runs" if how == "clock" else "you asked for") + f" {start}-{end}"
     if start < NASA_POWER_FIRST_YEAR:
         raise ValueError(
-            f"NASA POWER daily data starts in {NASA_POWER_FIRST_YEAR}; {where}. Pass start "
+            f"NASA POWER has solar radiation only from {NASA_POWER_FIRST_YEAR}; {where}. Pass start "
             f"and end years from {NASA_POWER_FIRST_YEAR} on, e.g. start=1990, end=2020, or "
             "use source='silo' for an Australian site (SILO starts in 1889).")
     if end > last:
@@ -967,6 +1003,12 @@ def set_weather_web(model: Any, lat: float, lon: float,
                            f"{s}-{e}: {detail}") from exc
     tav = amp = None
     if os.path.isfile(path):
+        gaps = metfile.fill_value_days(path)
+        if gaps:
+            raise RuntimeError(
+                f"{source} returned no data for " + ", ".join(
+                    f"{c} on {n} day(s)" for c, n in gaps.items())
+                + f" in {s}-{e}. The weather was not usable; try other years.")
         tav, amp = metfile.fix_tav_amp_file(path)
     aligned: Optional[bool] = None
     why: Optional[str] = None
