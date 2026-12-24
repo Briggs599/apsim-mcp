@@ -141,7 +141,8 @@ def test_save_model_waits_for_the_session():
     assert not hasattr(primitives._check_point, "__wrapped__")
 
 
-def test_saved_model_keeps_its_downloaded_weather(reg, monkeypatch, tmp_path):  # noqa: F811
+@pytest.mark.parametrize("relative", [False, True])
+def test_saved_model_keeps_its_downloaded_weather(relative, reg, monkeypatch, tmp_path):  # noqa: F811
     scratch, out = tmp_path / "scratch", tmp_path / "out"
     (scratch / "weather").mkdir(parents=True)
     out.mkdir()
@@ -150,7 +151,7 @@ def test_saved_model_keeps_its_downloaded_weather(reg, monkeypatch, tmp_path):  
 
     def save(m, path):
         with open(path, "w", encoding="utf-8") as f:
-            json.dump({"Children": [{"FileName": str(met)}, {"FileName": "%root%/a.met"}]}, f)
+            json.dump({"Children": [{"FileName": "weather/nasa_1.met" if relative else str(met)}, {"FileName": "%root%/a.met"}]}, f)
         return path
 
     _wire(monkeypatch, save_model_to=save,
@@ -258,7 +259,7 @@ def test_engine_one_at_a_time_design(wheat):
         {"name": "P", "path": "[Sow using a variable rule].Script.Population",
          "values": [60, 90]}])
     assert rm.ok, rm.error
-    page = primitives.read_output(wheat, mode="aggregate", group_by=["SimulationName"],
+    page = primitives.read_output(wheat, mode="aggregate", group_by=["SimulationID"],
                                   agg={"Yield": "mean"})
     assert page.ok and len(page.rows) == 5, page.rows   # crossed would be 6, paired 2 or 3
 
@@ -297,7 +298,9 @@ def test_engine_saved_model_runs_after_the_session_closes(wheat, tmp_path):
     assert first.ok, first.error
     want = primitives.read_output(wheat, mode="rows", select=["Yield"]).rows
     saved = primitives.save_model(wheat, str(tmp_path / "keep.apsimx"))
-    assert saved["ok"] and "downloaded.met" in saved["note"], saved
+    doc = (tmp_path / "keep.apsimx").read_text("utf-8-sig")
+    names = [line.strip() for line in doc.splitlines() if '"FileName"' in line]
+    assert saved["ok"] and "downloaded.met" in saved["note"], (saved["note"], names)
     primitives.close_model(wheat)
     again = primitives.open_model(str(tmp_path / "keep.apsimx"), source_type="path")
     assert again.ok, again.error

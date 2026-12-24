@@ -1537,12 +1537,23 @@ def _keep_weather(path: str, scratch: str) -> list[str]:
         doc = json.load(f)
     copied: dict[str, str] = {}
 
+    def in_scratch(name: Any) -> Optional[str]:
+        """The file ``name`` points at, if it is in the scratch folder. APSIM may write the
+        name relative to the model's working copy or to the file it is saving."""
+        if not isinstance(name, str) or not name or name.startswith("%"):
+            return None
+        name = name.replace("\\", os.sep)
+        for folder in (scratch, os.path.dirname(path)):
+            full = os.path.realpath(os.path.join(folder, name))
+            if os.path.isfile(full) and _is_within(full, os.path.realpath(scratch)):
+                return full
+        return None
+
     def walk(node: Any) -> None:
         if not isinstance(node, dict):
             return
-        name = node.get("FileName")
-        if isinstance(name, str) and name and os.path.isfile(name) and _is_within(
-                os.path.realpath(name), os.path.realpath(scratch)):
+        name = in_scratch(node.get("FileName"))
+        if name:
             if name not in copied:
                 base = os.path.basename(name)
                 target = os.path.join(os.path.dirname(path), base)
