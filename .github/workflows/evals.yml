@@ -1,0 +1,95 @@
+# Checks the evals themselves (evals/), not a model: every reference solution must pass and
+# an empty answer must never pass. Once on the stand-in engine, once on real APSIM.
+# No API key is needed. To score a model, run this workflow by hand with a model name; that
+# job needs the matching API key as a repository secret and costs money.
+
+name: Evals
+
+on:
+  pull_request:
+    paths: ["evals/**", "src/**", "packaging/claude-code/skills/**", ".github/workflows/evals.yml"]
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Model to score, e.g. anthropic/claude-opus-5-6. Empty: only check the evals."
+        required: false
+        default: ""
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  APSIM_REVISION: "8065"  # keep in step with engine.yml
+  PYTHONUNBUFFERED: "1"
+
+defaults:
+  run:
+    working-directory: evals
+
+jobs:
+  standin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.13"
+      - run: uv sync --locked --extra dev
+      - run: uv run --no-sync pytest -q
+      - name: Reference solutions pass, empty answers fail
+        run: |
+          uv run --no-sync inspect eval apsim_evals/tasks.py@oracle apsim_evals/tasks.py@null --model mockllm/model --display plain --log-dir logs
+          uv run --no-sync python -m apsim_evals.show logs --task oracle --require 1
+          uv run --no-sync python -m apsim_evals.show logs --task null --require 0
+
+  apsim:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      # Same APSIM install as engine.yml; see the comments there.
+      - name: Install SQLite
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          for attempt in 1 2 3; do sudo apt-get update -q && break; sleep 10; done
+          sudo apt-get install -yq --no-install-recommends libsqlite3-dev
+      - uses: actions/cache@v6
+        id: apsim-cache
+        with:
+          path: ~/.cache/apsim
+          key: apsim-deb-${{ env.APSIM_REVISION }}
+      - name: Download APSIM
+        if: steps.apsim-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/.cache/apsim
+          curl --fail --location --retry 3 --retry-delay 15 \
+            --output ~/.cache/apsim/apsim.deb \
+            "https://builds.apsim.info/api/nextgen/download/${APSIM_REVISION}/Linux"
+          dpkg-deb --info ~/.cache/apsim/apsim.deb
+      - name: Install APSIM
+        run: sudo dpkg -x ~/.cache/apsim/apsim.deb /
+      - run: uv sync --locked --extra dev
+      - run: uv run --no-sync apsim-mcp-doctor
+      - name: Reference solutions pass, empty answers fail
+        run: |
+          uv run --no-sync inspect eval apsim_evals/tasks.py@oracle apsim_evals/tasks.py@null -T engine=apsim --model mockllm/model --max-samples 3 --display plain --log-dir logs
+          uv run --no-sync python -m apsim_evals.show logs --task oracle --require 1
+          uv run --no-sync python -m apsim_evals.show logs --task null --require 0
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: evals-apsim-logs
+          path: evals/logs
