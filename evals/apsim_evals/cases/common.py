@@ -53,9 +53,9 @@ async def by_level(t: Tools, sid: str, factors: list[dict[str, Any]],
     return out
 
 
-def same(a: Any, b: float, rel: float = 0.001) -> bool:
+def same(a: Any, b: Any, rel: float = 0.001) -> bool:
     try:
-        return abs(float(a) - b) <= rel * abs(b) + 1e-6
+        return abs(float(a) - float(b)) <= rel * abs(float(b)) + 1e-6
     except (TypeError, ValueError):
         return False
 

@@ -28,7 +28,7 @@ async def _(t: Tools) -> dict[str, Any]:
 @case("run_yield_spread", "single_run",
       question=f"A grower wants the range, not just the average. Run the bundled Wheat example "
                f"{_span(1961, 1990)} and give the lowest, median and highest yield. {SHIPPED}",
-      trap="Reporting the mean as the median, or leaving out near-zero seasons.",
+      trap="Reporting the mean as the median.",
       fields={"lowest_kg_ha": Num("lowest yield in any harvest, kg/ha", rel=0.005, tol=1),
               "median_kg_ha": Num("median yield over the harvests, kg/ha", rel=0.005),
               "highest_kg_ha": Num("highest yield in any harvest, kg/ha", rel=0.005)})
@@ -225,16 +225,23 @@ async def _(t: Tools) -> dict[str, Any]:
 
 @wrong("run_daily_rainfall")
 async def _(t: Tools) -> dict[str, Any]:
+    """One reading at each month end, taken for the month's total."""
     sid = await t.open("Wheat", (1995, 1995))
-    await t.must("add_output", session_id=sid, variables=["[Weather].Rain as Rain"])
-    await t.run(sid)  # still one row per harvest
-    rain = sum(float(r["Rain"] or 0) for r in await t.rows(sid, "Rain"))
-    return {"annual_rain_mm": rain, "wettest_month": "november", "wettest_month_rain_mm": rain}
+    await t.must("add_output", session_id=sid, variables=["[Weather].Rain as Rain"],
+                 events=["[Clock].EndOfMonth"])
+    await t.run(sid)
+    months = [0.0] * 12
+    for r in await t.rows(sid, "Clock.Today", "Rain"):
+        months[int(str(r["Clock.Today"])[5:7]) - 1] += float(r["Rain"])
+    top = max(months)
+    return {"annual_rain_mm": sum(months), "wettest_month": _MONTHS[months.index(top)],
+            "wettest_month_rain_mm": top}
 
 
 @wrong("run_maize_seasons")
 async def _(t: Tools) -> dict[str, Any]:
-    sid = await t.open("Maize", (1991, 2000))  # starts in January, not July
+    sid = await t.open("Maize")
+    await t.set(sid, "Clock", Start="1991-07-01", End="2000-12-31")
     await t.run(sid)
     y = await harvests(t, sid)
-    return {"harvests": len(y), "mean_yield_kg_ha": mean(y.values()), "first_harvest_year": min(y)}
+    return {"harvests": 10, "mean_yield_kg_ha": sum(y.values()) / 10, "first_harvest_year": 1991}

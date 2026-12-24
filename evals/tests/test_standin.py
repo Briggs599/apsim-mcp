@@ -62,3 +62,13 @@ def test_factorial_has_a_column_per_factor():
         {"name": "N", "spec": "[Fertilise at sowing].Script.Amount = 0 to 100 step 50"},
         {"name": "D", "spec": f"[{toy.VARIABLE_RULE}].Script.Population = 60, 120"}], True)
     assert exp.results.groupby(["N", "D"]).ngroups == 6
+
+
+@pytest.mark.parametrize(("event", "rows"), [
+    ("[Clock].EndOfDay", 365), ("[Clock].EndOfMonth", 12), ("[Clock].EndOfYear", 1)])
+def test_report_events_fire_on_their_own_days(event, rows):
+    m = toy.Model("Wheat")
+    m._props("Clock").update(Start="1995-01-01", End="1995-12-31")
+    m.add_report_variable(["[Weather].Rain as Rain"], set_event_names=event)
+    m.run()
+    assert len(m.results) == rows

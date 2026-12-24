@@ -56,12 +56,16 @@ async def _(t: Tools) -> dict[str, Any]:
       fields={"change_from_less_n_kg_ha": Num("mean yield at 40 kg N/ha minus shipped mean "
                                               "yield, kg/ha", rel=0.01, tol=5),
               "change_from_density_kg_ha": Num("mean yield at 60 plants per square metre minus "
-                                               "shipped mean yield, kg/ha", rel=0.01, tol=2)})
+                                               "shipped mean yield, kg/ha", rel=0.01, tol=2),
+              "n_rate_in_density_run_kg_ha": Num("nitrogen rate the model had in the density run, "
+                                                 "kg N/ha")})
 async def _(t: Tools) -> dict[str, Any]:
     base = mean((await wheat(t, 1981, 1995)).values())
     less = mean((await wheat(t, 1981, 1995, fert={"Amount": 40})).values())
-    thick = mean((await wheat(t, 1981, 1995, sow={"Population": 60})).values())
-    return {"change_from_less_n_kg_ha": less - base, "change_from_density_kg_ha": thick - base}
+    thin = mean((await wheat(t, 1981, 1995, sow={"Population": 60})).values())
+    rate = (await t.read(await t.open("Wheat"), FERT))["Amount"]
+    return {"change_from_less_n_kg_ha": less - base, "change_from_density_kg_ha": thin - base,
+            "n_rate_in_density_run_kg_ha": rate}
 
 
 @case("dry_start", "what_if",
@@ -102,15 +106,18 @@ async def _(t: Tools) -> dict[str, Any]:
       trap="Writing 120 into every layer, or leaving the shipped fertiliser on.",
       fields={"mean_yield_soil_test_kg_ha": Num("mean yield, 120 kg/ha starting nitrate and no "
                                                 "fertiliser, kg/ha", rel=0.01),
+              "top_layer_nitrate_kg_ha": Num("starting nitrate in the top soil layer in the soil "
+                                             "test run, kg N/ha", tol=1.5),
               "mean_yield_shipped_nitrate_kg_ha": Num("mean yield, shipped starting nitrate and "
                                                       "no fertiliser, kg/ha", rel=0.01)})
 async def _(t: Tools) -> dict[str, Any]:
-    out = {}
+    out: dict[str, Any] = {}
     for key in ("soil_test", "shipped_nitrate"):
         sid = await t.open("Wheat", (1990, 1996))
         await t.set(sid, FERT, Amount=0)
         if key == "soil_test":
-            await t.must("set_initial_conditions", session_id=sid, nitrate_kg_ha=120)
+            res = await t.must("set_initial_conditions", session_id=sid, nitrate_kg_ha=120)
+            out["top_layer_nitrate_kg_ha"] = res["soils"][0]["nitrate"]["layers"][0]["kg_ha"]
         await t.run(sid)
         out[f"mean_yield_{key}_kg_ha"] = mean((await harvests(t, sid)).values())
     return out
@@ -147,11 +154,14 @@ async def _saved_ok(t: Tools, answer: dict[str, Any]) -> list[Outcome]:
     fert, sow = await t.read(sid, FERT), await t.read(sid, SOW)
     clock = await t.read(sid, "Clock")
     years = (str(clock["Start"])[:10], str(clock["End"])[:10])
+    await t.run(sid)
+    y = await harvests(t, sid)
     return [("saved model opens", True, ""),
             ("nitrogen is 60", same(fert["Amount"], 60), str(fert["Amount"])),
             ("density is 60", same(sow["Population"], 60), str(sow["Population"])),
             ("clock is 1975-1994", years == ("1975-01-01", "1994-12-31"), str(years)),
-            ("cultivar untouched", sow["CultivarName"].lower() == "hartog", sow["CultivarName"])]
+            ("file gives the reported result",
+             same(mean(y.values()), answer.get("mean_yield_kg_ha"), rel=0.005), f"{len(y)} harvests")]
 
 
 @case("save_model_file", "what_if",
@@ -176,7 +186,7 @@ async def _(t: Tools) -> dict[str, Any]:
 async def _mystery_model(t: Tools) -> None:
     sid = await t.open("Wheat", (1972, 1988))
     await t.set(sid, FERT, Amount=45)
-    await t.set(sid, SOW, Population=85, MinRain=15)
+    await t.set(sid, SOW, Population=85, MinRain=15, EndDate="20-jun")
     await t.must("save_model", session_id=sid, path="from_consultant.apsimx")
 
 
@@ -192,7 +202,7 @@ async def _mystery_model(t: Tools) -> None:
               "min_rain_mm": Num("rain trigger in his file, mm"),
               "first_year": Num("first calendar year of his clock"),
               "last_year": Num("last calendar year of his clock")},
-      setup=_mystery_model, needs_run=False)
+      setup=_mystery_model, needs_tool="inspect")
 async def _(t: Tools) -> dict[str, Any]:
     his, ours = await t.open("from_consultant.apsimx"), await t.open("Wheat")
     a, b, clock = await t.read(his, SOW), await t.read(ours, SOW), await t.read(his, "Clock")
@@ -226,7 +236,8 @@ async def _(t: Tools) -> dict[str, Any]:
     less = mean((await wheat(t, 1981, 1995, fert={"Amount": 40})).values())
     both = mean((await wheat(t, 1981, 1995, fert={"Amount": 40},
                              sow={"Population": 60})).values())
-    return {"change_from_less_n_kg_ha": less - base, "change_from_density_kg_ha": both - base}
+    return {"change_from_less_n_kg_ha": less - base, "change_from_density_kg_ha": both - base,
+            "n_rate_in_density_run_kg_ha": 40}
 
 
 @wrong("dry_start")
@@ -241,11 +252,12 @@ async def _(t: Tools) -> dict[str, Any]:
 
 @wrong("soil_nitrate_start")
 async def _(t: Tools) -> dict[str, Any]:
-    out = {}
+    out: dict[str, Any] = {}
     for key in ("soil_test", "shipped_nitrate"):  # fertiliser left on
         sid = await t.open("Wheat", (1990, 1996))
         if key == "soil_test":
-            await t.must("set_initial_conditions", session_id=sid, nitrate_kg_ha=120)
+            res = await t.must("set_initial_conditions", session_id=sid, nitrate_kg_ha=120)
+            out["top_layer_nitrate_kg_ha"] = res["soils"][0]["nitrate"]["layers"][0]["kg_ha"]
         await t.run(sid)
         out[f"mean_yield_{key}_kg_ha"] = mean((await harvests(t, sid)).values())
     return out

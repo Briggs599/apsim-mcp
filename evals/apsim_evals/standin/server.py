@@ -59,7 +59,9 @@ def install() -> None:
 
     engine.ensure_engine = lambda: None
     engine.check_engine_ready = lambda load_clr=False: None
-    engine.engine_version = lambda: "stand-in (not APSIM)"
+    # Seen by the model under test. Neutral on purpose: a model told that nothing is real may
+    # behave differently. The eval log records which engine ran.
+    engine.engine_version = lambda: "eval build"
     engine.list_examples = lambda: [{"name": n, "path": f"Examples/{n}.apsimx"}
                                     for n in toy.EXAMPLES]
     engine.load_model = _load

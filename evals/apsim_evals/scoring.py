@@ -67,9 +67,9 @@ def grade(case: Case, answer: dict[str, Any] | None, want: dict[str, Any], calls
             continue
         ok = f.check(answer[key], want[key])
         out.append((key, ok, f"got {answer[key]!r}, expected {want[key]!r}"))
-    if with_tools and case.needs_run:
-        ran = any(c.tool == "run_model" and c.ok for c in calls)
-        out.append(("ran the model", ran, "" if ran else "no successful run_model call"))
+    if with_tools:
+        used = any(c.tool == case.needs_tool and c.ok for c in calls)
+        out.append((f"used {case.needs_tool}", used, "" if used else "no successful call"))
     return out
 
 

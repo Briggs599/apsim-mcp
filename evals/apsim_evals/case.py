@@ -33,7 +33,7 @@ class Case:
     trap: str                 # the mistake this eval is built to catch
     fields: dict[str, Field]
     solve: Solve              # reference solution: gives the right answer on any engine
-    needs_run: bool = True    # a right answer needs at least one successful run
+    needs_tool: str = "run_model"  # a right answer needs a successful call to this tool
     setup: Setup | None = None    # puts files in the folder before the attempt
     verify: Verify | None = None  # checks files after the attempt
 
@@ -47,7 +47,7 @@ WRONG: dict[str, Solve] = {}  # one solution per eval that falls into its trap
 
 
 def case(id: str, category: str, *, question: str, trap: str, fields: dict[str, Field],
-         needs_run: bool = True, setup: Setup | None = None,
+         needs_tool: str = "run_model", setup: Setup | None = None,
          verify: Verify | None = None) -> Callable[[Solve], Solve]:
     """Register an eval. The decorated function is its reference solution."""
     if category not in CATEGORIES:
@@ -56,7 +56,7 @@ def case(id: str, category: str, *, question: str, trap: str, fields: dict[str, 
     def register(solve: Solve) -> Solve:
         if id in CASES:
             raise ValueError(f"two evals share the id {id!r}")
-        CASES[id] = Case(id, category, question, trap, fields, solve, needs_run, setup, verify)
+        CASES[id] = Case(id, category, question, trap, fields, solve, needs_tool, setup, verify)
         return solve
 
     return register
