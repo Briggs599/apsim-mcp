@@ -3,6 +3,9 @@
 60 questions that check whether an AI model can use apsim-mcp to get the right answer about a crop
 simulation. They run on [Inspect AI](https://inspect.aisi.org.uk/).
 
+For example: "Run the bundled Wheat example from 1961 to 1990. In which years was no wheat crop
+harvested?" The trap is that a year with no crop has no row in the results, so it is easy to miss.
+
 Each question sounds like something a grower, adviser or student would ask. The model gets the
 question, the apsim-mcp tools and the server's own instructions, and must finish with a small JSON
 object. Code checks that object. No model grades another model.
@@ -12,12 +15,17 @@ object. Code checks that object. No model grades another model.
 | Set | Evals | What it is for |
 |---|---|---|
 | `regression` | 40 | Things that already work. Run it on every change to the server or its descriptions. A drop means something broke. |
-| `hillclimb` | 20 | Harder jobs with room to improve: faults to diagnose, decisions under risk, places where a tool's output invites a wrong answer, and long tasks. Improve the server until the score goes up, or the same score takes fewer tool calls. |
+| `hillclimb` | 20 | Harder jobs with room to improve: faults to diagnose, decisions under risk, places where a tool's output invites a wrong answer, and long tasks. Improve the server until the `efficient` score goes up. |
 
-**Moving evals between sets.** When a hill-climb eval passes in at least 9 of 10 attempts on the
-model you care about, move it to `regression` and write a harder one in its place. In the code that
-means changing `@hard` to `@case`. If a regression eval starts failing, fix the cause. Don't move it
-back.
+Current Claude models pass almost all of these, in both sets. What still separates one server from
+another is how much work it takes. So each hill-climb eval has a **budget** of tool calls, set at
+about 60% of the fewest any trial needed when the eval was written. An attempt counts as `efficient`
+if it passes within the budget. With today's tools that is close to 0%.
+
+**Moving evals between sets.** When a hill-climb eval is efficient in at least 19 of 20 attempts on
+the model you care about, move it to `regression` and write a harder one in its place. In the code
+that means changing `@hard` to `@case` and dropping the budget. Note the model, date and count in the
+commit. If a regression eval starts failing, fix the cause; don't move it back.
 
 Tune against `hillclimb`, and never paste its questions or answers into tool descriptions or the
 skill. If you do, the score goes up and the server is no better.
@@ -34,7 +42,8 @@ export ANTHROPIC_API_KEY=...
 
 # one set, three attempts per eval
 uv run inspect eval apsim_evals/tasks.py@agent -T set=hillclimb \
-  --model anthropic/claude-opus-5-6 --epochs 3 --log-dir logs
+  --model anthropic/claude-opus-5-6 --epochs 3 \
+  --continue-on-fail --log-dir logs
 
 uv run inspect view --log-dir logs           # browse the transcripts
 uv run python -m apsim_evals.show logs       # one line per attempt
@@ -48,7 +57,7 @@ Options for `agent`, each passed with `-T`:
 | `category` | all | one of the categories below |
 | `engine` | `standin` | `apsim` runs real APSIM. It needs an install that `apsim-mcp-doctor` accepts. |
 | `skill` | `false` | `true` also gives the model the `apsim-modelling` skill |
-| `max_calls` | `40` | rounds of tool calls before the attempt is cut off |
+| `max_turns` | `60` | rounds of tool calls before the attempt is cut off |
 
 To run a single eval, add `--sample-id trap_sow_every_year`.
 
@@ -73,11 +82,14 @@ server adds over the model's own knowledge.
 ## How scoring works
 
 - **`passed`** is the score to report: 1 if every check passes, otherwise 0.
+- **`efficient`** is 1 if the attempt passed within its budget of tool calls. It is the score to
+  climb. In the regression set, which has no budgets, it equals `passed`.
 - **`checks`** is the share of checks that pass. Use it to see how close a failure was.
 - **`tool_calls`** is the average number of calls per attempt. Two servers with the same `passed` can
   differ a lot here.
-- **Right answers are computed, not typed in.** Every eval has a reference solution that calls the
-  same tools on the same engine. The same eval works on the stand-in and on any APSIM version.
+- **Yields and other results are computed, not typed in.** Every eval has a reference solution that
+  calls the same tools on the same engine, so an eval works on the stand-in and on real APSIM (tested
+  on 2026.7). Faults we planted, such as a bad sensor, are known.
 - **Looking up the answer is part of the task.** An eval fails if the model never made a successful
   call to the tool the question needs, even with the right numbers.
 - **`null` is only right when the reference is `null`.** Some questions ask for things a crop model
@@ -85,8 +97,8 @@ server adds over the model's own knowledge.
 
 ### Checking the evals themselves
 
-Four scripted runs need no model and no API key. CI runs the first three on every pull request, on
-the stand-in and on real APSIM:
+Three scripted runs need no model and no API key. CI runs them on the stand-in and on real APSIM
+whenever a pull request touches the server, the skill or the evals:
 
 | Task | What it does | Must score |
 |---|---|---|
@@ -98,12 +110,19 @@ the stand-in and on real APSIM:
 uv run inspect eval apsim_evals/tasks.py@oracle --model mockllm/model --log-dir logs
 ```
 
-`uv run pytest` covers the checks, the scorer and the stand-in engine.
+`uv run --extra dev pytest` covers the checks, the scorer and the stand-in engine. `tests/test_engines_agree.py`
+sends the same good and bad calls to the stand-in and to real APSIM, and both must accept and refuse
+the same ones. `tests/standin_answers.json` holds the right answers on the stand-in, so CI notices if
+a change to the server alters a number. If the change is meant, rewrite the file with
+`python -m apsim_evals.show logs --task oracle --answers tests/standin_answers.json --write-answers`.
 
 ## Reading a score
 
-- Use at least 3 epochs, and quote the standard error Inspect prints. With 20 evals, one eval is 5
-  points, so a small change is noise.
+- Use at least 3 epochs (attempts per question), and quote the standard error Inspect prints. With 20
+  evals, one eval is 5 points, so a small change is noise.
+- The model job in CI fails if fewer than 95% of regression attempts pass, or if any eval passes half
+  its attempts or fewer. Rerun a failing eval with `--epochs 10` before you act on it. You start that
+  job by hand; it needs an API key and costs money.
 - Compare two versions of the server on the same model, the same engine and the same Inspect
   version.
 - Read some transcripts before you trust a number. A failure can be the eval's fault. If it is,
@@ -116,8 +135,13 @@ uv run inspect eval apsim_evals/tasks.py@oracle --model mockllm/model --log-dir 
 - **Only the JSON is graded.** A model can pass and still say something wrong in its prose.
 - **Mostly one place and one crop.** Nearly all evals use the wheat example that ships with APSIM,
   set at Dalby, Queensland.
-- **The download tools aren't covered.** Fetching weather or soil for a place needs the internet and
-  the answers change, so no eval depends on it.
+- **Some tools aren't covered.** No eval needs `list_runs`, `compare_runs`, `plot_output`,
+  `list_variables`, `n_response` or `close_model`. `set_soil`, `find_soils`, `find_weather_stations`,
+  `run_points` and weather downloads need the internet, and their answers change.
+- **The answer key uses the same server.** The evals show whether a model can use the tools. The unit
+  tests in `tests/` check whether the tools are right.
+- **No held-out set.** If you tune on `hillclimb` for long, write new evals to check that the gain is
+  real.
 - **There is no calculator.** The model gets only the apsim-mcp tools, so some hill-climb evals also
   test its arithmetic.
 

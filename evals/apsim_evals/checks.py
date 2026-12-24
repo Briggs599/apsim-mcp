@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -28,7 +29,7 @@ def as_number(v: Any) -> float | None:
         return None
     try:
         x = float(v)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return x if math.isfinite(x) else None
 
@@ -57,6 +58,18 @@ class Text(Field):
             return "".join(str(v).split()).lower()
 
         return norm(got) == norm(want)
+
+
+@dataclass(frozen=True)
+class DayMonth(Field):
+    """A day and month, such as 1-may. "1 May" and "01-May" are the same day."""
+
+    def passes(self, got: Any, want: Any) -> bool:
+        def norm(v: Any) -> tuple[int, str] | None:
+            m = re.fullmatch(r"\s*0?(\d{1,2})[-/ ]([A-Za-z]{3})[a-z]*\s*", str(v))
+            return (int(m.group(1)), m.group(2).lower()) if m else None
+
+        return norm(got) is not None and norm(got) == norm(want)
 
 
 @dataclass(frozen=True)

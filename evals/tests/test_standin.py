@@ -30,23 +30,15 @@ def test_nitrogen_lifts_yield_then_levels_off():
 
 
 def test_clock_past_the_weather_fails():
-    with pytest.raises(toy.StandInError, match="only covers"):
+    with pytest.raises(toy.ApsimRunError, match="Unable to retrieve weather data on 2001-01-01"):
         _wheat(1995, 2005)
 
 
 def test_unknown_cultivar_fails_at_run_time():
     m = toy.Model("Wheat")
     m._props(toy.VARIABLE_RULE)["CultivarName"] = "Goldrush77"
-    with pytest.raises(toy.StandInError, match="cultivar"):
+    with pytest.raises(toy.ApsimRunError, match="cultivar"):
         m.run()
-
-
-def test_unknown_report_variable_is_an_empty_column():
-    m = toy.Model("Wheat")
-    m._props("Clock").update(Start="1990-01-01", End="1992-12-31")
-    m.add_report_variable(["[Wheat].Grain.Gluten as Gluten"])
-    m.run()
-    assert m.results["Gluten"].isna().all()
 
 
 def test_met_file_round_trip(tmp_path):

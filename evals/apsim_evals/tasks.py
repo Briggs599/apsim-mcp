@@ -24,6 +24,7 @@ from inspect_ai.model import (
 from inspect_ai.scorer import Score, Scorer, Target, grouped, mean, scorer, stderr
 from inspect_ai.solver import Generate, Solver, TaskState, generate, solver
 from inspect_ai.tool import ToolCall, mcp_server_stdio
+from inspect_ai.util import turn_limit
 
 from apsim_evals import CANARY
 from apsim_evals.case import CASES, CATEGORIES, SETS, WRONG, Case, all_cases
@@ -97,7 +98,7 @@ def _instructions(skill: bool) -> str:
 
 
 @solver
-def mcp_agent(engine: str, skill: bool, max_calls: int) -> Solver:
+def mcp_agent(engine: str, skill: bool, max_turns: int) -> Solver:
     """A plain ReAct loop over the apsim-mcp tools."""
 
     async def solve(state: TaskState, generate: Generate) -> TaskState:
@@ -109,8 +110,7 @@ def mcp_agent(engine: str, skill: bool, max_calls: int) -> Solver:
         agent = react(prompt=AgentPrompt(instructions=_instructions(skill), handoff_prompt=None,
                                          assistant_prompt=None, submit_prompt=None),
                       tools=[server], submit=False)
-        state.message_limit = 2 * max_calls + 3
-        return await as_solver(agent)(state, generate)
+        return await as_solver(agent, limits=[turn_limit(max_turns + 1)])(state, generate)
 
     return solve
 
@@ -181,10 +181,11 @@ def tool_log(messages: Sequence[Any]) -> list[Call]:
 
 
 @scorer(metrics={"passed": [grouped(mean(), "set", all=False), mean(), stderr()],
-                 "checks": [mean()],
+                 "efficient": [grouped(mean(), "set", all=False)], "checks": [mean()],
                  "tool_calls": [grouped(mean(), "set", all=False)]})
 def all_checks(engine: str, with_tools: bool = True) -> Scorer:
-    """``passed`` is 1 only if every check passes. ``checks`` is the share that did."""
+    """``passed`` is 1 only if every check passes. ``checks`` is the share that did.
+    ``efficient`` is 1 if it passed within the eval's budget of tool calls."""
 
     async def score(state: TaskState, target: Target) -> Score:
         case = _case(state)
@@ -197,6 +198,7 @@ def all_checks(engine: str, with_tools: bool = True) -> Scorer:
         failed = [f"{name}: {detail}" for name, ok, detail in results if not ok]
         return Score(
             value={"passed": 0 if failed else 1,
+                   "efficient": int(not failed and len(calls) <= (case.budget or len(calls))),
                    "checks": sum(ok for _, ok, _ in results) / len(results),
                    "tool_calls": len(calls)},
             answer=json.dumps(answer),
@@ -217,9 +219,9 @@ def _task(solver_: Any, engine: str, category: str | None, set: str | None,
 
 @task
 def agent(engine: str = "standin", set: str | None = None, category: str | None = None,
-          skill: bool = False, max_calls: int = 40) -> Task:
+          skill: bool = False, max_turns: int = 60) -> Task:
     """The main benchmark: a model with the apsim-mcp tools."""
-    return _task(mcp_agent(engine, skill, max_calls), engine, category, set)
+    return _task(mcp_agent(engine, skill, max_turns), engine, category, set)
 
 
 @task

@@ -42,7 +42,20 @@ def test_a_setting_quoted_from_memory_fails():
     case, want = CASES["read_wheat_defaults"], {
         "n_rate_kg_ha": 160, "cultivar": "Hartog", "plants_per_m2": 120}
     assert not all(ok for _, ok, _ in grade(case, want, want, []))
-    assert all(ok for _, ok, _ in grade(case, want, want, [Call("inspect", {}, {"ok": True})]))
+    assert all(ok for _, ok, _ in grade(case, want, want, [
+        Call("inspect", {"path": ".Simulations.Clock"}, {"ok": True})]))
+    # listing the nodes is not reading a setting
+    assert not all(ok for _, ok, _ in grade(case, want, want, [Call("inspect", {}, {"ok": True})]))
+
+
+def test_a_broken_last_answer_is_not_replaced_by_a_draft():
+    draft = '```json\n{"a": 1}\n```\nActually:\n'
+    assert parse_answer(draft + '```json\n{"a": 2,}\n```') is None
+    assert parse_answer(draft + '```json\n{"a": ') is None
+    assert parse_answer(draft + '```JSON\n{"a": 2}\n```') == {"a": 2}
+    assert parse_answer(draft + 'So {"a": 3}') == {"a": 3}
+    assert parse_answer('{"a": {"b": 1}}') == {"a": {"b": 1}}
+    assert parse_answer("[" * 100_000 + '{"a": ' + "[" * 100_000) is None
 
 
 def test_parse_takes_the_last_json_block():

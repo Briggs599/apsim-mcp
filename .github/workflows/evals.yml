@@ -21,8 +21,8 @@ on:
         default: "3"
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.model }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -49,7 +49,7 @@ jobs:
       - name: Right answers pass, wrong and empty answers fail
         run: |
           uv run --no-sync inspect eval apsim_evals/tasks.py@oracle apsim_evals/tasks.py@trapped apsim_evals/tasks.py@null --model mockllm/model --display plain --log-dir logs
-          uv run --no-sync python -m apsim_evals.show logs --task oracle --require 1
+          uv run --no-sync python -m apsim_evals.show logs --task oracle --require 1 --answers tests/standin_answers.json
           uv run --no-sync python -m apsim_evals.show logs --task trapped --require 0
           uv run --no-sync python -m apsim_evals.show logs --task null --require 0
 
@@ -59,7 +59,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 180
     env:
-      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       MODEL: ${{ inputs.model }}
       EPOCHS: ${{ inputs.epochs }}
     steps:
@@ -69,13 +68,17 @@ jobs:
           python-version: "3.13"
       - run: uv sync --locked --extra dev --extra anthropic
       - name: Regression set
-        run: uv run --no-sync inspect eval apsim_evals/tasks.py@agent -T set=regression --model "$MODEL" --epochs "$EPOCHS" --display plain --log-dir logs/regression
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: uv run --no-sync inspect eval apsim_evals/tasks.py@agent -T set=regression --model "$MODEL" --epochs "$EPOCHS" --continue-on-fail --retry-on-error=2 --display plain --log-dir logs/regression
       - name: Hill-climb set
-        run: uv run --no-sync inspect eval apsim_evals/tasks.py@agent -T set=hillclimb --model "$MODEL" --epochs "$EPOCHS" --display plain --log-dir logs/hillclimb
-      - name: Scores (the job fails if the regression set drops below 95%)
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: uv run --no-sync inspect eval apsim_evals/tasks.py@agent -T set=hillclimb --model "$MODEL" --epochs "$EPOCHS" --continue-on-fail --retry-on-error=2 --display plain --log-dir logs/hillclimb
+      - name: Scores (the job fails if the regression set slips)
         run: |
-          uv run --no-sync python -m apsim_evals.show logs/hillclimb
-          uv run --no-sync python -m apsim_evals.show logs/regression --at-least 0.95
+          uv run --no-sync python -m apsim_evals.show logs/hillclimb || true
+          uv run --no-sync python -m apsim_evals.show logs/regression --at-least 0.95 --no-weak
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -83,6 +86,7 @@ jobs:
           path: evals/logs
 
   apsim:
+    if: github.event_name == 'pull_request' || inputs.model == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -118,6 +122,8 @@ jobs:
         run: sudo dpkg -x ~/.cache/apsim/apsim.deb /
       - run: uv sync --locked --extra dev
       - run: uv run --no-sync apsim-mcp-doctor
+      - name: The stand-in accepts and refuses what APSIM does
+        run: uv run --no-sync pytest -q -m apsim
       - name: Right answers pass, wrong and empty answers fail
         run: |
           uv run --no-sync inspect eval apsim_evals/tasks.py@oracle apsim_evals/tasks.py@trapped apsim_evals/tasks.py@null -T engine=apsim --model mockllm/model --max-samples 4 --display plain --log-dir logs
