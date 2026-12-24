@@ -6,7 +6,7 @@ import collections
 
 import pytest
 
-from apsim_evals.case import CATEGORIES, all_cases
+from apsim_evals.case import CATEGORIES, WRONG, all_cases
 from apsim_evals.checks import NoAnswer
 from apsim_evals.scoring import grade
 
@@ -16,6 +16,10 @@ CASES = all_cases()
 def test_fifty_evals_across_every_category():
     assert len(CASES) == 50
     assert set(collections.Counter(c.category for c in CASES)) == set(CATEGORIES)
+
+
+def test_every_eval_has_a_wrong_solution():
+    assert set(WRONG) == {c.id for c in CASES}
 
 
 @pytest.mark.parametrize("case", CASES, ids=lambda c: c.id)

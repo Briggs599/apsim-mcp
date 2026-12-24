@@ -60,6 +60,14 @@ class Text(Field):
 
 
 @dataclass(frozen=True)
+class FileName(Field):
+    """Any file name. The eval's ``verify`` opens the file itself."""
+
+    def passes(self, got: Any, want: Any) -> bool:
+        return isinstance(got, str) and bool(got.strip())
+
+
+@dataclass(frozen=True)
 class Flag(Field):
     """true or false."""
 

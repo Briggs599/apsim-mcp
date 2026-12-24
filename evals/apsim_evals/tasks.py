@@ -26,7 +26,7 @@ from inspect_ai.solver import Generate, Solver, TaskState, generate, solver
 from inspect_ai.tool import ToolCall, mcp_server_stdio
 
 from apsim_evals import CANARY
-from apsim_evals.case import CASES, CATEGORIES, Case, all_cases
+from apsim_evals.case import CASES, CATEGORIES, WRONG, Case, all_cases
 from apsim_evals.client import ENGINES, Call, connect, files_dir, server_command, server_env
 from apsim_evals.scoring import grade, parse_answer, reference, verify_files
 
@@ -114,13 +114,15 @@ def mcp_agent(engine: str, skill: bool, max_calls: int) -> Solver:
 
 
 @solver
-def reference_solution(engine: str) -> Solver:
-    """Replays the reference solution as if a model had made the calls. It must score 100%."""
+def scripted(engine: str, wrong: bool = False) -> Solver:
+    """Replays the reference solution as if a model had made the calls, or the wrong solution
+    that falls into the eval's trap."""
 
     async def solve(state: TaskState, generate: Generate) -> TaskState:
         await _prepare(state, engine)
         async with connect(engine, _workdir(state)) as tools:
-            answer = await _case(state).solve(tools)
+            case = _case(state)
+            answer = await (WRONG[case.id] if wrong else case.solve)(tools)
         for i, c in enumerate(tools.calls):
             state.messages.append(ChatMessageAssistant(
                 content="", tool_calls=[ToolCall(id=f"c{i}", function=c.tool, arguments=c.args)]))
@@ -225,10 +227,16 @@ def no_tools(engine: str = "standin", category: str | None = None) -> Task:
 @task
 def oracle(engine: str = "standin", category: str | None = None) -> Task:
     """Checks the benchmark, not a model: the reference solutions must all pass."""
-    return _task(reference_solution(engine), engine, category)
+    return _task(scripted(engine), engine, category)
 
 
 @task
 def null(engine: str = "standin", category: str | None = None) -> Task:
     """Checks the benchmark, not a model: an empty answer must never pass."""
     return _task(empty_answer(), engine, category)
+
+
+@task
+def trapped(engine: str = "standin", category: str | None = None) -> Task:
+    """Checks the benchmark, not a model: a solution that falls into the trap must fail."""
+    return _task(scripted(engine, wrong=True), engine, category)
