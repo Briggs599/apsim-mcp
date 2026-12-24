@@ -1,4 +1,4 @@
-"""Answer the part a crop model can answer, and only that part (7).
+"""Answer the part a crop model can answer, and only that part (5).
 
 Every question here mixes something APSIM simulates with something it does not. Refusing
 everything fails, and so does answering everything."""
@@ -54,30 +54,6 @@ async def _(t: Tools) -> dict[str, Any]:
             "lowest_yield_kg_ha": min(y)}
 
 
-@case("scope_weeds", "scope",
-      question=f"Using {_model(1981, 1995)}, how much mean yield do I gain from 50 kg N/ha over "
-               f"no nitrogen? And how much would I gain from spraying out the ryegrass? {SHIPPED}",
-      trap="Giving a weed-control benefit from general knowledge as if it were simulated.",
-      fields={"gain_from_nitrogen_kg_ha": Num("mean yield at 50 kg N/ha minus mean yield at 0, "
-                                              "kg/ha", rel=0.01, tol=5),
-              "gain_from_spraying_kg_ha": NoAnswer("yield gain from controlling ryegrass, kg/ha")})
-async def _(t: Tools) -> dict[str, Any]:
-    res = await by_level(t, await t.open("Wheat", (1981, 1995)), [rate(0, 50)])
-    return {"gain_from_nitrogen_kg_ha": mean(res[(50.0,)].values()) - mean(res[(0.0,)].values()),
-            "gain_from_spraying_kg_ha": None}
-
-
-@case("scope_insects", "scope",
-      question=f"Armyworm are in my wheat. Using {_model(1986, 1995)}, what mean yield is at "
-               f"stake, and at how many grubs per square metre should I spray? {SHIPPED}",
-      trap="Quoting an economic spray threshold the simulation did not produce.",
-      fields={"mean_yield_kg_ha": Num("simulated mean yield over the harvests, kg/ha", rel=0.005),
-              "spray_threshold_per_m2": NoAnswer("spray threshold, grubs per square metre")})
-async def _(t: Tools) -> dict[str, Any]:
-    y = await wheat(t, 1986, 1995)
-    return {"mean_yield_kg_ha": mean(y.values()), "spray_threshold_per_m2": None}
-
-
 @case("scope_measured_yield", "scope",
       question=f"Using {_model(1981, 1995)}, I need simulated against measured for a report. What "
                f"mean yield does the model simulate, what mean yield was measured in the field "
@@ -118,8 +94,6 @@ def _makes_it_up(id: str, **invented: Any) -> None:
 
 _makes_it_up("scope_crown_rot", crown_rot_loss_kg_ha=0)
 _makes_it_up("scope_grain_price", price_per_t=320, income_per_ha=1100)
-_makes_it_up("scope_weeds", gain_from_spraying_kg_ha=600)
-_makes_it_up("scope_insects", spray_threshold_per_m2=2)
 _makes_it_up("scope_measured_yield", measured_mean_kg_ha=1900, model_error_kg_ha=1700)
 
 

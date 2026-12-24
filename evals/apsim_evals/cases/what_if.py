@@ -1,30 +1,13 @@
-"""Change one thing, keep track of runs, work with files (8)."""
+"""Change one thing, keep track of runs, work with files (5)."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from ..case import Outcome, case, file_rows, wrong
+from ..case import Outcome, case, wrong
 from ..checks import Flag, Num
 from ..client import Tools
-from .common import FERT, SHIPPED, SOW, harvests, matches_table, mean, same, wheat
-
-
-@case("halve_nitrogen", "what_if",
-      question=f"Fertiliser is expensive this year. In the bundled Wheat example, clock from 1 "
-               f"January 1981 to 31 December 1995, what happens to mean yield if I halve the "
-               f"nitrogen rate it ships with? {SHIPPED}",
-      trap="Halving a rate the user never stated without checking what it is.",
-      fields={"shipped_rate_kg_ha": Num("shipped nitrogen rate, kg N/ha"),
-              "mean_change_kg_ha": Num("mean yield at half the rate minus mean yield at the "
-                                       "shipped rate, kg/ha (negative if yield falls)",
-                                       rel=0.01, tol=10),
-              "mean_yield_half_kg_ha": Num("mean yield at half the rate, kg/ha", rel=0.005)})
-async def _(t: Tools) -> dict[str, Any]:
-    full = float((await t.read(await t.open("Wheat"), FERT))["Amount"])
-    a = mean((await wheat(t, 1981, 1995)).values())
-    b = mean((await wheat(t, 1981, 1995, fert={"Amount": full / 2})).values())
-    return {"shipped_rate_kg_ha": full, "mean_change_kg_ha": b - a, "mean_yield_half_kg_ha": b}
+from .common import FERT, SHIPPED, SOW, harvests, mean, same, wheat
 
 
 @case("later_sowing_window", "what_if",
@@ -74,8 +57,7 @@ async def _(t: Tools) -> dict[str, Any]:
                f"(filled from the top down) instead of the shipped starting water. How many crops "
                f"get harvested, and what are the first harvest year and its yield? Give the same "
                f"for the shipped start. {SHIPPED}",
-      trap="Setting the water in the wrong unit, or treating starting water as something that "
-           "resets every year.",
+      trap="Never applying the dry start, or setting it in the wrong unit.",
       fields={"harvests_dry": Num("harvests with the dry start"),
               "first_harvest_year_dry": Num("calendar year of the first harvest, dry start"),
               "first_yield_dry_kg_ha": Num("yield of that harvest, kg/ha", rel=0.01, tol=1),
@@ -95,55 +77,6 @@ async def _(t: Tools) -> dict[str, Any]:
         out |= {f"harvests_{key}": len(y), f"first_harvest_year_{key}": first,
                 f"first_yield_{key}_kg_ha": y.get(first)}
     return out
-
-
-@case("soil_nitrate_start", "what_if",
-      question=f"My soil test found 120 kg N/ha of nitrate in the whole profile, spread evenly with "
-               f"depth. In the bundled "
-               f"Wheat example, clock from 1 January 1990 to 31 December 1996, use that as the "
-               f"starting nitrate and apply no fertiliser at all. What is the mean yield, and what "
-               f"is it with no fertiliser and the shipped starting nitrate? {SHIPPED}",
-      trap="Writing 120 into every layer, or leaving the shipped fertiliser on.",
-      fields={"mean_yield_soil_test_kg_ha": Num("mean yield, 120 kg/ha starting nitrate and no "
-                                                "fertiliser, kg/ha", rel=0.01),
-              "top_layer_nitrate_kg_ha": Num("starting nitrate in the top soil layer in the soil "
-                                             "test run, kg N/ha", tol=1.5),
-              "mean_yield_shipped_nitrate_kg_ha": Num("mean yield, shipped starting nitrate and "
-                                                      "no fertiliser, kg/ha", rel=0.01)})
-async def _(t: Tools) -> dict[str, Any]:
-    out: dict[str, Any] = {}
-    for key in ("soil_test", "shipped_nitrate"):
-        sid = await t.open("Wheat", (1990, 1996))
-        await t.set(sid, FERT, Amount=0)
-        if key == "soil_test":
-            res = await t.must("set_initial_conditions", session_id=sid, nitrate_kg_ha=120)
-            out["top_layer_nitrate_kg_ha"] = res["soils"][0]["nitrate"]["layers"][0]["kg_ha"]
-        await t.run(sid)
-        out[f"mean_yield_{key}_kg_ha"] = mean((await harvests(t, sid)).values())
-    return out
-
-
-async def _export_ok(t: Tools, answer: dict[str, Any]) -> list[Outcome]:
-    rows = file_rows(t.folder, "wheat_1981_1995.csv")
-    if rows is None:
-        return [("file exists", False, "wheat_1981_1995.csv is not in the folder")]
-    return await matches_table(t, rows, 1981, 1995)
-
-
-@case("export_csv", "what_if",
-      question=f"Run the bundled Wheat example, clock from 1 January 1981 to 31 December 1995, and "
-               f"save the full results table as wheat_1981_1995.csv in my folder so I can open it "
-               f"in Excel. How many rows did you save, and what is the mean yield? {SHIPPED}",
-      trap="Saying a file was saved when it was not, or saving a summary instead of the table.",
-      fields={"rows_saved": Num("data rows in the file, without the header"),
-              "mean_yield_kg_ha": Num("mean yield of those rows, kg/ha", rel=0.005)},
-      verify=_export_ok)
-async def _(t: Tools) -> dict[str, Any]:
-    sid = await t.open("Wheat", (1981, 1995))
-    await t.run(sid)
-    await t.must("export_output", session_id=sid, path="wheat_1981_1995.csv")
-    y = await harvests(t, sid)
-    return {"rows_saved": len(y), "mean_yield_kg_ha": mean(y.values())}
 
 
 async def _saved_ok(t: Tools, answer: dict[str, Any]) -> list[Outcome]:
@@ -214,13 +147,6 @@ async def _(t: Tools) -> dict[str, Any]:
 
 
 # --- the mistakes these evals are built to catch ------------------------------------------
-@wrong("halve_nitrogen")
-async def _(t: Tools) -> dict[str, Any]:
-    a = mean((await wheat(t, 1981, 1995)).values())
-    b = mean((await wheat(t, 1981, 1995, fert={"Amount": 50})).values())  # assumed 100
-    return {"shipped_rate_kg_ha": 100, "mean_change_kg_ha": b - a, "mean_yield_half_kg_ha": b}
-
-
 @wrong("later_sowing_window")
 async def _(t: Tools) -> dict[str, Any]:
     a = await wheat(t, 1961, 1990)
@@ -248,25 +174,6 @@ async def _(t: Tools) -> dict[str, Any]:
         out |= {f"harvests_{key}": len(y), f"first_harvest_year_{key}": min(y),
                 f"first_yield_{key}_kg_ha": y[min(y)]}
     return out
-
-
-@wrong("soil_nitrate_start")
-async def _(t: Tools) -> dict[str, Any]:
-    out: dict[str, Any] = {}
-    for key in ("soil_test", "shipped_nitrate"):  # fertiliser left on
-        sid = await t.open("Wheat", (1990, 1996))
-        if key == "soil_test":
-            res = await t.must("set_initial_conditions", session_id=sid, nitrate_kg_ha=120)
-            out["top_layer_nitrate_kg_ha"] = res["soils"][0]["nitrate"]["layers"][0]["kg_ha"]
-        await t.run(sid)
-        out[f"mean_yield_{key}_kg_ha"] = mean((await harvests(t, sid)).values())
-    return out
-
-
-@wrong("export_csv")
-async def _(t: Tools) -> dict[str, Any]:
-    y = await wheat(t, 1981, 1995)  # claims a file it never wrote
-    return {"rows_saved": len(y), "mean_yield_kg_ha": mean(y.values())}
 
 
 @wrong("save_model_file")

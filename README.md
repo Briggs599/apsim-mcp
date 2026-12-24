@@ -242,6 +242,8 @@ Engine tests need APSIM installed and are marked `engine`: `APSIM_BIN_PATH=/path
 
 `server.py` only registers the tools. The tool logic is in `primitives.py`, sessions in `session.py`, and the setup check in `doctor.py`. Release packaging (the Claude Desktop bundle, the MCP Registry entry, the Claude Code plugin and a Dockerfile) lives in `packaging/`. See [CONTRIBUTING.md](https://github.com/Briggs599/apsim-mcp/blob/main/.github/CONTRIBUTING.md) and the [changelog](https://github.com/Briggs599/apsim-mcp/blob/main/CHANGELOG.md). Bug reports and pull requests are welcome on [GitHub](https://github.com/Briggs599/apsim-mcp/issues).
 
+To check that a change still helps an AI model get right answers, see the [agent evals](evals/README.md).
+
 ## Licence
 
 Apache-2.0. See [LICENSE](https://github.com/Briggs599/apsim-mcp/blob/main/LICENSE). APSIM and the data sources have their own terms (see [Limits](#limits)).
