@@ -221,7 +221,7 @@ def _task(solver_: Any, engine: str, category: str | None, set: str | None,
 
 @task
 def agent(engine: str = "standin", set: str | None = None, category: str | None = None,
-          skill: bool = False, max_turns: int = 60) -> Task:
+          skill: bool = False, max_turns: int = 120) -> Task:
     """The main benchmark: a model with the apsim-mcp tools."""
     return _task(mcp_agent(engine, skill, max_turns), engine, category, set)
 

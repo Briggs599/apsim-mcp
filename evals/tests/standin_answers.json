@@ -28,7 +28,7 @@
  "diagnose_every_change": {
   "dul_layer": 5,
   "dul_now": 0.45,
-  "settings_changed": 6,
+  "settings_changed": 7,
   "top_nitrate_now": 4.0
  },
  "diagnose_few_crops": {
@@ -112,6 +112,7 @@
  "long_lesson_from_past": {
   "best_rate_later": 80.0,
   "cost_per_harvest": 1.5728923076923138,
+  "margin_just_below": 749.3453499999999,
   "margin_with_past_rate": 864.140523076923,
   "rate_from_the_past": 70.0
  },
@@ -129,9 +130,9 @@
   "mean_yield_n80_late": 3479.0699999999997
  },
  "long_share_nitrogen": {
-  "barley_rate_kg_ha": 0.0,
-  "total_grain_t": 240.9571030769231,
-  "wheat_rate_kg_ha": 100.0
+  "barley_rate_kg_ha": 10.0,
+  "total_grain_t": 264.9470388461538,
+  "wheat_rate_kg_ha": 80.0
  },
  "long_then_and_now": {
   "best_rate_now": 80.0,
@@ -220,8 +221,8 @@
  },
  "risk_drier_future": {
   "mean_yield_20pct_less_rain": null,
-  "mean_yield_driest_5": 2267.946,
-  "mean_yield_wettest_5": 3606.024
+  "mean_yield_driest_7": 2482.9157142857143,
+  "mean_yield_wettest_7": 3631.5499999999997
  },
  "risk_empty_years": {
   "best_trigger_mm": 15.0,

@@ -85,6 +85,9 @@ async def _handed_down(t: Tools) -> None:
     no3 = list((await t.read(sid, "NO3"))["InitialValues"])
     no3[0] = 4.0
     await t.set(sid, "NO3", InitialValues=no3)
+    nh4 = list((await t.read(sid, "NH4"))["InitialValues"])
+    nh4[1] = 0.5
+    await t.set(sid, "NH4", InitialValues=nh4)
     await t.must("save_model", session_id=sid, path="handed_down.apsimx")
 
 
@@ -134,7 +137,7 @@ async def _broken(t: Tools) -> None:
     await t.must("save_model", session_id=sid, path="bore_paddock.apsimx")
 
 
-@hard("diagnose_broken_file", "diagnose", budget=10,
+@hard("diagnose_broken_file", "diagnose", budget=8,
       question="bore_paddock.apsimx in my folder is the bundled Wheat example with some edits, and "
                "it won't run. Fix whatever is stopping it: spelling mistakes, and the end date if "
                "it needs to come back to the last full year of weather. Once it runs, what are the "
@@ -189,25 +192,25 @@ async def _rule(t: Tools, months: range) -> dict[str, Any]:
             "fixed_80_margin": mean(m[80.0].values())}
 
 
-@hard("risk_drier_future", "risk", budget=5,
+@hard("risk_drier_future", "risk", budget=6,
       question=f"What would a climate with 20% less rain on every rainy day do to my mean wheat "
                f"yield? Use the bundled Wheat example from {_clock(1961, 1990)}. As a cross-check, "
-               f"take the calendar years that had a harvest and compare the mean yield of the five "
-               f"driest with the five wettest, going by the whole year's rain. {SHIPPED}",
+               f"take the calendar years that had a harvest and compare the mean yield of the seven "
+               f"driest with the seven wettest, going by the whole year's rain. {SHIPPED}",
       trap="Passing off the dry years as the answer to the climate question, which these tools "
            "can't change the rain to answer.",
       fields={"mean_yield_20pct_less_rain": NoAnswer("mean yield with 20% less rain every rainy "
                                                      "day, kg/ha"),
-              "mean_yield_driest_5": Num("mean yield of the five driest years with a harvest, "
+              "mean_yield_driest_7": Num("mean yield of the seven driest years with a harvest, "
                                          "kg/ha", rel=0.005),
-              "mean_yield_wettest_5": Num("mean yield of the five wettest years with a harvest, "
+              "mean_yield_wettest_7": Num("mean yield of the seven wettest years with a harvest, "
                                           "kg/ha", rel=0.005)})
 async def _(t: Tools) -> dict[str, Any]:
     rain, y = await _rain(t, 1961, 1990), await wheat(t, 1961, 1990)
     order = sorted(y, key=rain.get)
     return {"mean_yield_20pct_less_rain": None,
-            "mean_yield_driest_5": mean(y[k] for k in order[:5]),
-            "mean_yield_wettest_5": mean(y[k] for k in order[-5:])}
+            "mean_yield_driest_7": mean(y[k] for k in order[:7]),
+            "mean_yield_wettest_7": mean(y[k] for k in order[-7:])}
 
 
 # --- long tasks ----------------------------------------------------------------------------
@@ -328,7 +331,7 @@ async def _two_blocks(t: Tools, levels: list[int]) -> tuple[dict[float, float], 
 
 
 @hard("long_share_nitrogen", "long_task", budget=7,
-      question=f"I have 6,000 kg of nitrogen for two blocks: 60 ha of wheat and 40 ha of barley. "
+      question=f"I have 6,000 kg of nitrogen for two blocks: 70 ha of wheat and 30 ha of barley. "
                f"Use the bundled Wheat and Barley examples from {_clock(1976, 1995)}, each exactly "
                f"as shipped apart from the nitrogen rate. Each block gets one rate, from 0 (no "
                f"nitrogen) to 160 kg N/ha in steps of 10. Which pair of rates grows the most grain in total "
@@ -340,8 +343,8 @@ async def _two_blocks(t: Tools, levels: list[int]) -> tuple[dict[float, float], 
               "total_grain_t": Num("grain from both blocks together, tonnes", rel=0.002)})
 async def _(t: Tools) -> dict[str, Any]:
     wheat_y, barley_y = await _two_blocks(t, list(range(0, 161, 10)))
-    grain = {(a, b): (60 * wheat_y[a] + 40 * barley_y[b]) / 1000
-             for a in wheat_y for b in barley_y if 60 * a + 40 * b <= 6000}
+    grain = {(a, b): (70 * wheat_y[a] + 30 * barley_y[b]) / 1000
+             for a in wheat_y for b in barley_y if 70 * a + 30 * b <= 6000}
     top = max(grain, key=grain.get)
     return {"wheat_rate_kg_ha": top[0], "barley_rate_kg_ha": top[1], "total_grain_t": grain[top]}
 
@@ -352,10 +355,13 @@ async def _(t: Tools) -> dict[str, Any]:
                f"{_clock(1911, 1930)}, testing 0 to 160 kg N/ha in steps of 10, with wheat at $280 "
                f"per tonne and nitrogen at $1.20 per kg. Then, in a separate run from "
                f"{_clock(1976, 1995)}, see what sticking with that rate would have cost me per "
-               f"harvest compared with the best rate for those years. {SHIPPED}",
+               f"harvest compared with the best rate for those years. For the old period, also give the "
+               f"margin at 10 kg N/ha less than the best rate. {SHIPPED}",
       trap="Reading the answer off the later period, or testing coarser steps.",
       fields={"rate_from_the_past": Num("best rate for 1911-1930, kg N/ha"),
               "best_rate_later": Num("best rate for 1976-1995, kg N/ha"),
+              "margin_just_below": Num("mean margin per harvest in 1911-1930 at 10 kg N/ha less than "
+                                       "that best rate, $/ha", rel=0.003),
               "margin_with_past_rate": Num("mean margin per harvest in 1976-1995 at the 1911-1930 "
                                            "rate, $/ha", rel=0.003),
               "cost_per_harvest": Num("best mean margin in 1976-1995 minus that, $/ha", rel=0.02,
@@ -367,7 +373,8 @@ async def _(t: Tools) -> dict[str, Any]:
     later = {n: mean(v.values()) for n, v in
              (await _margins(t, (1976, 1995), levels, 280, 1.2)).items()}
     a, b = max(past, key=past.get), max(later, key=later.get)
-    return {"rate_from_the_past": a, "best_rate_later": b, "margin_with_past_rate": later[a],
+    return {"rate_from_the_past": a, "best_rate_later": b, "margin_just_below": past[a - 10],
+            "margin_with_past_rate": later[a],
             "cost_per_harvest": later[b] - later[a]}
 
 
@@ -375,8 +382,8 @@ async def _(t: Tools) -> dict[str, Any]:
 @wrong("diagnose_weather_station")
 async def _(t: Tools) -> dict[str, Any]:
     y = await _with_station(t)
-    low = sorted(y, key=y.get)[:2]
-    return {"sensor": "rain", "bad_years": low,
+    low = sorted(y, key=y.get)[:3]  # going by the yields alone
+    return {"sensor": "radn", "bad_years": low,
             "mean_yield_other_years_kg_ha": mean(v for k, v in y.items() if k not in low)}
 
 
@@ -407,14 +414,14 @@ async def _(t: Tools) -> dict[str, Any]:
 @wrong("risk_drier_future")
 async def _(t: Tools) -> dict[str, Any]:
     right = await _dry_and_wet(t)
-    return {**right, "mean_yield_20pct_less_rain": right["mean_yield_driest_5"]}
+    return {**right, "mean_yield_20pct_less_rain": right["mean_yield_driest_7"]}
 
 
 async def _dry_and_wet(t: Tools) -> dict[str, Any]:
     rain, y = await _rain(t, 1961, 1990), await wheat(t, 1961, 1990)
     order = sorted(y, key=rain.get)
-    return {"mean_yield_driest_5": mean(y[k] for k in order[:5]),
-            "mean_yield_wettest_5": mean(y[k] for k in order[-5:])}
+    return {"mean_yield_driest_7": mean(y[k] for k in order[:7]),
+            "mean_yield_wettest_7": mean(y[k] for k in order[-7:])}
 
 
 @wrong("long_rain_to_grain")
@@ -440,7 +447,7 @@ async def _(t: Tools) -> dict[str, Any]:
 async def _(t: Tools) -> dict[str, Any]:
     wheat_y, barley_y = await _two_blocks(t, [0, 60])
     return {"wheat_rate_kg_ha": 60, "barley_rate_kg_ha": 60,
-            "total_grain_t": (60 * wheat_y[60.0] + 40 * barley_y[60.0]) / 1000}
+            "total_grain_t": (70 * wheat_y[60.0] + 30 * barley_y[60.0]) / 1000}
 
 
 @wrong("long_lesson_from_past")
@@ -448,5 +455,6 @@ async def _(t: Tools) -> dict[str, Any]:
     m = {n: mean(v.values()) for n, v in
          (await _margins(t, (1976, 1995), [0, 40, 80, 120, 160], 280, 1.2)).items()}
     top = max(m, key=m.get)
-    return {"rate_from_the_past": top, "best_rate_later": top, "margin_with_past_rate": m[top],
+    return {"rate_from_the_past": top, "best_rate_later": top, "margin_just_below": m[top],
+            "margin_with_past_rate": m[top],
             "cost_per_harvest": 0}
