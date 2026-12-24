@@ -103,7 +103,7 @@ A session closes after 30 minutes without a call, and only 8 can be open at once
 
 **NASA POWER**
 
-- Its daily record starts in 1981. `set_weather` refuses earlier years, and says which years to pass. With no years it uses the model's clock years, so a model whose clock starts earlier (the Wheat example starts in 1900) needs explicit years.
+- Its solar radiation starts in 1984. `set_weather` refuses earlier years, and says which years to pass. With no years it uses the model's clock years, so a model whose clock starts earlier (the Wheat example starts in 1900) needs explicit years.
 - The current year is not complete yet. End at the last full year.
 - Give both a start and an end year, or neither.
 
@@ -129,6 +129,6 @@ matplotlib installs with apsim-mcp, so this means the install is incomplete or o
 
 `apsim-mcp --http` serves MCP at `http://127.0.0.1:8000/mcp` for apps that connect to a URL instead of starting the server themselves. Change the port with `--port` and the path with `--path`.
 
-- **The app can't connect.** The server listens on this computer only. An app on another machine, or a web service such as ChatGPT, can't reach `127.0.0.1`. Use a tunnel or reverse proxy that adds authentication. Don't run `--host 0.0.0.0` on a network you don't trust: the server has no login, and anyone who reaches it can run models and write files in your work folder.
+- **The app can't connect.** The server listens on this computer only. An app on another machine, or a web service such as ChatGPT, can't reach `127.0.0.1`. Use a tunnel or reverse proxy that adds authentication, and start the server with `--allowed-host your-tunnel.example.com`; requests for other host names are refused. Don't run `--host 0.0.0.0` on a network you don't trust: the server has no login, and anyone who reaches it can run models and write files in your work folder.
 - **Settings.** With `--http` there is no client `env` block. Set variables such as `SILO_EMAIL` in the terminal before you start the server, or in a `.env` file in the folder you start it from.
 - **Sessions survive reconnects.** Sessions are named by the `session_id` each tool returns, not by the connection, so a dropped connection doesn't lose your model while the server keeps running.

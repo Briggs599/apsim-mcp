@@ -57,7 +57,7 @@ Tips:
 - With no years, SILO gives the last 30 complete years. Either way, the clock is set to the dates in the file.
 - `find_weather_stations(lat=-27.18, lon=151.26)` lists the nearest stations with their distance.
 - Results that use SILO carry its CC BY 4.0 attribution. Keep it when you publish them.
-- Outside Australia, use NASA POWER: `set_weather(session_id, lat=..., lon=..., start=1990, end=2020)`. Its daily record starts in 1981, so give years from 1981 on. The Wheat example's clock starts in 1900, so a NASA POWER call without years is refused.
+- Outside Australia, use NASA POWER: `set_weather(session_id, lat=..., lon=..., start=1990, end=2020)`. Its solar radiation starts in 1984, so give years from 1981 on. The Wheat example's clock starts in 1900, so a NASA POWER call without years is refused.
 
 ## 3. A local soil from APSoil
 
@@ -82,12 +82,13 @@ Tips:
 > The profile is about 60% full and a soil test shows 80 kg/ha of nitrate N in the top 90 cm. Set that as the starting point.
 
 ```text
-set_initial_conditions(session_id, water_fraction_full=0.6, nitrate_kg_ha=80, depth_cm=90)
+set_initial_conditions(session_id, water_fraction_full=0.6)
+set_initial_conditions(session_id, nitrate_kg_ha=80, depth_cm=90)
 ```
 
 Tips:
 - Give water as a fraction of plant available water capacity (`water_fraction_full`) or as mm (`water_mm`), not both. Add `ammonium_kg_ha` if the test has it.
-- `depth_cm` limits every change to the top of the profile. Deeper layers keep their values.
+- `depth_cm` limits every change in that call to the top of the profile, water included. Deeper layers keep their values. That is why this takes two calls.
 - `filled_from="top"` (the default) fills layers to the drained upper limit from the surface down, like a wetting front. `"evenly"` gives every layer the same fraction.
 - The reply has the per-layer values and the totals in mm and kg N/ha. Nothing is written if a value is out of range.
 - APSIM applies these once, on the first day of the run. In a 30-year run, later seasons start from whatever the previous season left, unless the model has a reset manager.
@@ -147,7 +148,7 @@ read_output(session_id, mode="aggregate", group_by=["SowStart"], agg={"Yield": "
 
 Tips:
 - This rule does not sow on a fixed date. It sows on the first day in the window with enough rain and soil water. The window shipped is 1 May to 10 July, so a 1 July start would leave only 10 days. Widen `EndDate` first, as above.
-- Factors are crossed. If you add `EndDate` as a second factor you get every start with every end, not matched pairs. Pass `permutation=False` to pair levels by position.
+- Factors are crossed. If you add `EndDate` as a second factor you get every start with every end, not matched pairs. To compare matched pairs, edit both dates and run each pair on its own.
 - Use the `spec` form when values are text, like dates.
 - The `sowing_date_comparison` prompt runs this study step by step.
 

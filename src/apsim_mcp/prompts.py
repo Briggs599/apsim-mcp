@@ -292,7 +292,8 @@ end={e})`. {_weather_notes(s, e)}
      start date (often `StartDate`). Make sure the window's end date is after the latest date;
      `edit` it if not. This compares the earliest allowed sowing date: the rule can still wait
      for rain. To compare the dates themselves, first `edit` the rain and soil water conditions
-     to "0" so the crop is sown on the first day of the window. Say which you did.
+     to "-1" so the crop is sown on the first day of the window ("0" still waits for rain,
+     because the rule needs more than its trigger). Say which you did.
 6. Add the real sowing date to the report so you can see when the crop went in:
    `add_output(session_id, ["[{crop}].SowingDate as sow_date"], report_name=<report>)`. Check the
    name with `list_variables` on the {crop} node if the column comes back empty.
