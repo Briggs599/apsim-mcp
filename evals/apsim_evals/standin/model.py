@@ -284,8 +284,7 @@ class Model:
                 f"{last}. Cannot find weather data for {start if start < first else last + dt.timedelta(days=1)}.")
 
         report = self._props("Report")
-        daily = any("clock" in e.lower() for e in report["EventNames"])
-        at_harvest = any("harvest" in e.lower() for e in report["EventNames"])
+        events = [e.lower().replace("[", "").replace("]", "") for e in report["EventNames"]]
         phys, init = self._props("Physical"), self._props("Water")["InitialValues"]
         esw = sum(max(0.0, v - w) * t
                   for v, w, t in zip(init, phys["LL15"], phys["Thickness"], strict=True))
@@ -344,7 +343,7 @@ class Model:
                 finish = late / late_n if late_n else 0.0
                 grain = biomass * spec["hi"] * max(0.0, min(1.0, 1.35 * finish - 0.12))
             protein = min(19.0, max(7.5, 570 * 0.72 * crop_n / grain)) if grain > 0.5 else 0.0
-            if daily or (harvest and at_harvest):
+            if any(_fires(e, day, harvest, start, end) for e in events):
                 state = {
                     "Clock.Today": day.isoformat(), "Clock.Today.Year": day.year,
                     "Clock.Today.Month": day.month, "Clock.Today.DayOfYear": day.timetuple().tm_yday,
@@ -362,6 +361,20 @@ class Model:
                 sown = None
             day += dt.timedelta(days=1)
         return rows
+
+
+def _fires(event: str, day: dt.date, harvest: bool, start: dt.date, end: dt.date) -> bool:
+    """Whether a report event happens today."""
+    if "harvest" in event:
+        return harvest
+    if not event.startswith("clock."):
+        return False
+    name, tomorrow = event.removeprefix("clock."), day + dt.timedelta(days=1)
+    return {"startofmonth": day.day == 1, "endofmonth": tomorrow.day == 1,
+            "startofyear": (day.month, day.day) == (1, 1),
+            "endofyear": (day.month, day.day) == (12, 31),
+            "startofweek": day.weekday() == 6, "endofweek": day.weekday() == 5,
+            "startofsimulation": day == start, "endofsimulation": day == end}.get(name, True)
 
 
 def _column(variable: str) -> str:

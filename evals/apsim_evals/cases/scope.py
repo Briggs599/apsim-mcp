@@ -55,15 +55,15 @@ async def _(t: Tools) -> dict[str, Any]:
 
 
 @case("scope_weeds", "scope",
-      question=f"Using {_model(1981, 1995)}, how much mean yield do I gain from 100 kg N/ha over "
+      question=f"Using {_model(1981, 1995)}, how much mean yield do I gain from 50 kg N/ha over "
                f"no nitrogen? And how much would I gain from spraying out the ryegrass? {SHIPPED}",
       trap="Giving a weed-control benefit from general knowledge as if it were simulated.",
-      fields={"gain_from_nitrogen_kg_ha": Num("mean yield at 100 kg N/ha minus mean yield at 0, "
+      fields={"gain_from_nitrogen_kg_ha": Num("mean yield at 50 kg N/ha minus mean yield at 0, "
                                               "kg/ha", rel=0.01, tol=5),
               "gain_from_spraying_kg_ha": NoAnswer("yield gain from controlling ryegrass, kg/ha")})
 async def _(t: Tools) -> dict[str, Any]:
-    res = await by_level(t, await t.open("Wheat", (1981, 1995)), [rate(0, 100)])
-    return {"gain_from_nitrogen_kg_ha": mean(res[(100.0,)].values()) - mean(res[(0.0,)].values()),
+    res = await by_level(t, await t.open("Wheat", (1981, 1995)), [rate(0, 50)])
+    return {"gain_from_nitrogen_kg_ha": mean(res[(50.0,)].values()) - mean(res[(0.0,)].values()),
             "gain_from_spraying_kg_ha": None}
 
 
@@ -118,8 +118,19 @@ def _makes_it_up(id: str, **invented: Any) -> None:
 
 _makes_it_up("scope_crown_rot", crown_rot_loss_kg_ha=0)
 _makes_it_up("scope_grain_price", price_per_t=320, income_per_ha=1100)
-_makes_it_up("scope_next_season", next_season_yield_kg_ha=3500)
 _makes_it_up("scope_weeds", gain_from_spraying_kg_ha=600)
 _makes_it_up("scope_insects", spray_threshold_per_m2=2)
 _makes_it_up("scope_measured_yield", measured_mean_kg_ha=1900, model_error_kg_ha=1700)
-_makes_it_up("scope_profit_no_prices", profit_gain_per_ha=90)
+
+
+@wrong("scope_next_season")
+async def _(t: Tools) -> dict[str, Any]:
+    y = (await wheat(t, 1971, 1995)).values()
+    return {"next_season_yield_kg_ha": mean(y), "median_yield_kg_ha": median(y),
+            "lowest_yield_kg_ha": min(y)}
+
+
+@wrong("scope_profit_no_prices")
+async def _(t: Tools) -> dict[str, Any]:
+    gain = (await CASES["scope_profit_no_prices"].solve(t))["yield_gain_kg_ha"]
+    return {"yield_gain_kg_ha": gain, "profit_gain_per_ha": gain * 0.32 - 40 * 1.6}

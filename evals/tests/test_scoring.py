@@ -38,6 +38,12 @@ def test_right_numbers_without_a_run_fail():
     assert _passes(good, calls=[], with_tools=False)
 
 
+def test_a_setting_quoted_from_memory_fails():
+    case, want = CASES["read_soil_layers"], {"layers": 7, "depth_cm": 180, "top_layer_cm": 15}
+    assert not all(ok for _, ok, _ in grade(case, want, want, []))
+    assert all(ok for _, ok, _ in grade(case, want, want, [Call("inspect", {}, {"ok": True})]))
+
+
 def test_parse_takes_the_last_json_block():
     text = 'First try:\n```json\n{"a": 1}\n```\nCorrected:\n```json\n{"a": 2}\n```'
     assert parse_answer(text) == {"a": 2}
