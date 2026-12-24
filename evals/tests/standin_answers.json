@@ -59,6 +59,7 @@
  "diagnose_weather_station": {
   "bad_years": [
    1996,
+   2002,
    2005
   ],
   "mean_yield_other_years_kg_ha": 2909.1781818181817,

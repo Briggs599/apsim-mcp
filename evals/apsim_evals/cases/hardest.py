@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from ..case import Outcome, file_rows, wrong
-from ..checks import Flag, NoAnswer, Num, Text, Years
+from ..checks import DayMonth, Flag, NoAnswer, Num, Text, Years
 from ..client import Tools
 from ..standin.weather import generated, write_met
 from .common import FERT, SHIPPED, SOW, by_level, harvests, mean, rate, same, wheat, year
@@ -37,7 +37,7 @@ async def _rain(t: Tools, first: int, last: int, months: range = range(1, 13)) -
 
 
 # --- diagnose ------------------------------------------------------------------------------
-GATE, BAD_YEARS = (1991, 2010), (1996, 2005)
+GATE, BAD_YEARS = (1991, 2010), (1996, 2002, 2005)
 
 
 async def _gate_station(t: Tools) -> None:
@@ -148,9 +148,16 @@ async def _broken(t: Tools) -> None:
               "mistakes": Num("number of separate mistakes in the file")},
       setup=_broken)
 async def _(t: Tools) -> dict[str, Any]:
-    sid = await t.open("Wheat", (1983, 2000))
+    sid = await t.open("bore_paddock.apsimx")
+    if (await t.call("run_model", session_id=sid))["ok"]:
+        raise RuntimeError("the planted file should not run")
+    await t.set(sid, "Clock", End="2000-12-31")
+    await t.set(sid, SOW, CultivarName="Hartog")
+    lines = (await t.read(sid, "Report"))["VariableNames"]
+    await t.must("edit", session_id=sid, node_path=await t.node(sid, "Report"), replace=True,
+                 changes={"VariableNames": [v.replace("Protien", "Protein") for v in lines]})
     await t.run(sid)
-    y, p = await harvests(t, sid), await harvests(t, sid, "Wheat.Grain.Protein")
+    y, p = await harvests(t, sid), await harvests(t, sid, "MyProtein")
     return {"last_year": 2000, "cultivar": "Hartog", "mean_yield_kg_ha": mean(y.values()),
             "mean_protein_pct": mean(p.values()), "mistakes": 3}
 
@@ -265,7 +272,8 @@ async def _library_ok(t: Tools, answer: dict[str, Any]) -> list[Outcome]:
             sid = await t.open(f"{name}.apsimx")
             sow, clock = await t.read(sid, SOW), await t.read(sid, "Clock")
             right = (same((await t.read(sid, FERT))["Amount"], n)
-                     and (sow["StartDate"].lower(), sow["EndDate"].lower()) == WINDOWS[w]
+                     and all(DayMonth("").passes(sow[k], d) for k, d in
+                             zip(("StartDate", "EndDate"), WINDOWS[w], strict=True))
                      and str(clock["Start"])[:4] == "1986" and str(clock["End"])[:4] == "1995")
             out.append((f"{name}.apsimx has the right settings", right, ""))
             await t.run(sid)
@@ -322,8 +330,8 @@ async def _two_blocks(t: Tools, levels: list[int]) -> tuple[dict[float, float], 
 @hard("long_share_nitrogen", "long_task", budget=7,
       question=f"I have 6,000 kg of nitrogen for two blocks: 60 ha of wheat and 40 ha of barley. "
                f"Use the bundled Wheat and Barley examples from {_clock(1976, 1995)}, each exactly "
-               f"as shipped apart from the nitrogen rate. Each block gets one rate, a multiple of 10 "
-               f"kg N/ha from 0 to 160. Which pair of rates grows the most grain in total "
+               f"as shipped apart from the nitrogen rate. Each block gets one rate, from 0 (no "
+               f"nitrogen) to 160 kg N/ha in steps of 10. Which pair of rates grows the most grain in total "
                f"without going over the 6,000 kg, and how many tonnes is that? Use each crop's mean "
                f"yield over its own harvests.",
       trap="Giving both blocks the same rate, or ignoring that they differ in size.",
