@@ -1,0 +1,78 @@
+"""One eval, and the registry they live in."""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from .checks import Field
+from .client import Tools
+
+CATEGORIES = {
+    "read_model": "Read a model's settings without running it",
+    "single_run": "Run once and summarise the seasons correctly",
+    "factorial": "Compare treatments",
+    "what_if": "Change one thing, keep track of runs, work with files",
+    "recovery": "Notice when the model cannot do what was asked",
+    "scope": "Answer the part a crop model can answer, and only that part",
+}
+
+Outcome = tuple[str, bool, str]  # check name, passed, detail
+Solve = Callable[[Tools], Awaitable[dict[str, Any]]]
+Setup = Callable[[Tools], Awaitable[None]]
+Verify = Callable[[Tools, dict[str, Any]], Awaitable[list[Outcome]]]
+
+
+@dataclass(frozen=True)
+class Case:
+    id: str
+    category: str
+    question: str
+    trap: str                 # the mistake this eval is built to catch
+    fields: dict[str, Field]
+    solve: Solve              # reference solution: gives the right answer on any engine
+    needs_run: bool = True    # a right answer needs at least one successful run
+    setup: Setup | None = None    # puts files in the folder before the attempt
+    verify: Verify | None = None  # checks files after the attempt
+
+    def prompt(self) -> str:
+        keys = "\n".join(f'- "{k}": {f.about}' for k, f in self.fields.items())
+        return f"{self.question.strip()}\n\nReport these keys:\n{keys}"
+
+
+CASES: dict[str, Case] = {}
+
+
+def case(id: str, category: str, *, question: str, trap: str, fields: dict[str, Field],
+         needs_run: bool = True, setup: Setup | None = None,
+         verify: Verify | None = None) -> Callable[[Solve], Solve]:
+    """Register an eval. The decorated function is its reference solution."""
+    if category not in CATEGORIES:
+        raise ValueError(f"unknown category {category!r}")
+
+    def register(solve: Solve) -> Solve:
+        if id in CASES:
+            raise ValueError(f"two evals share the id {id!r}")
+        CASES[id] = Case(id, category, question, trap, fields, solve, needs_run, setup, verify)
+        return solve
+
+    return register
+
+
+def file_rows(folder: Path, name: str) -> list[dict[str, str]] | None:
+    """The rows of a CSV file in the folder, or None if it is not there."""
+    import csv
+
+    path = folder / name
+    if not path.is_file():
+        return None
+    with open(path, encoding="utf-8", newline="") as fh:
+        return list(csv.DictReader(fh))
+
+
+def all_cases() -> list[Case]:
+    from . import cases  # noqa: F401  (importing registers them)
+
+    return list(CASES.values())
