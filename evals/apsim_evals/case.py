@@ -17,7 +17,13 @@ CATEGORIES = {
     "what_if": "Change one thing, keep track of runs, work with files",
     "recovery": "Notice when the model cannot do what was asked",
     "scope": "Answer the part a crop model can answer, and only that part",
+    "diagnose": "Find what is wrong with a model someone else set up",
+    "risk": "Turn yields into a decision under uncertainty",
+    "tool_traps": "Get the right answer where a tool's output invites a wrong one",
+    "long_task": "Plan and carry out a job with many steps",
 }
+
+SETS = ("regression", "hillclimb")
 
 Outcome = tuple[str, bool, str]  # check name, passed, detail
 Solve = Callable[[Tools], Awaitable[dict[str, Any]]]
@@ -36,6 +42,7 @@ class Case:
     needs_tool: str = "run_model"  # a right answer needs a successful call to this tool
     setup: Setup | None = None    # puts files in the folder before the attempt
     verify: Verify | None = None  # checks files after the attempt
+    set: str = "regression"       # "regression" must stay green; "hillclimb" is for improving
 
     def prompt(self) -> str:
         keys = "\n".join(f'- "{k}": {f.about}' for k, f in self.fields.items())
@@ -48,15 +55,15 @@ WRONG: dict[str, Solve] = {}  # one solution per eval that falls into its trap
 
 def case(id: str, category: str, *, question: str, trap: str, fields: dict[str, Field],
          needs_tool: str = "run_model", setup: Setup | None = None,
-         verify: Verify | None = None) -> Callable[[Solve], Solve]:
+         verify: Verify | None = None, set: str = "regression") -> Callable[[Solve], Solve]:
     """Register an eval. The decorated function is its reference solution."""
-    if category not in CATEGORIES:
-        raise ValueError(f"unknown category {category!r}")
+    if category not in CATEGORIES or set not in SETS:
+        raise ValueError(f"unknown category or set: {category!r}, {set!r}")
 
     def register(solve: Solve) -> Solve:
         if id in CASES:
             raise ValueError(f"two evals share the id {id!r}")
-        CASES[id] = Case(id, category, question, trap, fields, solve, needs_tool, setup, verify)
+        CASES[id] = Case(id, category, question, trap, fields, solve, needs_tool, setup, verify, set)
         return solve
 
     return register

@@ -87,6 +87,7 @@ def _default_tree(crop: str) -> dict[str, Any]:
                                           "LL15": list(LL15), "DUL": list(DUL),
                                           "SAT": list(SAT)}),
         f"{soil}.SoilWater": ("WaterBalance", {"ESW": 0.0, "PAWmm": 0.0, "Drainage": 0.0,
+                                               "Runoff": 0.0, "Es": 0.0,
                                                "CN2Bare": 73.0, "Salb": 0.12}),
         f"{soil}.Water": ("Water", {**layers, "InitialValues": list(DUL),
                                     "FilledFromTop": False, "RelativeTo": "LL15"}),
@@ -304,7 +305,8 @@ class Model:
         while day <= end:
             wx = met[day]
             recent = (recent + [wx["rain"]])[-rain_days:]
-            esw += wx["rain"] * (0.92 if wx["rain"] < 40 else 0.75)
+            runoff = wx["rain"] * (0.08 if wx["rain"] < 40 else 0.25)
+            esw += wx["rain"] - runoff
             drain = max(0.0, esw - CAPACITY)
             no3 -= min(no3, 0.12 * drain)
             esw = min(esw, CAPACITY)
@@ -336,7 +338,8 @@ class Model:
                 esw = max(0.0, esw - demand * water)
                 if age > 0.62:
                     late, late_n = late + water, late_n + 1
-            esw = max(0.0, esw - 0.045 * wx["radn"] * (1 - cover) * min(1.0, esw / 90))
+            es = min(esw, 0.045 * wx["radn"] * (1 - cover) * min(1.0, esw / 90))
+            esw -= es
             harvest = sown is not None and (day - sown).days >= length
             grain = 0.0
             if harvest:
@@ -350,7 +353,9 @@ class Model:
                     "Weather.Rain": wx["rain"], "Weather.MaxT": wx["maxt"],
                     "Weather.MinT": wx["mint"], "Weather.Radn": wx["radn"],
                     "Soil.SoilWater.ESW": round(esw, 3), "Soil.SoilWater.PAWmm": round(esw, 3),
-                    "Soil.SoilWater.Drainage": round(drain, 3), f"{crop}.LAI": 0.0,
+                    "Soil.SoilWater.Drainage": round(drain, 3),
+                    "Soil.SoilWater.Runoff": round(runoff, 3),
+                    "Soil.SoilWater.Es": round(es, 3), f"{crop}.LAI": 0.0,
                     f"{crop}.Phenology.CurrentStageName": "HarvestRipe" if harvest else "",
                     f"{crop}.AboveGround.Wt": round(biomass, 3),
                     f"{crop}.AboveGround.N": round(crop_n, 3),

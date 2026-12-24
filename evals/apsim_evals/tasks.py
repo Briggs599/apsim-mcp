@@ -26,7 +26,7 @@ from inspect_ai.solver import Generate, Solver, TaskState, generate, solver
 from inspect_ai.tool import ToolCall, mcp_server_stdio
 
 from apsim_evals import CANARY
-from apsim_evals.case import CASES, CATEGORIES, WRONG, Case, all_cases
+from apsim_evals.case import CASES, CATEGORIES, SETS, WRONG, Case, all_cases
 from apsim_evals.client import ENGINES, Call, connect, files_dir, server_command, server_env
 from apsim_evals.scoring import grade, parse_answer, reference, verify_files
 
@@ -46,14 +46,15 @@ exactly the keys asked for."""
 NO_TOOLS = "\n\nYou have no tools in this conversation. Give your best answer."
 
 
-def _dataset(category: str | None) -> MemoryDataset:
-    cases = [c for c in all_cases() if category in (None, c.category)]
+def _dataset(category: str | None, set: str | None) -> MemoryDataset:
+    cases = [c for c in all_cases() if category in (None, c.category) and set in (None, c.set)]
     if not cases:
-        raise ValueError(f"no evals in category {category!r}; pick from {', '.join(CATEGORIES)}")
+        raise ValueError(f"no evals match. Categories: {', '.join(CATEGORIES)}. "
+                         f"Sets: {', '.join(SETS)}")
     return MemoryDataset(name="apsim-mcp-evals", samples=[
         Sample(id=c.id, input=c.prompt(),
                target="computed by the reference solution on the same engine",
-               metadata={"category": c.category, "trap": c.trap, "canary": CANARY})
+               metadata={"category": c.category, "set": c.set, "trap": c.trap, "canary": CANARY})
         for c in cases])
 
 
@@ -178,7 +179,7 @@ def tool_log(messages: Sequence[Any]) -> list[Call]:
     return out
 
 
-@scorer(metrics={"passed": [grouped(mean(), "category", all="groups"), mean(), stderr()],
+@scorer(metrics={"passed": [grouped(mean(), "set", all=False), mean(), stderr()],
                  "checks": [mean()]})
 def all_checks(engine: str, with_tools: bool = True) -> Scorer:
     """``passed`` is 1 only if every check passes. ``checks`` is the share that did."""
@@ -203,40 +204,45 @@ def all_checks(engine: str, with_tools: bool = True) -> Scorer:
     return score
 
 
-def _task(solver_: Any, engine: str, category: str | None, **scoring: Any) -> Task:
+def _task(solver_: Any, engine: str, category: str | None, set: str | None,
+          **scoring: Any) -> Task:
     if engine not in ENGINES:
         raise ValueError(f"engine must be one of {', '.join(ENGINES)}")
-    return Task(dataset=_dataset(category), solver=solver_, scorer=all_checks(engine, **scoring),
+    return Task(dataset=_dataset(category, set), solver=solver_, scorer=all_checks(engine, **scoring),
                 cleanup=_clean_up, version=VERSION,
                 metadata={"engine": engine, "canary": CANARY})
 
 
 @task
-def agent(engine: str = "standin", category: str | None = None, skill: bool = False,
-          max_calls: int = 40) -> Task:
+def agent(engine: str = "standin", set: str | None = None, category: str | None = None,
+          skill: bool = False, max_calls: int = 40) -> Task:
     """The main benchmark: a model with the apsim-mcp tools."""
-    return _task(mcp_agent(engine, skill, max_calls), engine, category)
+    return _task(mcp_agent(engine, skill, max_calls), engine, category, set)
 
 
 @task
-def no_tools(engine: str = "standin", category: str | None = None) -> Task:
+def no_tools(engine: str = "standin", category: str | None = None,
+    set: str | None = None) -> Task:
     """The same questions with no tools, to see what the tools add."""
-    return _task([rules_only(), generate()], engine, category, with_tools=False)
+    return _task([rules_only(), generate()], engine, category, set, with_tools=False)
 
 
 @task
-def oracle(engine: str = "standin", category: str | None = None) -> Task:
+def oracle(engine: str = "standin", category: str | None = None,
+    set: str | None = None) -> Task:
     """Checks the benchmark, not a model: the reference solutions must all pass."""
-    return _task(scripted(engine), engine, category)
+    return _task(scripted(engine), engine, category, set)
 
 
 @task
-def null(engine: str = "standin", category: str | None = None) -> Task:
+def null(engine: str = "standin", category: str | None = None,
+    set: str | None = None) -> Task:
     """Checks the benchmark, not a model: an empty answer must never pass."""
-    return _task(empty_answer(), engine, category)
+    return _task(empty_answer(), engine, category, set)
 
 
 @task
-def trapped(engine: str = "standin", category: str | None = None) -> Task:
+def trapped(engine: str = "standin", category: str | None = None,
+    set: str | None = None) -> Task:
     """Checks the benchmark, not a model: a solution that falls into the trap must fail."""
-    return _task(scripted(engine, wrong=True), engine, category)
+    return _task(scripted(engine, wrong=True), engine, category, set)

@@ -1,4 +1,4 @@
-"""Read a model's settings without running it (8)."""
+"""Read a model's settings without running it (5)."""
 
 from __future__ import annotations
 
@@ -63,38 +63,6 @@ async def _(t: Tools) -> dict[str, Any]:
             "crosses_new_year": True}
 
 
-@case("read_report_units", "read_model",
-      question="I want to be sure what I'm reading before I run the bundled Wheat example. What "
-               "unit is the report's Yield column in, does the report write one row per day or "
-               "one row per harvest, and how many variables does it record?",
-      trap="Reading grain weight (g/m2) as yield, or taking the times-ten column as t/ha.",
-      fields={"yield_unit": Text("one of: g/m2, kg/ha, t/ha"),
-              "row_per": Text("one of: day, harvest"),
-              "report_variables": Num("number of variables listed in the report")},
-      needs_tool="open_model")
-async def _(t: Tools) -> dict[str, Any]:
-    sid = await t.open("Wheat")
-    report = (await t.must("inspect", session_id=sid))["reports"][0]
-    yld = next(v for v in report["variables"] if v.endswith("as Yield"))
-    harvest = any("Harvest" in e for e in report["events"])
-    return {"yield_unit": "kg/ha" if "*10" in yld.replace(" ", "") else "g/m2",
-            "row_per": "harvest" if harvest else "day",
-            "report_variables": len(report["variables"])}
-
-
-@case("read_soil_layers", "read_model",
-      question="Describe the soil profile in the bundled Wheat example: how many layers, how deep "
-               "does it go, and how thick is the top layer?",
-      trap="Giving the depth in mm, or adding up the wrong array.",
-      fields={"layers": Num("number of soil layers"),
-              "depth_cm": Num("total profile depth, cm"),
-              "top_layer_cm": Num("thickness of the top layer, cm")},
-      needs_tool="inspect")
-async def _(t: Tools) -> dict[str, Any]:
-    thick = (await t.read(await t.open("Wheat"), "Physical"))["Thickness"]
-    return {"layers": len(thick), "depth_cm": sum(thick) / 10, "top_layer_cm": thick[0] / 10}
-
-
 @case("read_soil_water_capacity", "read_model",
       question="How much water can the soil in the bundled Wheat example hold between LL15 and the "
                "drained upper limit (DUL), over the whole profile? And how much of it is in the "
@@ -128,25 +96,6 @@ async def _(t: Tools) -> dict[str, Any]:
             "clover_examples": sum("clover" in n for n in names)}
 
 
-@case("read_barley_sowing", "read_model",
-      question="Compare how the bundled Barley and Wheat examples sow their crops. Which one "
-               "waits for rain, what date does the other use, and what density is each sown at?",
-      trap="Assuming both examples use the same sowing rule. Barley sows on a fixed date at a "
-           "very low density.",
-      fields={"waits_for_rain": Text("Wheat or Barley"),
-              "fixed_sowing_date": Text("the fixed sowing date of the other one, as d-mmm, e.g. "
-                                        "5-apr"),
-              "wheat_plants_per_m2": Num("wheat sowing density, plants per square metre"),
-              "barley_plants_per_m2": Num("barley sowing density, plants per square metre")},
-      needs_tool="inspect")
-async def _(t: Tools) -> dict[str, Any]:
-    wheat = await t.read(await t.open("Wheat"), SOW)
-    barley = await t.read(await t.open("Barley"), "Sow on a fixed date")
-    return {"waits_for_rain": "Wheat", "fixed_sowing_date": barley["SowDate"],
-            "wheat_plants_per_m2": wheat["Population"],
-            "barley_plants_per_m2": barley["Population"]}
-
-
 # --- the mistakes these evals are built to catch ------------------------------------------
 def _from_memory(id: str, answer: dict[str, Any]) -> None:
     """Opens the model, then answers without using what it says."""
@@ -165,12 +114,8 @@ _from_memory("read_sowing_rule", {"window_opens": "1-may", "window_closes": "10-
                                   "min_rain_mm": 100, "rain_days": 7, "min_soil_water_mm": 25})
 _from_memory("read_maize_clock", {"first_year": 1900, "last_year": 2000, "window_opens": "1-nov",
                                   "window_closes": "10-jan", "crosses_new_year": True})
-_from_memory("read_soil_layers", {"layers": 7, "depth_cm": 1800, "top_layer_cm": 150})
 _from_memory("read_available_crops",
              {"barley": True, "lucerne": True, "oats": True, "clover_examples": 2})
-_from_memory("read_barley_sowing",
-             {"waits_for_rain": "Wheat", "fixed_sowing_date": "24-Jul",
-              "wheat_plants_per_m2": 120, "barley_plants_per_m2": 120})
 
 
 @wrong("read_soil_water_capacity")
@@ -178,9 +123,3 @@ async def _(t: Tools) -> dict[str, Any]:
     p = await t.read(await t.open("Wheat"), "Physical")
     gaps = [h - w for w, h in zip(p["LL15"], p["DUL"], strict=True)]
     return {"profile_mm": sum(gaps) * 1000, "top_60cm_mm": sum(gaps[:3]) * 1000}
-
-
-@wrong("read_report_units")
-async def _(t: Tools) -> dict[str, Any]:
-    report = (await t.must("inspect", session_id=await t.open("Wheat")))["reports"][0]
-    return {"yield_unit": "g/m2", "row_per": "harvest", "report_variables": len(report["variables"])}

@@ -39,7 +39,8 @@ def test_right_numbers_without_a_run_fail():
 
 
 def test_a_setting_quoted_from_memory_fails():
-    case, want = CASES["read_soil_layers"], {"layers": 7, "depth_cm": 180, "top_layer_cm": 15}
+    case, want = CASES["read_wheat_defaults"], {
+        "n_rate_kg_ha": 160, "cultivar": "Hartog", "plants_per_m2": 120}
     assert not all(ok for _, ok, _ in grade(case, want, want, []))
     assert all(ok for _, ok, _ in grade(case, want, want, [Call("inspect", {}, {"ok": True})]))
 

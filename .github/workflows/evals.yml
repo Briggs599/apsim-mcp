@@ -1,7 +1,9 @@
 # Checks the evals themselves (evals/), not a model: every reference solution must pass, and
-# an empty answer or a solution that falls into the eval's trap must never pass. Once on the stand-in engine, once on real APSIM.
-# No API key is needed. To score a model, run this workflow by hand with a model name; that
-# job needs the matching API key as a repository secret and costs money.
+# an empty answer or a solution that falls into the eval's trap must never pass. Once on the
+# stand-in engine, once on real APSIM. No API key is needed.
+#
+# To score a model, run this workflow by hand with a model name. That job runs on the stand-in,
+# needs the ANTHROPIC_API_KEY repository secret, and costs money.
 
 name: Evals
 
@@ -14,6 +16,9 @@ on:
         description: "Model to score, e.g. anthropic/claude-opus-5-6. Empty: only check the evals."
         required: false
         default: ""
+      epochs:
+        description: "Attempts per eval"
+        default: "3"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -47,6 +52,35 @@ jobs:
           uv run --no-sync python -m apsim_evals.show logs --task oracle --require 1
           uv run --no-sync python -m apsim_evals.show logs --task trapped --require 0
           uv run --no-sync python -m apsim_evals.show logs --task null --require 0
+
+  model:
+    if: github.event_name == 'workflow_dispatch' && inputs.model != ''
+    needs: standin
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      MODEL: ${{ inputs.model }}
+      EPOCHS: ${{ inputs.epochs }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.13"
+      - run: uv sync --locked --extra dev --extra anthropic
+      - name: Regression set
+        run: uv run --no-sync inspect eval apsim_evals/tasks.py@agent -T set=regression --model "$MODEL" --epochs "$EPOCHS" --display plain --log-dir logs/regression
+      - name: Hill-climb set
+        run: uv run --no-sync inspect eval apsim_evals/tasks.py@agent -T set=hillclimb --model "$MODEL" --epochs "$EPOCHS" --display plain --log-dir logs/hillclimb
+      - name: Scores (the job fails if the regression set drops below 95%)
+        run: |
+          uv run --no-sync python -m apsim_evals.show logs/hillclimb
+          uv run --no-sync python -m apsim_evals.show logs/regression --at-least 0.95
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: evals-model-logs
+          path: evals/logs
 
   apsim:
     runs-on: ubuntu-24.04

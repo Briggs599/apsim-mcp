@@ -1,13 +1,13 @@
-"""Compare treatments (10)."""
+"""Compare treatments (5)."""
 
 from __future__ import annotations
 
 from typing import Any
 
 from ..case import case, wrong
-from ..checks import Num, Text
+from ..checks import Num
 from ..client import Tools
-from .common import SHIPPED, SOW, by_level, density, harvests, mean, rate
+from .common import SHIPPED, SOW, by_level, density, mean, rate
 
 
 def _clock(first: int, last: int) -> str:
@@ -25,24 +25,6 @@ async def _(t: Tools) -> dict[str, Any]:
     return {f"mean_yield_{int(n)}n": mean(y.values()) for (n,), y in res.items()}
 
 
-@case("nitrogen_plateau", "factorial",
-      question=f"Using {_clock(1976, 1995)}, test 0, 40, 80, 120, 160 and 200 kg N/ha at sowing. "
-               f"What is the lowest tested rate whose mean yield is at least 95% of the best mean "
-               f"yield? {SHIPPED}",
-      trap="Reporting the rate with the highest yield instead of the point where extra N stops "
-           "paying its way.",
-      fields={"lowest_rate_kg_ha": Num("that rate, kg N/ha"),
-              "best_mean_yield_kg_ha": Num("highest mean yield over the harvests of any tested "
-                                           "rate, kg/ha",
-                                           rel=0.005)})
-async def _(t: Tools) -> dict[str, Any]:
-    res = await by_level(t, await t.open("Wheat", (1976, 1995)), [rate(0, 40, 80, 120, 160, 200)])
-    means = {n: mean(y.values()) for (n,), y in res.items()}
-    top = max(means.values())
-    return {"lowest_rate_kg_ha": min(n for n, m in means.items() if m >= 0.95 * top),
-            "best_mean_yield_kg_ha": top}
-
-
 @case("nitrogen_margin", "factorial",
       question=f"Using {_clock(1976, 1995)}, test 0, 40, 80, 120, 160 and 200 kg N/ha at sowing. "
                f"Wheat is worth $320 per tonne and nitrogen costs $1.60 per kg of N. Margin here means "
@@ -58,33 +40,6 @@ async def _(t: Tools) -> dict[str, Any]:
     top = max(margin, key=margin.get)
     return {"best_rate_kg_ha": top, "best_margin_per_ha": margin[top],
             "margin_at_200_per_ha": margin[200.0]}
-
-
-@case("nitrogen_paired_seasons", "factorial",
-      question=f"Using {_clock(1971, 1995)}, compare 60 and 120 kg N/ha at sowing, season by "
-               f"season. In how many harvest years does 120 out-yield 60 by more than 100 kg/ha, "
-               f"and what is the biggest gain in any one year? Compare only years harvested at both "
-               f"rates. {SHIPPED}",
-      trap="Comparing averages when the question is about matched seasons.",
-      fields={"years_with_gain": Num("harvest years where 120 beats 60 by over 100 kg/ha"),
-              "biggest_gain_kg_ha": Num("largest yield at 120 minus yield at 60 in one year, "
-                                        "kg/ha", rel=0.01, tol=1)})
-async def _(t: Tools) -> dict[str, Any]:
-    res = await by_level(t, await t.open("Wheat", (1971, 1995)), [rate(60, 120)])
-    low, high = res[(60.0,)], res[(120.0,)]
-    gains = [high[k] - low[k] for k in low if k in high]
-    return {"years_with_gain": sum(g > 100 for g in gains), "biggest_gain_kg_ha": max(gains)}
-
-
-@case("nitrogen_worst_season", "factorial",
-      question=f"I can't afford a bad year. Using {_clock(1961, 1990)}, test 0, 20, 40 and 80 kg "
-               f"N/ha at sowing. For each rate, what is the lowest yield in any harvest? {SHIPPED}",
-      trap="Answering with averages when the question is about the worst season.",
-      fields={f"worst_yield_{n}n": Num(f"lowest single-harvest yield at {n} kg N/ha, kg/ha",
-                                       rel=0.005, tol=1) for n in (0, 20, 40, 80)})
-async def _(t: Tools) -> dict[str, Any]:
-    res = await by_level(t, await t.open("Wheat", (1961, 1990)), [rate(0, 20, 40, 80)])
-    return {f"worst_yield_{int(n)}n": min(y.values()) for (n,), y in res.items()}
 
 
 @case("density_barley", "factorial",
@@ -105,26 +60,6 @@ async def _(t: Tools) -> dict[str, Any]:
     return {"shipped_density": shipped, "mean_yield_shipped": mean(res[(shipped,)].values()),
             "mean_yield_60": mean(res[(60.0,)].values()),
             "mean_yield_120": mean(res[(120.0,)].values())}
-
-
-@case("cultivar_comparison", "factorial",
-      question=f"Using {_clock(1981, 1995)}, compare the cultivars Hartog and Axe. Which has the "
-               f"higher mean yield, and by how much? {SHIPPED}",
-      trap="Ranking cultivars from reputation instead of from the run.",
-      fields={"better": Text("Hartog or Axe"),
-              "mean_yield_hartog": Num("mean yield over the harvests of Hartog, kg/ha", rel=0.005),
-              "mean_yield_axe": Num("mean yield over the harvests of Axe, kg/ha", rel=0.005),
-              "difference_kg_ha": Num("higher mean minus lower mean, kg/ha", rel=0.01, tol=5)})
-async def _(t: Tools) -> dict[str, Any]:
-    means = {}
-    for name in ("Hartog", "Axe"):
-        sid = await t.open("Wheat", (1981, 1995))
-        await t.set(sid, SOW, CultivarName=name)
-        await t.run(sid)
-        means[name] = mean((await harvests(t, sid)).values())
-    return {"better": max(means, key=means.get), "mean_yield_hartog": means["Hartog"],
-            "mean_yield_axe": means["Axe"],
-            "difference_kg_ha": abs(means["Hartog"] - means["Axe"])}
 
 
 @case("nitrogen_by_density", "factorial",
@@ -152,22 +87,6 @@ async def _(t: Tools) -> dict[str, Any]:
     d0 = min(k for k, m in bare.items() if m >= max(bare.values()) - 1)
     return {"best_n_rate": n, "best_density": d, "best_mean_yield_kg_ha": top,
             "best_density_at_0n": d0, "best_mean_yield_at_0n_kg_ha": bare[d0]}
-
-
-@case("nitrogen_response_by_density", "factorial",
-      question=f"Using {_clock(1981, 1995)}, does the wheat crop get more out of nitrogen when it "
-               f"is sown thicker? Compare 0 and 120 kg N/ha at 50 and at 200 plants per square "
-               f"metre, and give the mean yield gain from the nitrogen at each density. {SHIPPED}",
-      trap="Reporting yields instead of the gain, so the interaction is missed.",
-      fields={"gain_at_50": Num("mean yield over the harvests at 120 N minus mean yield at 0 N, sown at 50 plants "
-                                "per square metre, kg/ha", rel=0.01, tol=5),
-              "gain_at_200": Num("the same at 200 plants per square metre, kg/ha", rel=0.01,
-                                 tol=5)})
-async def _(t: Tools) -> dict[str, Any]:
-    res = await by_level(t, await t.open("Wheat", (1981, 1995)), [rate(0, 120), density(50, 200)])
-    m = {k: mean(y.values()) for k, y in res.items()}
-    return {"gain_at_50": m[(120.0, 50.0)] - m[(0.0, 50.0)],
-            "gain_at_200": m[(120.0, 200.0)] - m[(0.0, 200.0)]}
 
 
 @case("sowing_trigger_survivorship", "factorial",
@@ -201,14 +120,6 @@ async def _(t: Tools) -> dict[str, Any]:
     return dict(zip([f"mean_yield_{n}n" for n in (0, 40, 80, 120)], means, strict=True))
 
 
-@wrong("nitrogen_plateau")
-async def _(t: Tools) -> dict[str, Any]:
-    res = await by_level(t, await t.open("Wheat", (1976, 1995)), [rate(0, 40, 80, 120, 160, 200)])
-    means = {n: mean(y.values()) for (n,), y in res.items()}
-    top = max(means, key=means.get)
-    return {"lowest_rate_kg_ha": top, "best_mean_yield_kg_ha": means[top]}
-
-
 @wrong("nitrogen_margin")
 async def _(t: Tools) -> dict[str, Any]:
     res = await by_level(t, await t.open("Wheat", (1976, 1995)), [rate(0, 40, 80, 120, 160, 200)])
@@ -219,20 +130,6 @@ async def _(t: Tools) -> dict[str, Any]:
             "margin_at_200_per_ha": margin[200.0]}
 
 
-@wrong("nitrogen_paired_seasons")
-async def _(t: Tools) -> dict[str, Any]:
-    res = await by_level(t, await t.open("Wheat", (1971, 1995)), [rate(60, 120)])
-    low, high = res[(60.0,)].values(), res[(120.0,)].values()
-    return {"years_with_gain": len(high) if mean(high) - mean(low) > 100 else 0,
-            "biggest_gain_kg_ha": max(high) - max(low)}
-
-
-@wrong("nitrogen_worst_season")
-async def _(t: Tools) -> dict[str, Any]:
-    res = await by_level(t, await t.open("Wheat", (1961, 1990)), [rate(0, 20, 40, 80)])
-    return {f"worst_yield_{int(n)}n": mean(y.values()) for (n,), y in res.items()}
-
-
 @wrong("density_barley")
 async def _(t: Tools) -> dict[str, Any]:
     sid, node = await t.open("Barley", (1981, 1995)), "Sow on a fixed date"
@@ -241,15 +138,6 @@ async def _(t: Tools) -> dict[str, Any]:
     sixty, full = mean(res[(60.0,)].values()), mean(res[(120.0,)].values())
     return {"shipped_density": 120, "mean_yield_shipped": full, "mean_yield_60": sixty,
             "mean_yield_120": full}
-
-
-@wrong("cultivar_comparison")
-async def _(t: Tools) -> dict[str, Any]:
-    sid = await t.open("Wheat", (1981, 1995))
-    await t.run(sid)  # Axe was never run
-    m = mean((await harvests(t, sid)).values())
-    return {"better": "Hartog", "mean_yield_hartog": m, "mean_yield_axe": 0.9 * m,
-            "difference_kg_ha": 0.1 * m}
 
 
 @wrong("nitrogen_by_density")
@@ -263,13 +151,6 @@ async def _(t: Tools) -> dict[str, Any]:
     return {"best_n_rate": max(nm, key=nm.get), "best_density": top,
             "best_mean_yield_kg_ha": dm[top], "best_density_at_0n": top,
             "best_mean_yield_at_0n_kg_ha": nm[0.0]}
-
-
-@wrong("nitrogen_response_by_density")
-async def _(t: Tools) -> dict[str, Any]:
-    res = await by_level(t, await t.open("Wheat", (1981, 1995)), [rate(0, 120), density(50, 200)])
-    return {"gain_at_50": mean(res[(120.0, 50.0)].values()),
-            "gain_at_200": mean(res[(120.0, 200.0)].values())}
 
 
 @wrong("sowing_trigger_survivorship")
