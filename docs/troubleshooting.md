@@ -95,15 +95,15 @@ A session closes after 30 minutes without a call, and only 8 can be open at once
 
 `edit` rejects text for a property that holds a number, and names the property. Other values are checked only when the model runs. If `run_model` fails after an edit, the error is usually APSIM rejecting that value: a soil array with the wrong number of layers, a date in the wrong format, a factor that names a node that doesn't exist. The error keeps APSIM's root cause, and the run result includes the full edit log, so you can see which change to undo.
 
-## An output column is empty
+## "Invalid report variables found"
 
-`add_output` accepts any expression, and a name that doesn't exist gives an empty column rather than an error. Use `list_variables` on the node first to get real names. Some names are sub-nodes rather than values; inspect one level deeper to reach the value.
+`add_output` accepts any expression, and APSIM checks the names only when the model runs. A name or event that doesn't exist fails the run, and the error lists it. To drop a bad line, use `edit` on the report with `VariableNames` set to the full list you want and `replace=True`. Use `list_variables` on the node first to get real names. Some names are sub-nodes rather than values; inspect one level deeper to reach the value.
 
 ## Weather download fails
 
 **NASA POWER**
 
-- Its daily record starts in 1981. `set_weather` refuses earlier years, and says which years to pass. With no years it uses the model's clock years, so a model whose clock starts earlier (the Wheat example starts in 1900) needs explicit years.
+- Its solar radiation starts in 1984. `set_weather` refuses earlier years, and says which years to pass. With no years it uses the model's clock years, so a model whose clock starts earlier (the Wheat example starts in 1900) needs explicit years.
 - The current year is not complete yet. End at the last full year.
 - Give both a start and an end year, or neither.
 
@@ -129,6 +129,6 @@ matplotlib installs with apsim-mcp, so this means the install is incomplete or o
 
 `apsim-mcp --http` serves MCP at `http://127.0.0.1:8000/mcp` for apps that connect to a URL instead of starting the server themselves. Change the port with `--port` and the path with `--path`.
 
-- **The app can't connect.** The server listens on this computer only. An app on another machine, or a web service such as ChatGPT, can't reach `127.0.0.1`. Use a tunnel or reverse proxy that adds authentication. Don't run `--host 0.0.0.0` on a network you don't trust: the server has no login, and anyone who reaches it can run models and write files in your work folder.
+- **The app can't connect.** The server listens on this computer only. An app on another machine, or a web service such as ChatGPT, can't reach `127.0.0.1`. Use a tunnel or reverse proxy that adds authentication, and start the server with `--allowed-host your-tunnel.example.com`; requests for other host names are refused. Don't run `--host 0.0.0.0` on a network you don't trust: the server has no login, and anyone who reaches it can run models and write files in your work folder.
 - **Settings.** With `--http` there is no client `env` block. Set variables such as `SILO_EMAIL` in the terminal before you start the server, or in a `.env` file in the folder you start it from.
 - **Sessions survive reconnects.** Sessions are named by the `session_id` each tool returns, not by the connection, so a dropped connection doesn't lose your model while the server keeps running.

@@ -74,7 +74,8 @@ Leave `permutation` at its default (`True`) unless you know why you are changing
 Factors only vary one parameter each. You cannot tie two parameters together (for example
 `StartDate` and `EndDate` of a sowing window). For a sowing-date study either vary `StartDate` and
 keep the original `EndDate` (this compares "earliest allowed sowing"), or set the rule's rain and
-soil-water conditions to zero first so sowing happens on the window's first day. State which.
+soil-water conditions to `-1` first so sowing happens on the window's first day. `0` still waits for rain,
+because the rule needs more than its trigger. State which.
 
 ## Report expressions
 
@@ -83,13 +84,13 @@ soil-water conditions to zero first so sowing happens on the window's first day.
 - Date parts (`.Year` checked on APSIM 2026.7): `[Clock].Today.Year as year`, `[Clock].Today.Month as month`,
   `[Clock].Today.DayOfYear as doy`. Handy as `group_by` keys.
 - Sowing date: `[Wheat].SowingDate as sow_date` (checked on APSIM 2026.7).
-- Temporal aggregation, not yet checked with these tools:
+- Totals and means over a window, including dates (`from 1-Apr to 31-Oct`) and crop events
+  (`from [Wheat].Sowing to [Wheat].Harvesting`), checked on APSIM 2026.7:
   `sum of [Soil].SoilWater.Drainage from [Clock].StartOfYear to [Clock].EndOfYear as drainage_yr`
-  with `events=["[Clock].EndOfYear"]`. Prefer a daily report plus `read_output(mode="aggregate")`
-  until it is confirmed.
+  with `events=["[Clock].EndOfYear"]`.
 - Array members such as `[Soil].SoilWater.SWmm` expand to one column per layer.
-- A path that does not resolve gives an empty column, not an error. Check the manifest columns and
-  the `n_missing` count in `read_output` summaries.
+- A path or event that does not resolve fails the next run with "Invalid report variables found" or
+  "Cannot find event". `add_output` does not check it.
 
 Common events: `[Clock].EndOfDay`, `[Clock].EndOfMonth`, `[Clock].EndOfYear`,
 `[Clock].EndOfSimulation`, `[<Crop>].Sowing`, `[<Crop>].Harvesting`.
@@ -143,9 +144,9 @@ node) or a report that did not fire daily.
 | Run fails naming a cultivar | Cultivar not defined for that crop | `inspect(node_type="Models.PMF.Cultivar")` and pick a listed name. |
 | Run fails after `set_soil` | Fetched soil lacks parameters for the crop, or bad layer values | Report the engine message. Use the example soil, an APSoil soil, or the user's soil. |
 | `set_soil` says SoilGrids has no data | The point is a town, water or bare rock | Move the point to nearby farmland, or use `find_soils`. |
-| `set_weather` refuses the years | NASA POWER starts in 1981 and the Clock starts earlier | Pass `start` and `end`, or use `source="silo"` in Australia. |
+| `set_weather` refuses the years | NASA POWER starts in 1984 and the Clock starts earlier | Pass `start` and `end`, or use `source="silo"` in Australia. |
 | 77 harvests from 1900 in a fresh Wheat run | The example's own clock and weather file | Call `set_weather` with your years, or `edit` the clock inside the weather file. |
-| Column present but all empty | Report variable path did not resolve | Fix the name with `list_variables`. |
+| "Invalid report variables found" | A report variable name does not exist | Fix the name with `list_variables`, and reset the report with `edit(..., {"VariableNames": [...]}, replace=True)`. |
 | Fewer rows than years | Sowing rule did not sow in some years, or a summer crop cut off by the end date | Count seasons per treatment and report it. |
 | One row per day when you expected one per season | Report events set to `[Clock].EndOfDay` | Reopen the model or reset events to the harvest event. |
 | `edit` succeeded but run fails | Edit values are only checked at run time | Read the run error; fix the value. |

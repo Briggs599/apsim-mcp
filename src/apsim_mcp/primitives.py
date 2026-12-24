@@ -125,7 +125,7 @@ def _edits_since_run_note(sess: Any) -> list[str]:
     snap = getattr(sess, "run_provenance", None)
     if not snap:
         return []
-    n_new = len(sess.edits) - len(snap.get("edits", []))
+    n_new = len(sess.edits) - sum(e.get("target") != "factor" for e in snap.get("edits", []))
     if n_new <= 0:
         return []
     return [f"{n_new} edit(s) were made after this run and are not in these results. "
@@ -160,7 +160,10 @@ def _session_locked(fn: _F) -> _F:
         if sess is None:
             return fn(*args, **kwargs)
         with sess.run_lock:
-            return fn(*args, **kwargs)
+            try:
+                return fn(*args, **kwargs)
+            finally:
+                REGISTRY.touch(sess)
 
     return wrapper  # type: ignore[return-value]
 
@@ -319,6 +322,23 @@ def _is_number(v: Any) -> bool:
     return False
 
 
+def _check_layers(current: Any, changes: dict[str, Any]) -> Optional[str]:
+    """Reject a single value, or a list of another length, for a per-layer number array.
+    apsimNGpy writes what it is given from the top layer down and leaves the rest, so a
+    short list would change part of the profile without an error."""
+    if not isinstance(current, dict):
+        return None
+    for k, v in changes.items():
+        now = current.get(k)
+        if not isinstance(now, (list, tuple)) or len(now) < 2 or not all(map(_is_number, now)):
+            continue
+        n = len(v) if isinstance(v, (list, tuple)) else 1
+        if n != len(now):
+            return (f"{k} holds {len(now)} values, one per layer, and you gave {n}. Give all "
+                    f"{len(now)}. The current values are {list(now)}.")
+    return None
+
+
 def _check_numeric_changes(current: Any, changes: dict[str, Any]) -> Optional[str]:
     """Reject a non-numeric value for a property whose current value is a number (for
     example a manager's ``Amount``). apsimNGpy stores manager values as text, so 'abc'
@@ -414,10 +434,12 @@ def inspect(session_id: str, path: Optional[str] = None, node_type: Optional[str
             nodes = engine.list_of_type(sess.model, node_type)
         except Exception as e:
             return NodeList(ok=False, session_id=session_id, node_type=node_type,
-                            error=f"could not list '{node_type}' ({type(e).__name__}).")
+                            error=f"could not list '{node_type}' ({format_error(e, limit=300)}).")
         return NodeList(ok=True, session_id=session_id, node_type=node_type, nodes=nodes,
                         notes=["names of that node type; use one where a model_name / cultivar "
-                               "is asked for."])
+                               "is asked for." if nodes else
+                               "Nothing found. Either the model has none, or that is not the "
+                               "class name: check it before you say the model has none."])
     if path:
         try:
             params = engine.inspect_params_by_path(sess.model, path)
@@ -494,7 +516,7 @@ def edit(session_id: str, node_path: str, changes: dict[str, Any],
     except Exception:
         before = {}  # the edit itself reports a bad path; 'from' is just left out
     bparams = before.get("Parameters", before) if isinstance(before, dict) else {}
-    type_err = _check_numeric_changes(bparams, changes)
+    type_err = _check_numeric_changes(bparams, changes) or _check_layers(bparams, changes)
     if type_err:
         return EditResult(ok=False, session_id=session_id, error=type_err,
                           notes=["No change was applied."])
@@ -515,13 +537,36 @@ def edit(session_id: str, node_path: str, changes: dict[str, Any],
             if isinstance(bparams, dict) and k in bparams:
                 entry["from"] = _json_safe_deep(bparams[k])
             applied.append(entry)
+            if k.lower() in _WEATHER_FILE_KEYS and isinstance(v, str):
+                import os
+
+                sess.weather_source, sess.weather_years = f".met file {os.path.basename(v)}", None
             sess.log_edit(node_path, {"property": k, "from": entry.get("from"), "to": entry["to"]})
     notes = ["Edit recorded. APSIM checks physical consistency at run time, not now — "
              "run_model will fail-closed with the engine's reason if it's inconsistent."]
     if replace:
-        notes.insert(0, "replace=True: the property's existing value was cleared first, so an "
-                        "array property (e.g. a report's VariableNames) is reset, not appended.")
+        notes.insert(0, "replace=True: a report's VariableNames or EventNames are reset, not "
+                        "appended to. It changes nothing for other properties.")
     return EditResult(ok=True, session_id=session_id, applied=applied, notes=notes)
+
+
+def _taken_names(model: Any, variables: list[Any], report_name: str) -> list[str]:
+    """Aliases in ``variables`` that the report already uses for something else. APSIM would
+    write two columns with one name, and the table could not be read."""
+    def alias(v: Any) -> Optional[str]:
+        m = re.search(r"\s+as\s+(\S+)\s*$", str(v), re.IGNORECASE)
+        return m.group(1) if m else None
+
+    try:
+        path = next(p for p in engine.list_of_type(model, "Models.Report", fullpath=True)
+                    if p.rsplit(".", 1)[-1] == report_name)
+        info = engine.inspect_params_by_path(model, path)
+        now = info.get("Parameters", info).get("VariableNames") or []
+    except Exception:
+        return []
+    have = {alias(v): str(v).strip() for v in now if alias(v)}
+    return [a for v in variables
+            if (a := alias(v)) and a in have and have[a] != str(v).strip()]
 
 
 @_session_locked
@@ -555,6 +600,11 @@ def add_output(
         return EditResult(ok=False, session_id=session_id,
                           error=f"no report named '{report_name}'. Reports in this model: "
                           f"{', '.join(reports)}.")
+    clash = _taken_names(sess.model, variables, report_name)
+    if clash:
+        return EditResult(ok=False, session_id=session_id, error=(
+            f"{report_name} already has a column named {', '.join(clash)}. Use another name, or set "
+            "the whole list with edit(<report path>, {'VariableNames': [...]}, replace=True)."))
     try:
         engine.add_report_vars(sess.model, variables, report_name=report_name, events=events)
     except Exception as e:
@@ -567,8 +617,10 @@ def add_output(
     return EditResult(
         ok=True, session_id=session_id,
         applied=[{"target": report_name, "added": v} for v in variables],
-        notes=["Added. run_model then read_output. A variable path that doesn't resolve "
-               "yields an empty/missing column rather than an error."],
+        notes=["Added. run_model then read_output. APSIM checks the names when it runs: a "
+               "variable or event that doesn't exist fails the run."]
+        + (["events replaced the report's old ones, so every column is now written at the new "
+            "times."] if events else []),
     )
 
 
@@ -588,6 +640,7 @@ def _table_manifest(model: Any, fallback_frame: Any) -> list[dict[str, Any]]:
     return tables
 
 
+_WEATHER_FILE_KEYS = frozenset({"filename", "weather_file", "met_file"})
 _MAX_FACTORS = 4
 _MAX_TREATMENTS = 64
 _NUM = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
@@ -623,7 +676,22 @@ def _factor_columns(specs: list[dict[str, str]]) -> list[str]:
             for fs in specs]
 
 
-def _build_factor_specs(factors: Any) -> tuple[list[dict[str, str]], Optional[str]]:
+def _factor_file_error(specs: list[dict[str, str]]) -> Optional[str]:
+    """Weather files used as factor levels obey APSIM_MCP_UPLOAD_DIR like any other."""
+    import os
+
+    for fs in specs:
+        target, _, levels = fs["spec"].partition("=")
+        if target.strip().split(".")[-1].lower() not in _WEATHER_FILE_KEYS:
+            continue
+        for level in levels.split(","):
+            err = _jail_error(os.path.realpath(_resolve_user_path(level.strip().strip("\"'"))))
+            if err:
+                return f"weather file {level.strip()!r}: {err}"
+    return None
+
+
+def _build_factor_specs(factors: Any, permutation: bool = True) -> tuple[list[dict[str, str]], Optional[str]]:
     """Pure: validate the ``factors`` argument and turn each into an APSIM factor-spec
     string plus a label, WITHOUT touching the engine (so it is unit-tested without APSIM).
     Each input factor is either ``{'spec': '[Node].Property = v1, v2'}`` (used verbatim,
@@ -635,7 +703,7 @@ def _build_factor_specs(factors: Any) -> tuple[list[dict[str, str]], Optional[st
     if len(factors) > _MAX_FACTORS:
         return [], f"too many factors ({len(factors)}); max {_MAX_FACTORS}."
     specs: list[dict[str, str]] = []
-    treatments = 1
+    treatments = 1 if permutation else 0
     for i, f in enumerate(factors):
         if not isinstance(f, dict):
             return [], f"factor {i} must be an object with 'spec' or 'path'+'values'."
@@ -658,7 +726,7 @@ def _build_factor_specs(factors: Any) -> tuple[list[dict[str, str]], Optional[st
                 return [], f"factor {i}: {lerr}"
         if n_levels < 1:
             return [], f"factor {i} has no levels."
-        treatments *= n_levels
+        treatments = treatments * n_levels if permutation else treatments + n_levels
         out: dict[str, str] = {"spec": spec}
         name = f.get("name")
         if name:
@@ -682,7 +750,8 @@ def run_model(
     serialised per session. Fail-closed: an engine error returns ok=False with the reason.
 
     With ``factors`` (a non-empty list of factor objects) it runs a FACTORIAL instead:
-    every factor is crossed, and each result table gains a column per factor so read_output
+    every factor is crossed (or, with ``permutation=False``, changed one at a time from the
+    model's own values), and each result table gains a column per factor so read_output
     can aggregate by treatment. The session's current edits are persisted first and
     inherited by the experiment. ``on_progress`` (done, total, message) is called at each
     stage of a factorial run."""
@@ -696,7 +765,8 @@ def run_model(
                 frame = engine.run_model(sess.model)
                 sess.results_model = None
             else:
-                specs, ferr = _build_factor_specs(factors)
+                specs, ferr = _build_factor_specs(factors, permutation)
+                ferr = ferr or _factor_file_error(specs)
                 if ferr:
                     return RunManifest(
                         ok=False, session_id=session_id, run_id=None, status="failed",
@@ -716,10 +786,12 @@ def run_model(
                 frame = engine.results_frame(em, None)
                 sess.results_model = em
                 applied = specs
-                for fs in specs:
-                    sess.log_edit("factor", {"spec": fs["spec"], "name": fs.get("name")})
             # Snapshot what this run used, so read_output reports it even after later edits.
+            # Factors belong to this run only, so they are not in the session's edit log.
             sess.run_provenance = _provenance(sess)
+            sess.run_provenance["edits"].extend(
+                {"target": "factor", "spec": fs["spec"], "name": fs.get("name"),
+                 "design": "crossed" if permutation else "one at a time"} for fs in applied)
             sess.run_factor_columns = _factor_columns(applied)
         except Exception as e:
             notes = ["No results were produced; nothing is fabricated. If you just edited "
@@ -747,7 +819,8 @@ def run_model(
              "read_output(session_id, table=..., mode='summary'|'rows'|'timeseries'|'aggregate')."]
     if applied:
         labels = ", ".join(fs.get("name") or fs["spec"] for fs in applied)
-        notes.insert(0, f"Factorial: {len(applied)} factor(s) crossed ({labels}). Each table has "
+        how = "crossed" if permutation else "changed one at a time"
+        notes.insert(0, f"Factorial: {len(applied)} factor(s) {how} ({labels}). Each table has "
                         "a column per factor — read_output(mode='aggregate', "
                         "group_by=[<factor name>]) compares treatments.")
     return RunManifest(
@@ -901,7 +974,7 @@ def read_output(
             frame = history.load_table(sess, old_run, table)
             sess = history.RunView(sess, old_run)  # provenance describes that run
         else:
-            frame = engine.results_frame(sess.results_model or sess.model, table)
+            frame = history.load_latest(sess, table)
     except Exception as e:
         return OutputPage(ok=False, table=table, mode=mode,
                           error=f"could not read table '{table}' ({type(e).__name__}: {e}).")
@@ -971,18 +1044,31 @@ def read_output(
         if not group_by or not agg:
             return OutputPage(ok=False, table=table, mode=mode,
                               error="aggregate mode needs group_by (list) and agg ({column: func}).")
-        gb = [c for c in group_by if c in all_cols]
+        gb = list(group_by)
         if isinstance(agg, str):  # one function for every numeric column
             agg = {c: agg for c in _numeric_columns(frame, sel) if c not in gb}
         if not isinstance(agg, dict):
             return OutputPage(ok=False, table=table, mode=mode,
                               error="agg must be {column: func} or one func name such as 'mean'.")
-        aggd = {c: f for c, f in agg.items() if c in all_cols}
-        if not gb or not aggd:
-            return OutputPage(ok=False, table=table, mode=mode,
-                              error="group_by / agg reference columns not present in the table.")
+        unknown = [c for c in dict.fromkeys([*gb, *agg]) if c not in all_cols]
+        if unknown or not agg:
+            return OutputPage(ok=False, table=table, mode=mode, error=(
+                f"group_by / agg columns not in the table: {unknown}. Columns: {all_cols[:60]}"
+                if unknown else "agg has no numeric column to work on."))
+        aggd = dict(agg)
+        gaps = {c: int(frame[c].isna().sum()) for c in dict.fromkeys([*gb, *aggd])}
+        gaps = {c: n for c, n in gaps.items() if n}
+        if gaps:
+            notes.append(f"missing values per column, of {n_total} rows: {gaps}. A group with no "
+                         "values gives null. An output that is always missing may have "
+                         "no value on the days the report was written.")
         try:
-            grouped = frame.groupby(gb).agg(aggd).reset_index()
+            by = frame.groupby(gb, dropna=False)
+            grouped = by.agg({c: "sum" if f == "sum" else f for c, f in aggd.items()})
+            for c, f in aggd.items():
+                if f == "sum":  # pandas sums an all-missing group to 0
+                    grouped[c] = grouped[c].where(by[c].count() > 0)
+            grouped = grouped.reset_index()
         except Exception as e:
             return OutputPage(ok=False, table=table, mode=mode,
                               error=f"aggregate failed ({type(e).__name__}: {e}).")
@@ -1141,7 +1227,7 @@ def plot_output(
         if old_run is not None:
             frame = history.load_table(sess, old_run, table)
         else:
-            frame = engine.results_frame(sess.results_model or sess.model, table)
+            frame = history.load_latest(sess, table)
     except Exception as e:
         return fail(f"could not read table '{table}': {format_error(e, limit=800)}")
     if frame is None or not hasattr(frame, "columns"):
@@ -1370,6 +1456,10 @@ def set_soil(session_id: str, lat: Optional[float] = None, lon: Optional[float] 
         return EditResult(ok=False, session_id=session_id, error="set_soil needs both lat and lon.")
     if not (-90 <= lat <= 90 and -180 <= lon <= 180):
         return EditResult(ok=False, session_id=session_id, error=f"lat/lon out of range: {lat}, {lon}")
+    if soil_name or fraction_full is not None:
+        return EditResult(ok=False, session_id=session_id, error=(
+            "soil_name and fraction_full only work with source='apsoil'. For SoilGrids, call "
+            "set_soil and then set_initial_conditions."))
     try:
         info = engine.set_soil_web(sess.model, lat, lon) or {}
     except Exception as e:
@@ -1384,10 +1474,11 @@ def set_soil(session_id: str, lat: Optional[float] = None, lon: Optional[float] 
         applied=[{"target": "soil", "source": src, "layers_mm": info.get("layers_mm")}],
         notes=[f"Soil attached from a coarse global grid, not a paddock survey. It stops at "
                f"{depth_cm} cm, the depth SoilGrids covers, so roots can't use water below "
-               "that. Every SoilCrop gets LL = LL15 and generic KL and XF values."])
+               "that. Every SoilCrop gets LL = LL15 and generic KL and XF values.",
+               "This also replaced the starting soil water and mineral N, including anything set "
+               "earlier. Call set_initial_conditions now if they matter."])
 
 
-@_session_locked
 def _check_point(lat: Optional[float], lon: Optional[float]) -> Optional[str]:
     if (lat is None) != (lon is None):
         return "give both lat and lon, or neither."
@@ -1460,6 +1551,57 @@ def _set_soil_apsoil(sess: Any, lat: Optional[float], lon: Optional[float],
                       notes=list(res.get("notes", [])))
 
 
+def _keep_weather(path: str, scratch: str) -> list[str]:
+    """Downloaded weather lives in the session's scratch folder, which is deleted with the
+    session. Copy any such file next to the saved model and point the model at the copy.
+    Returns the names of the files copied."""
+    import json
+    import os
+    import shutil
+
+    with open(path, encoding="utf-8-sig") as f:
+        doc = json.load(f)
+    copied: dict[str, str] = {}
+
+    def in_scratch(name: Any) -> Optional[str]:
+        """The file ``name`` points at, if it is in the scratch folder. APSIM may write the
+        name relative to the model's working copy or to the file it is saving."""
+        if not isinstance(name, str) or not name or name.startswith("%"):
+            return None
+        name = name.replace("\\", os.sep)
+        for folder in (scratch, os.path.dirname(path)):
+            full = os.path.realpath(os.path.join(folder, name))
+            if os.path.isfile(full) and _is_within(full, os.path.realpath(scratch)):
+                return full
+        return None
+
+    def walk(node: Any) -> None:
+        if not isinstance(node, dict):
+            return
+        name = in_scratch(node.get("FileName"))
+        if name:
+            if name not in copied:
+                base = os.path.basename(name)
+                target = os.path.join(os.path.dirname(path), base)
+                stem, ext = os.path.splitext(base)
+                n = 2
+                while os.path.exists(target):
+                    target = os.path.join(os.path.dirname(path), f"{stem}_{n}{ext}")
+                    n += 1
+                shutil.copyfile(name, target)
+                copied[name] = os.path.basename(target)
+            node["FileName"] = copied[name]
+        for child in node.get("Children") or []:
+            walk(child)
+
+    walk(doc)
+    if copied:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(doc, f, indent=2, ensure_ascii=False)
+    return list(copied.values())
+
+
+@_session_locked
 def save_model(session_id: str, path: str) -> dict[str, Any]:
     """Write the current configured model (with every edit applied) to a .apsimx file so it
     can be reopened or shared. Honours APSIM_MCP_UPLOAD_DIR as a write jail."""
@@ -1474,8 +1616,16 @@ def save_model(session_id: str, path: str) -> dict[str, Any]:
     except Exception as e:
         return {"ok": False, "session_id": session_id,
                 "error": f"save failed ({type(e).__name__}: {e})."[:300]}
+    note = "current configured model (with all edits) written to disk"
+    try:
+        kept = _keep_weather(resolved, sess.scratch_dir)
+        if kept:
+            note += f". Its downloaded weather is beside it, so keep them together: {', '.join(kept)}"
+    except Exception as e:
+        note += (". Downloaded weather could not be copied beside it, so the file may not run "
+                 f"once this session closes ({format_error(e, limit=300)})")
     return {"ok": True, "session_id": session_id, "path": resolved, "edits": list(sess.edits),
-            "note": "current configured model (with all edits) written to disk"}
+            "note": note}
 
 
 @_session_locked
@@ -1609,7 +1759,7 @@ def n_response(
             ok=False, session_id=session_id, table=table,
             error="no results yet: run_model with an N factor first.")
     try:
-        frame = engine.results_frame(sess.results_model or sess.model, table)
+        frame = history.load_latest(sess, table)
     except Exception as e:
         return nresponse.NResponseResult(
             ok=False, session_id=session_id, table=table,
