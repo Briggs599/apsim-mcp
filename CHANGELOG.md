@@ -160,6 +160,8 @@ GitHub release notes.
 - `run_model(permutation=False)` is described as what APSIM does: one factor changes at a time.
 - `set_soil` with SoilGrids says that it replaces the starting water and nitrogen.
 - `compare_runs` no longer matches seasons on day of year.
+- `add_output` refuses a column name the report already uses. The docs now say what APSIM does with a
+  misspelt report variable or event: it fails the run. They used to say the column would be empty.
 - A stalled NASA POWER or SoilGrids download times out.
 - The sowing-date advice uses a trigger of -1. With 0, the wheat rule still waits for rain.
 - Overlapping tool calls are safe. fastmcp 4 runs tools in worker threads, so every tool that

@@ -71,7 +71,7 @@ Yield`, which is kg/ha. Divide by 1000 for t/ha. Check the expression in the rep
 `inspect` output) before you state a unit.
 
 **Names must exist.** Cultivars, managers, reports and variables are matched by name. A wrong
-cultivar fails the run; a wrong report variable gives an empty column with no error. Take names
+cultivar, report variable or report event is accepted at first and then fails the run. Take names
 from `inspect`, `inspect(node_type=...)` and `list_variables`. If the cultivar list comes back
 empty, keep the cultivar already in the sowing manager and say so.
 

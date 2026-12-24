@@ -295,8 +295,8 @@ end={e})`. {_weather_notes(s, e)}
      to "-1" so the crop is sown on the first day of the window ("0" still waits for rain,
      because the rule needs more than its trigger). Say which you did.
 6. Add the real sowing date to the report so you can see when the crop went in:
-   `add_output(session_id, ["[{crop}].SowingDate as sow_date"], report_name=<report>)`. Check the
-   name with `list_variables` on the {crop} node if the column comes back empty.
+   `add_output(session_id, ["[{crop}].SowingDate as sow_date"], report_name=<report>)`. If the
+   run fails on that name, check it with `list_variables` on the {crop} node.
 7. Run the factorial:
    `run_model(session_id, factors=[{{"name": "SowDate", "path": "[<sowing manager>].Script.\
 <date parameter>", "values": {date_values}}}])`. Check `ok` and the row count.

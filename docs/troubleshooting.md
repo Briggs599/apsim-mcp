@@ -95,9 +95,9 @@ A session closes after 30 minutes without a call, and only 8 can be open at once
 
 `edit` rejects text for a property that holds a number, and names the property. Other values are checked only when the model runs. If `run_model` fails after an edit, the error is usually APSIM rejecting that value: a soil array with the wrong number of layers, a date in the wrong format, a factor that names a node that doesn't exist. The error keeps APSIM's root cause, and the run result includes the full edit log, so you can see which change to undo.
 
-## An output column is empty
+## "Invalid report variables found"
 
-`add_output` accepts any expression, and a name that doesn't exist gives an empty column rather than an error. Use `list_variables` on the node first to get real names. Some names are sub-nodes rather than values; inspect one level deeper to reach the value.
+`add_output` accepts any expression, and APSIM checks the names only when the model runs. A name or event that doesn't exist fails the run, and the error lists it. To drop a bad line, use `edit` on the report with `VariableNames` set to the full list you want and `replace=True`. Use `list_variables` on the node first to get real names. Some names are sub-nodes rather than values; inspect one level deeper to reach the value.
 
 ## Weather download fails
 

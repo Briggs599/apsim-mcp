@@ -550,6 +550,25 @@ def edit(session_id: str, node_path: str, changes: dict[str, Any],
     return EditResult(ok=True, session_id=session_id, applied=applied, notes=notes)
 
 
+def _taken_names(model: Any, variables: list[Any], report_name: str) -> list[str]:
+    """Aliases in ``variables`` that the report already uses for something else. APSIM would
+    write two columns with one name, and the table could not be read."""
+    def alias(v: Any) -> Optional[str]:
+        m = re.search(r"\s+as\s+(\S+)\s*$", str(v), re.IGNORECASE)
+        return m.group(1) if m else None
+
+    try:
+        path = next(p for p in engine.list_of_type(model, "Models.Report", fullpath=True)
+                    if p.rsplit(".", 1)[-1] == report_name)
+        info = engine.inspect_params_by_path(model, path)
+        now = info.get("Parameters", info).get("VariableNames") or []
+    except Exception:
+        return []
+    have = {alias(v): str(v).strip() for v in now if alias(v)}
+    return [a for v in variables
+            if (a := alias(v)) and a in have and have[a] != str(v).strip()]
+
+
 @_session_locked
 def add_output(
     session_id: str, variables: Any, report_name: str = "Report",
@@ -581,6 +600,11 @@ def add_output(
         return EditResult(ok=False, session_id=session_id,
                           error=f"no report named '{report_name}'. Reports in this model: "
                           f"{', '.join(reports)}.")
+    clash = _taken_names(sess.model, variables, report_name)
+    if clash:
+        return EditResult(ok=False, session_id=session_id, error=(
+            f"{report_name} already has a column named {', '.join(clash)}. Use another name, or set "
+            "the whole list with edit(<report path>, {'VariableNames': [...]}, replace=True)."))
     try:
         engine.add_report_vars(sess.model, variables, report_name=report_name, events=events)
     except Exception as e:
@@ -593,8 +617,10 @@ def add_output(
     return EditResult(
         ok=True, session_id=session_id,
         applied=[{"target": report_name, "added": v} for v in variables],
-        notes=["Added. run_model then read_output. A variable path that doesn't resolve "
-               "yields an empty/missing column rather than an error."],
+        notes=["Added. run_model then read_output. APSIM checks the names when it runs: a "
+               "variable or event that doesn't exist fails the run."]
+        + (["events replaced the report's old ones, so every column is now written at the new "
+            "times."] if events else []),
     )
 
 
@@ -1034,8 +1060,8 @@ def read_output(
         gaps = {c: n for c, n in gaps.items() if n}
         if gaps:
             notes.append(f"missing values per column, of {n_total} rows: {gaps}. A group with no "
-                         "values gives null. An output that is always missing usually means a "
-                         "misspelt report variable.")
+                         "values gives null. An output that is always missing may have "
+                         "no value on the days the report was written.")
         try:
             by = frame.groupby(gb, dropna=False)
             grouped = by.agg({c: "sum" if f == "sum" else f for c, f in aggd.items()})
