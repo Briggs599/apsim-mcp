@@ -121,11 +121,11 @@ def test_point_weather_start_after_end(tmp_path):
 
 
 def test_point_weather_refuses_years_before_power_starts(tmp_path):
-    # The Wheat example's Clock starts in 1900; POWER's daily record starts in 1981.
+    # The Wheat example's Clock starts in 1900; POWER's solar radiation starts in 1984.
     m = FakeWeatherModel(clock=(dt.datetime(1900, 1, 1), dt.datetime(2000, 12, 31)))
-    with pytest.raises(ValueError, match=r"starts in 1981; the model's Clock runs 1900-2000"):
+    with pytest.raises(ValueError, match=r"only from 1984; the model's Clock runs 1900-2000"):
         engine.set_weather_web(m, *DALBY, out_dir=str(tmp_path))
-    with pytest.raises(ValueError, match="starts in 1981; you asked for 1975-1990"):
+    with pytest.raises(ValueError, match="only from 1984; you asked for 1975-1990"):
         engine.set_weather_web(m, *DALBY, start=1975, end=1990, out_dir=str(tmp_path))
     assert m.weather_calls == [] and m.clock_edits == []   # no request, run period unchanged
 
@@ -148,14 +148,14 @@ def test_power_error_reply_names_the_source_and_point(tmp_path):
         engine.set_weather_web(Refused(), *DALBY, out_dir=str(tmp_path))
 
 
-def test_set_weather_tool_explains_the_1981_limit(monkeypatch, tmp_path):
+def test_set_weather_tool_explains_the_1984_limit(monkeypatch, tmp_path):
     reg = SessionRegistry()
     monkeypatch.setattr(primitives, "REGISTRY", reg)
     m = FakeWeatherModel(clock=(dt.datetime(1900, 1, 1), dt.datetime(2000, 12, 31)))
     sid = reg.open(m, "Wheat", str(tmp_path)).id
     er = primitives.set_weather(sid, lat=DALBY[0], lon=DALBY[1])
     assert not er.ok
-    assert "NASA POWER daily data starts in 1981" in er.error
+    assert "NASA POWER has solar radiation only from 1984" in er.error
     assert "start=1990, end=2020" in er.error
     assert m.weather_calls == []
 

@@ -33,6 +33,7 @@ from .summary import percentile
 
 MODELS = ("linear_plateau", "quadratic_plateau")
 _GRID = 200          # coarse grid steps over the rate range before refining the join point
+_REACH = 3  # how far past the lowest rate a quadratic join may lie, in rate ranges
 _REFINE_ITERS = 60   # golden-section steps on the best grid bracket
 _MAX_GROUPS = 12     # cap on `by` groups returned in one call
 _MAX_ROWS_PER_CELL = 40  # more rows than this per season and rate means a daily report
@@ -83,6 +84,7 @@ class CurveFit:
     sse: float
     sst: float
     n: int
+    second: Optional[float] = None  # the second highest tested rate
 
     @property
     def responds(self) -> bool:
@@ -90,8 +92,10 @@ class CurveFit:
 
     @property
     def reached(self) -> bool:
-        """True when the plateau starts inside the tested rates (not pinned at the top)."""
-        return (not self.responds) or self.join < self.hi - 0.005 * (self.hi - self.lo)
+        """True when at least two tested rates sit on the plateau. With only the top rate on
+        it, the data can't tell a plateau from a yield that is still rising."""
+        last = self.hi if self.second is None else self.second
+        return (not self.responds) or self.join <= last + 0.005 * (self.hi - self.lo)
 
     @property
     def r2(self) -> Optional[float]:
@@ -106,18 +110,19 @@ class CurveFit:
         return self.plateau - self.slope * (d if self.model == "linear_plateau" else d * d)
 
     def agronomic_optimum(self) -> float:
-        return self.join if self.responds else self.lo
+        """The join, or the top tested rate when the fitted join is above it."""
+        return min(self.join, self.hi) if self.responds else self.lo
 
     def eonr(self, grain_price_t: float, n_price_kg: float) -> float:
-        """Rate where the marginal grain value equals the N price, kept inside
-        [lowest rate, join]. ``grain_price_t`` is $/t; yields are kg/ha."""
+        """Rate where the marginal grain value equals the N price, kept inside the tested
+        rates. ``grain_price_t`` is $/t; yields are kg/ha."""
         if not self.responds:
             return self.lo
         pg = grain_price_t / 1000.0  # $/kg grain
         if self.model == "linear_plateau":
-            return self.join if self.slope * pg > n_price_kg else self.lo
+            return min(self.join, self.hi) if self.slope * pg > n_price_kg else self.lo
         x = self.join - n_price_kg / (2.0 * self.slope * pg)
-        return max(self.lo, min(self.join, x))
+        return max(self.lo, min(self.join, self.hi, x))
 
     def to_dict(self, prices: Optional[tuple[float, float]] = None) -> dict[str, Any]:
         out = {
@@ -161,7 +166,9 @@ def _solve_at(model: str, xs: Sequence[float], ys: Sequence[float], join: float
 
 def fit_curve(model: str, xs: Sequence[float], ys: Sequence[float]) -> Optional[CurveFit]:
     """Fit a linear-plateau or quadratic-plateau curve by least squares. The join point is
-    searched over the tested rate range (coarse grid, then golden-section refinement).
+    searched over a grid, then refined with a golden-section search. A linear-plateau join
+    stays inside the tested rates. A quadratic-plateau join may lie above them: forced inside,
+    the curve would be flat by the top rate even when yield is still climbing there.
     Returns None when there are fewer than 3 distinct rates."""
     if model not in MODELS:
         raise ValueError(f"unknown model {model!r}")
@@ -180,13 +187,14 @@ def fit_curve(model: str, xs: Sequence[float], ys: Sequence[float]) -> Optional[
     # below the join pins the plateau but not the slope). Ties go to the larger join: the
     # lowest tested rate shown to be on the plateau, not an untested rate just above zero.
     tol = 1e-9 * max(sst, 1.0)
+    n_grid = _GRID * (_REACH if model == "quadratic_plateau" else 1)
     step = (hi - lo) / _GRID
-    grid = [lo + i * step for i in range(_GRID + 1)]
+    grid = [lo + i * step for i in range(n_grid + 1)]
     vals = [sse(j) for j in grid]
     v_min = min(vals)
     best = max(i for i in range(len(grid)) if vals[i] <= v_min + tol)
     a = grid[max(best - 1, 0)]
-    b = grid[min(best + 1, _GRID)]
+    b = grid[min(best + 1, n_grid)]
     # golden-section search inside the bracket around the best grid point
     g = (math.sqrt(5) - 1) / 2
     c, d = b - g * (b - a), a + g * (b - a)
@@ -208,7 +216,7 @@ def fit_curve(model: str, xs: Sequence[float], ys: Sequence[float]) -> Optional[
         join, plateau, slope = lo, ybar, 0.0
         s_best = sst
     return CurveFit(model=model, plateau=plateau, slope=slope, join=join, lo=lo, hi=hi,
-                    sse=s_best, sst=sst, n=len(xs))
+                    sse=s_best, sst=sst, n=len(xs), second=sorted(set(xs))[-2])
 
 
 # ---------------------------------------------------------------------------
@@ -463,7 +471,8 @@ def _group_text(g: dict[str, Any], prices: Optional[tuple[float, float]]) -> str
                  f"{_kg(opt)} kg N/ha ({name} fit).")
         else:
             s = (f"Pooled over {_seasons(g['n_seasons'])}, yield was still rising at the top "
-                 f"rate ({_kg(opt)} kg N/ha, {name} fit), so the optimum may be higher than tested.")
+                 f"rate ({_kg(g['rates'][-1])} kg N/ha, {name} fit), so the optimum may be higher "
+                 "than tested.")
         if prices:
             s += (f" At ${prices[0]:g}/t grain and ${prices[1]:.2f}/kg N the economic optimum "
                   f"(EONR) is about {_kg(p['eonr'])} kg N/ha; of the tested rates, "
@@ -622,6 +631,19 @@ def analyse_frame(
         g = _analyse_group(groups[key], prices)
         g["group"] = dict(zip(by_cols, key, strict=True)) if by_cols else None
         g["text"] = _group_text(g, prices)
+        where = f" ({g['group']})" if g["group"] else ""
+        counts = [(row["rate"], row["n_seasons"]) for row in g["rate_table"]]
+        if len({n for _, n in counts}) > 1:
+            notes.append(
+                "Not every season has a yield at every rate" + where + ": "
+                + ", ".join(f"{_fmt_rate(r)} kg N has {n}" for r, n in counts)
+                + " seasons. The rates are averaged over different seasons, so the optimum and "
+                "margins can be biased.")
+        ym = [row["yield_mean"] for row in g["rate_table"]]
+        if g.get("pooled") and max(ym) > 0 and ym[-1] < 0.9 * max(ym):
+            notes.append(
+                "Mean yield falls at the higher rates" + where + ". The fitted curves can't "
+                "bend down, so go by the best tested rate, not the fitted optimum.")
         out_groups.append(g)
 
     all_y = sorted(y for cells in groups.values() for v in cells.values() for y in v)

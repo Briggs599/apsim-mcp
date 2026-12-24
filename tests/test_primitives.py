@@ -426,7 +426,8 @@ def test_run_model_factorial_happy(reg, monkeypatch):
     assert seen["specs"] == rm.factors and seen["perm"] is True
     sess = reg.get(sid)
     assert sess.results_model is FAKE_EM and sess.n_runs == 1
-    assert any(e.get("target") == "factor" for e in sess.edits)  # design in the edit-log
+    assert any(e.get("target") == "factor" for e in rm.provenance["edits"])  # in this run's
+    assert not any(e.get("target") == "factor" for e in sess.edits)  # but not in later runs'
     assert any("aggregate" in n for n in rm.notes)               # steers to group_by
 
 

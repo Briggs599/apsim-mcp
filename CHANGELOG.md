@@ -10,6 +10,14 @@ GitHub release notes.
 
 ## [0.1.0] - Unreleased
 
+### Security
+
+- `inspect(node_type=...)` only accepts a plain class name. apsimNGpy passed an unknown type to
+  `eval`, so a crafted value could run code on your computer.
+- With `--http`, requests addressed to another host name are refused, so a web page can't reach the
+  server through your browser. Behind a tunnel, pass its host name with `--allowed-host`.
+- Weather files used as factor levels must be inside `APSIM_MCP_UPLOAD_DIR`, like any other file.
+
 ### Added
 
 - `apsim-mcp --http` serves MCP over streamable HTTP (default `http://127.0.0.1:8000/mcp`), for
@@ -135,6 +143,25 @@ GitHub release notes.
 
 ### Fixed
 
+- After a run fails, results still come from the last good run. They could come from the failed
+  run's half-written file.
+- `edit` refuses a single value or a short list for a per-layer soil property. It used to change
+  only the top layers.
+- `read_output(mode="aggregate")` fails on an unknown column instead of ignoring it, and the sum of
+  an empty column is null instead of 0.
+- `n_response` no longer reports a plateau when yield is still rising at the top rate. It also warns
+  when seasons are missing at some rates, and when yield falls at high rates.
+- NASA POWER weather starts in 1984, the first year with solar radiation. Weather with missing-data
+  codes is refused.
+- A factorial's factors are listed only with that run, not with later ones.
+- Idle time counts from the end of a run, so a long run no longer expires its own session.
+- `save_model` copies downloaded weather next to the saved file, and waits for other tools using the
+  session.
+- `run_model(permutation=False)` is described as what APSIM does: one factor changes at a time.
+- `set_soil` with SoilGrids says that it replaces the starting water and nitrogen.
+- `compare_runs` no longer matches seasons on day of year.
+- A stalled NASA POWER or SoilGrids download times out.
+- The sowing-date advice uses a trigger of -1. With 0, the wheat rule still waits for rain.
 - Overlapping tool calls are safe. fastmcp 4 runs tools in worker threads, so every tool that
   touches a session's model now holds that session's lock, and engine calls share one
   process-wide lock. `close_model` and session expiry wait for a running tool before deleting

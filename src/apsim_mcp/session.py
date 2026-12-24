@@ -128,6 +128,12 @@ class SessionRegistry:
                 sess.last_used = now
             return sess
 
+    def touch(self, sess: Session) -> None:
+        """Mark a session used now. Called when a tool ends, so the idle time after a long
+        run counts from its end, not its start."""
+        with self._lock:
+            sess.last_used = self._clock()
+
     def close(self, session_id: str) -> bool:
         """Close a session and clean its scratch dir. True if it existed. If a tool is using
         the session, this waits for it to finish before deleting anything."""

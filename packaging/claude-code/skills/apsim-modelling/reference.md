@@ -74,7 +74,8 @@ Leave `permutation` at its default (`True`) unless you know why you are changing
 Factors only vary one parameter each. You cannot tie two parameters together (for example
 `StartDate` and `EndDate` of a sowing window). For a sowing-date study either vary `StartDate` and
 keep the original `EndDate` (this compares "earliest allowed sowing"), or set the rule's rain and
-soil-water conditions to zero first so sowing happens on the window's first day. State which.
+soil-water conditions to `-1` first so sowing happens on the window's first day. `0` still waits for rain,
+because the rule needs more than its trigger. State which.
 
 ## Report expressions
 
@@ -143,7 +144,7 @@ node) or a report that did not fire daily.
 | Run fails naming a cultivar | Cultivar not defined for that crop | `inspect(node_type="Models.PMF.Cultivar")` and pick a listed name. |
 | Run fails after `set_soil` | Fetched soil lacks parameters for the crop, or bad layer values | Report the engine message. Use the example soil, an APSoil soil, or the user's soil. |
 | `set_soil` says SoilGrids has no data | The point is a town, water or bare rock | Move the point to nearby farmland, or use `find_soils`. |
-| `set_weather` refuses the years | NASA POWER starts in 1981 and the Clock starts earlier | Pass `start` and `end`, or use `source="silo"` in Australia. |
+| `set_weather` refuses the years | NASA POWER starts in 1984 and the Clock starts earlier | Pass `start` and `end`, or use `source="silo"` in Australia. |
 | 77 harvests from 1900 in a fresh Wheat run | The example's own clock and weather file | Call `set_weather` with your years, or `edit` the clock inside the weather file. |
 | Column present but all empty | Report variable path did not resolve | Fix the name with `list_variables`. |
 | Fewer rows than years | Sowing rule did not sow in some years, or a summer crop cut off by the end date | Count seasons per treatment and report it. |

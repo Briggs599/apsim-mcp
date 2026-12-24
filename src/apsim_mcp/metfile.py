@@ -177,3 +177,25 @@ def fix_tav_amp_file(path: str) -> tuple[Optional[float], Optional[float]]:
         with open(path, "w", encoding="utf-8", newline="") as f:
             f.write(new)
     return tav, amp
+
+
+def fill_value_days(path: str) -> dict[str, int]:
+    """Days on which radn, maxt, mint or rain holds a no-data fill value (-99 or below)."""
+    names: list[str] = []
+    out: dict[str, int] = {}
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            parts = line.split("!")[0].split()
+            if not names:
+                low = [p.lower() for p in parts]
+                if "radn" in low and "maxt" in low:
+                    names = low
+                continue
+            for name, text in zip(names, parts, strict=False):
+                if name in ("radn", "maxt", "mint", "rain"):
+                    try:
+                        if float(text) <= -99:
+                            out[name] = out.get(name, 0) + 1
+                    except ValueError:
+                        pass
+    return out

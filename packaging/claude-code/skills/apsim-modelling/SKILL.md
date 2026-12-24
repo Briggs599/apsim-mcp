@@ -156,16 +156,17 @@ Dalby trials.
 User: "Show me daily drainage and soil water for the Maize example in 2000."
 
 1. `open_model("Maize")`, `inspect(sid)` to read the clock and weather.
-2. `edit(sid, "<clock path>", {"Start": "2000-01-01", "End": "2000-12-31"})`, but only if the
-   weather file covers 2000. Otherwise use `set_weather` with `start=2000, end=2000`.
+2. Keep the clock as it is if it covers 2000. A run that starts on 1 January 2000 starts with the
+   soil's initial water, which can be nearly full, and reports drainage that never happened. If you
+   must shorten the clock, start at least two years early.
 3. `list_variables(sid, "<SoilWater node path>")` to confirm `Drainage` and `SWmm`.
-4. `add_output(sid, ["[Clock].Today", "[Clock].Today.Month as month",
+4. `add_output(sid, ["[Clock].Today", "[Clock].Today.Year as year", "[Clock].Today.Month as month",
    "[Soil].SoilWater.Drainage as drainage", "[Soil].SoilWater.SWmm"], report_name="Report",
    events=["[Clock].EndOfDay"])`. The report now fires daily, not at harvest.
 5. `run_model(sid)`. `SWmm` comes back as one column per layer, numbered `(1)`, `(2)`, ...
    Check the exact column names in the manifest.
-6. Monthly drainage totals: `read_output(sid, mode="aggregate", group_by=["month"],
-   agg={"drainage": "sum"})`. Avoid `mode="timeseries"` for fluxes: it averages, so a monthly
+6. Monthly drainage totals: `read_output(sid, mode="aggregate", group_by=["year", "month"],
+   agg={"drainage": "sum"})`, and report only the 2000 rows. Avoid `mode="timeseries"` for fluxes: it averages, so a monthly
    value is mm/day, not the monthly total.
 
 ### 3. Explaining a user's model

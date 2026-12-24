@@ -126,7 +126,7 @@ APSIM runs can outlast Codex's default 60 s tool limit. Raise `tool_timeout_sec`
 uvx --from "apsim-mcp @ git+https://github.com/Briggs599/apsim-mcp" apsim-mcp --http --port 8000
 ```
 
-The endpoint is `http://127.0.0.1:8000/mcp`. It listens on this computer only. The server has no login, so if an app outside your computer must reach it (ChatGPT does), put it behind a tunnel or proxy that adds authentication; don't open the port to the internet.
+The endpoint is `http://127.0.0.1:8000/mcp`. It listens on this computer only. The server has no login, so if an app outside your computer must reach it (ChatGPT does), put it behind a tunnel or proxy that adds authentication, and add `--allowed-host` with the tunnel's host name. Don't open the port to the internet.
 
 The server is listed in the [MCP Registry](https://registry.modelcontextprotocol.io) as `io.github.Briggs599/apsim-mcp` once 0.1.0 is released, so apps that browse the registry can find it.
 
@@ -169,7 +169,7 @@ flowchart LR
 
 | Tool | What it does |
 |---|---|
-| `set_weather` | Attaches your `.met` file, or downloads daily weather for a point: NASA POWER (from 1981) or SILO (Australia, from 1889, by grid cell or station). |
+| `set_weather` | Attaches your `.met` file, or downloads daily weather for a point: NASA POWER (from 1984) or SILO (Australia, from 1889, by grid cell or station). |
 | `find_weather_stations` | Finds SILO weather stations by name, near a station, or nearest to a point. |
 | `set_soil` | Replaces the soil with an APSoil soil (by name or nearest point) or a SoilGrids profile for a point. |
 | `find_soils` | Lists APSoil soils near a point, with plant available water capacity per crop. |
@@ -222,7 +222,7 @@ All settings are optional environment variables. Put them in the `"env"` block o
 
 - **Any model can drive APSIM badly** (see the warning at the top). Check the edit log that comes back with each result, and open saved models in the APSIM GUI when it matters. Larger models with strong tool use do best; a small local model may not cope with 21 tools.
 - **Results are model estimates, not measurements.** Check them against local trial data before you act on them.
-- **Downloaded inputs are coarse.** NASA POWER is a grid of about 50 km and starts in 1981. SoilGrids is a 250 m global grid built from maps and models, stops at 1 m, and uses generic crop values. In Australia, prefer SILO and APSoil, and your own files where you have them.
+- **Downloaded inputs are coarse.** NASA POWER is a grid of about 50 km and starts in 1984. SoilGrids is a 250 m global grid built from maps and models, stops at 1 m, and uses generic crop values. In Australia, prefer SILO and APSoil, and your own files where you have them.
 - **No adding or removing nodes.** You can edit any existing node, but not add a new report or manager. Build the structure in the APSIM GUI, then open the file.
 - **Size limits.** Up to 4 factors and 64 treatments per factorial, 60 sites per `run_points` call, 1,000 rows per `read_output` page. A session closes after 30 minutes without use, and at most 8 are open at once.
 - **Licences.** APSIM is free for non-commercial use only; commercial use needs a licence from the [APSIM Initiative](https://www.apsim.info). SILO data is CC BY 4.0, and results that use it say so.
