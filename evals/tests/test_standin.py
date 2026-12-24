@@ -72,3 +72,27 @@ def test_report_events_fire_on_their_own_days(event, rows):
     m.add_report_variable(["[Weather].Rain as Rain"], set_event_names=event)
     m.run()
     assert len(m.results) == rows
+
+
+def test_sum_from_to_adds_up_daily_values():
+    def rain(variable, event):
+        m = toy.Model("Wheat")
+        m._props("Clock").update(Start="1995-01-01", End="1996-12-31")
+        m.add_report_variable([variable], set_event_names=event)
+        m.run()
+        return m.results["Rain"]
+
+    total = rain("sum of [Weather].Rain from [Clock].StartOfYear to [Clock].EndOfYear as Rain",
+                 "[Clock].EndOfYear")
+    assert len(total) == 2
+    assert total.sum() == pytest.approx(rain("[Weather].Rain as Rain", "[Clock].EndOfDay").sum(),
+                                        abs=0.01)
+
+
+def test_without_permutation_one_factor_changes_at_a_time():
+    base = toy.Model("Wheat")
+    base._props("Clock").update(Start="1990-01-01", End="1992-12-31")
+    exp = toy.Experiment(base, [
+        {"name": "N", "spec": "[Fertilise at sowing].Script.Amount = 0, 50, 100"},
+        {"name": "D", "spec": f"[{toy.VARIABLE_RULE}].Script.Population = 60, 90"}], False)
+    assert exp.results.groupby(["N", "D"], dropna=False).ngroups == 5

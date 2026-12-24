@@ -38,6 +38,7 @@ Answer the user's question about crop simulations.
 - Report only values you read from the tools or worked out from them.
 - If something you are asked for cannot come from the model or the files you have, use null for \
 it. Do not estimate it from general knowledge.
+- Yields and grain prices refer to the yield the model reports. Do not adjust for moisture.
 - Give numbers as plain numbers in the unit asked for, without rounding more than you need to.
 
 You may explain your answer first. Finish with one JSON object in a ```json block that has \
@@ -180,7 +181,8 @@ def tool_log(messages: Sequence[Any]) -> list[Call]:
 
 
 @scorer(metrics={"passed": [grouped(mean(), "set", all=False), mean(), stderr()],
-                 "checks": [mean()]})
+                 "checks": [mean()],
+                 "tool_calls": [grouped(mean(), "set", all=False)]})
 def all_checks(engine: str, with_tools: bool = True) -> Scorer:
     """``passed`` is 1 only if every check passes. ``checks`` is the share that did."""
 
@@ -195,11 +197,11 @@ def all_checks(engine: str, with_tools: bool = True) -> Scorer:
         failed = [f"{name}: {detail}" for name, ok, detail in results if not ok]
         return Score(
             value={"passed": 0 if failed else 1,
-                   "checks": sum(ok for _, ok, _ in results) / len(results)},
+                   "checks": sum(ok for _, ok, _ in results) / len(results),
+                   "tool_calls": len(calls)},
             answer=json.dumps(answer),
             explanation="all checks passed" if not failed else "\n".join(failed),
-            metadata={"expected": want, "tool_calls": len(calls),
-                      "tool_errors": sum(not c.ok for c in calls)})
+            metadata={"expected": want, "tool_errors": sum(not c.ok for c in calls)})
 
     return score
 

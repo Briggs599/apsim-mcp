@@ -43,7 +43,10 @@ def main(argv: list[str] | None = None) -> int:
             if not ok:
                 print("        " + (score.explanation or "").replace("\n", "\n        "))
         share = passed / total if total else 0.0
-        print(f"  {passed}/{total} passed")
+        calls = [next(iter(s.scores.values())).value["tool_calls"] for s in log.samples or []
+                 if s.scores]
+        print(f"  {passed}/{total} passed" + (f", {sum(calls) / len(calls):.1f} tool calls per "
+                                              "attempt" if calls else ""))
         bad |= log.status != "success" or total == 0
         bad |= args.require is not None and abs(share - args.require) > 1e-9
         bad |= args.at_least is not None and share < args.at_least

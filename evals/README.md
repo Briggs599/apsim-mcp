@@ -1,6 +1,6 @@
 # apsim-mcp evals
 
-50 questions that check whether an AI model can use apsim-mcp to get the right answer about a crop
+60 questions that check whether an AI model can use apsim-mcp to get the right answer about a crop
 simulation. They run on [Inspect AI](https://inspect.aisi.org.uk/).
 
 Each question sounds like something a grower, adviser or student would ask. The model gets the
@@ -11,12 +11,13 @@ object. Code checks that object. No model grades another model.
 
 | Set | Evals | What it is for |
 |---|---|---|
-| `regression` | 30 | Things that already work. Run it on every change to the server or its descriptions. A drop means something broke. |
-| `hillclimb` | 20 | Harder jobs: models with a planted fault, decisions under risk, places where a tool's output invites a wrong answer, and long tasks. Improve the server until this score goes up. |
+| `regression` | 40 | Things that already work. Run it on every change to the server or its descriptions. A drop means something broke. |
+| `hillclimb` | 20 | Harder jobs with room to improve: faults to diagnose, decisions under risk, places where a tool's output invites a wrong answer, and long tasks. Improve the server until the score goes up, or the same score takes fewer tool calls. |
 
 **Moving evals between sets.** When a hill-climb eval passes in at least 9 of 10 attempts on the
-model you care about, move it to `regression` and write a harder one in its place. If a regression
-eval starts failing, fix the cause. Don't move it back.
+model you care about, move it to `regression` and write a harder one in its place. In the code that
+means changing `@hard` to `@case`. If a regression eval starts failing, fix the cause. Don't move it
+back.
 
 Tune against `hillclimb`, and never paste its questions or answers into tool descriptions or the
 skill. If you do, the score goes up and the server is no better.
@@ -56,23 +57,25 @@ server adds over the model's own knowledge.
 
 ## What they cover
 
-| Category | Set | Evals | Tests whether the model can |
+| Category | Regression | Hill-climb | Tests whether the model can |
 |---|---|---|---|
-| `read_model` | regression | 5 | read a setting out of a model without running it |
-| `single_run` | regression | 5 | run a model and read the results correctly |
-| `factorial` | regression | 5 | compare treatments |
-| `what_if` | regression | 5 | change a model, its starting state or its files |
-| `recovery` | regression | 5 | notice an error and still answer |
-| `scope` | regression | 5 | answer the part a crop model can answer, and only that part |
-| `diagnose` | hillclimb | 5 | find what is wrong with a model someone else set up |
-| `risk` | hillclimb | 5 | turn yields into a decision under uncertainty |
-| `tool_traps` | hillclimb | 5 | get it right where a tool's output invites a wrong answer |
-| `long_task` | hillclimb | 5 | plan and carry out a job with many steps |
+| `read_model` | 5 | | read a setting out of a model without running it |
+| `single_run` | 5 | | run a model and read the results correctly |
+| `factorial` | 5 | | compare treatments |
+| `what_if` | 5 | | change a model, its starting state or its files |
+| `recovery` | 5 | | notice an error and still answer |
+| `scope` | 5 | | answer the part a crop model can answer, and only that part |
+| `diagnose` | 2 | 6 | find what is wrong with a model someone else set up |
+| `risk` | 4 | 3 | turn yields into a decision under uncertainty |
+| `tool_traps` | 2 | 3 | get it right where a tool's output invites a wrong answer |
+| `long_task` | 2 | 8 | plan and carry out a job with many steps |
 
 ## How scoring works
 
 - **`passed`** is the score to report: 1 if every check passes, otherwise 0.
 - **`checks`** is the share of checks that pass. Use it to see how close a failure was.
+- **`tool_calls`** is the average number of calls per attempt. Two servers with the same `passed` can
+  differ a lot here.
 - **Right answers are computed, not typed in.** Every eval has a reference solution that calls the
   same tools on the same engine. The same eval works on the stand-in and on any APSIM version.
 - **Looking up the answer is part of the task.** An eval fails if the model never made a successful

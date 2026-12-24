@@ -58,9 +58,10 @@ def generated(first: int = FIRST_YEAR, last: int = LAST_YEAR,
     return out
 
 
-def write_met(path: str, first: int, last: int, seed: int) -> None:
-    """Write a valid APSIM .met file."""
-    data = generated(first, last, seed)
+def write_met(path: str, first: int, last: int, seed: int,
+              data: dict[dt.date, dict[str, float]] | None = None) -> None:
+    """Write a valid APSIM .met file, from ``data`` if given."""
+    data = data or generated(first, last, seed)
     by_month: dict[int, list[float]] = {}
     for day, r in data.items():
         by_month.setdefault(day.month, []).append((r["maxt"] + r["mint"]) / 2)
