@@ -20,9 +20,10 @@ GitHub release notes.
 
 ### Added
 
-- Agent evals in `evals/`: 60 questions on Inspect AI, split into a regression set (40) and a
-  hill-climb set (20). They run on a stand-in engine or on real APSIM, and CI checks that every
-  reference answer passes and every known mistake fails.
+- Agent evals in `evals/`: 71 questions on Inspect AI, split into a regression set (40) and a
+  hill-climb set (31). Five of them limit how many treatments the model may simulate. They run on a
+  stand-in engine or on real APSIM, and CI checks that every reference answer passes and every known
+  mistake fails.
 - `apsim-mcp --http` serves MCP over streamable HTTP (default `http://127.0.0.1:8000/mcp`), for
   apps that connect to a URL, such as ChatGPT custom MCP servers and web front ends.
 - Set-up instructions for apps beyond Claude: Cursor, LM Studio, Gemini CLI, VS Code with
@@ -146,6 +147,14 @@ GitHub release notes.
 
 ### Fixed
 
+- `read_output(mode="timeseries")` ignored `agg` and always returned means, so a yearly "sum" of rain
+  came back as the daily average. It now uses `agg`, as one function or per column.
+- `read_output` after a failed `run_model` returned the earlier run's rows without saying so. It now
+  says first that the latest run failed.
+- `set_weather(mode="met_file")` accepted any file and only failed at run time. It now refuses a file
+  it can't read, and says when the Clock runs outside the file's years.
+- The Evals workflow, started with a model name but no API key, failed after a few minutes with
+  nothing useful to see. It now stops at once and says which secret is missing.
 - After a run fails, results still come from the last good run. They could come from the failed
   run's half-written file.
 - `edit` refuses a single value or a short list for a per-layer soil property. It used to change

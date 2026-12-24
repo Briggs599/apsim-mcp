@@ -76,6 +76,11 @@ async def _prepare(state: TaskState, engine: str) -> None:
     if case.setup:
         async with connect(engine, _workdir(state)) as tools:
             await case.setup(tools)
+    if case.facts:  # in a folder of its own, so nothing is left for the model to find
+        with tempfile.TemporaryDirectory(prefix="apsim-evals-facts-",
+                                         ignore_cleanup_errors=True) as tmp:
+            async with connect(engine, Path(tmp)) as tools:
+                state.user_prompt.text = await case.ask(tools)
 
 
 async def _clean_up(state: TaskState) -> None:

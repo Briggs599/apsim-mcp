@@ -67,6 +67,14 @@ jobs:
         with:
           python-version: "3.13"
       - run: uv sync --locked --extra dev --extra anthropic
+      - name: Stop early if there is no API key
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          if [[ "$MODEL" == anthropic/* && -z "$ANTHROPIC_API_KEY" ]]; then
+            echo "::error::No ANTHROPIC_API_KEY secret in this repository, so no model was scored. Add it under Settings, Secrets and variables, Actions."
+            exit 1
+          fi
       - name: Regression set
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
