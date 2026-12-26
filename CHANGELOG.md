@@ -20,8 +20,9 @@ GitHub release notes.
 
 ### Added
 
-- Agent evals in `evals/`: 71 questions on Inspect AI, split into a regression set (40) and a
-  hill-climb set (31). Five of them limit how many treatments the model may simulate. They run on a
+- Agent evals in `evals/`: 78 questions on Inspect AI, split into a regression set (40), a
+  hill-climb set (26) and a frontier set (12) that limits how many treatments the model may
+  simulate. They run on a
   stand-in engine or on real APSIM, and CI checks that every reference answer passes and every known
   mistake fails.
 - `apsim-mcp --http` serves MCP over streamable HTTP (default `http://127.0.0.1:8000/mcp`), for

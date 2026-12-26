@@ -1,6 +1,6 @@
 # apsim-mcp evals
 
-71 questions that check whether an AI model can use apsim-mcp to get the right answer about a crop
+78 questions that check whether an AI model can use apsim-mcp to get the right answer about a crop
 simulation. They run on [Inspect AI](https://inspect.aisi.org.uk/).
 
 For example: "Run the bundled Wheat example from 1961 to 1990. In which years was no wheat crop
@@ -10,44 +10,56 @@ Each question sounds like something a grower, adviser or student would ask. The 
 question, the apsim-mcp tools and the server's own instructions, and must finish with a small JSON
 object. Code checks that object. No model grades another model.
 
-## Two sets
+## Three sets
 
 | Set | Evals | What it is for |
 |---|---|---|
 | `regression` | 40 | Things that already work. Run it on every change to the server or its descriptions. A drop means something broke. |
-| `hillclimb` | 31 | Harder jobs with room to improve: faults to diagnose, decisions under risk, places where a tool's output invites a wrong answer, long tasks, and jobs with a hard limit on simulations. Improve the server until the `passed` and `efficient` scores go up. |
+| `hillclimb` | 26 | Harder jobs with room to improve: faults to diagnose, decisions under risk, places where a tool's output invites a wrong answer, and long tasks. Claude Opus passes these, so improve the server until the `efficient` score goes up. |
+| `frontier` | 12 | The hardest jobs, each with a limit on simulations. Claude Opus passes about half. Improve the server until the `passed` score goes up. |
 
-Claude Opus passes nearly everything in this suite that has no limit on simulations, so two things
-separate one server from another:
+Two things separate one server from another:
 
-- **How much work it takes.** Each hill-climb eval has a **budget** of tool calls, set at about 60% of
-  the fewest any trial needed when the eval was written. An attempt counts as `efficient` if it passes
-  within the budget.
-- **What it can do with few runs.** The five `limited_*` evals cap the number of treatments the model may
-  simulate, because real runs are slow. Going over the cap fails the attempt. They ask for a search
-  (the best or the safest farm plan), for hidden settings worked out from yields, or for a forecast. These
-  are the ones Opus fails.
+- **How much work it takes.** Each eval outside `regression` has a **budget** of tool calls. In
+  `hillclimb` it is about 60% of the fewest any trial needed when the eval was written. An attempt
+  counts as `efficient` if it passes within the budget.
+- **What it can do with few runs.** The `frontier` evals (all named `limited_*`) cap the number of
+  treatments the model may simulate, because real runs are slow. Going over the cap fails the attempt.
+  They ask for a search (the best plan for profit, for bad decades, for a grain contract or for two
+  paddocks together), for hidden settings worked out from yields, or for a forecast that depends on them.
 
-**Trials so far (24 December 2026, Claude Opus 5.6, stand-in engine).** Each attempt was a Claude session
-working through a command line, not an Inspect run, so treat these as a sanity check:
+**Trials so far (24 and 26 December 2026, stand-in engine).** Each attempt was a Claude session working
+through a command line, not an Inspect run, so treat these as a sanity check:
 
-| Evals | Attempts | Passed |
-|---|---|---|
-| The first 60 evals, one attempt each | 60 | 60 |
-| Six long analyses in `frontier.py` with no limit on simulations | 12 | 12 |
-| Five `limited_*` evals with roughly twice today's limits, final wording | 7 | 7 |
-| Five `limited_*` evals with today's limits | 5 | 2 |
+| Evals | Model | Attempts | Passed |
+|---|---|---|---|
+| The first 60 evals, one attempt each | Claude Opus 5.6 | 60 | 60 |
+| Six long analyses in `frontier.py` with no limit on simulations | Claude Opus 5.6 | 12 | 12 |
+| The 12 `frontier` evals, two attempts each | Claude Opus 5.6 | 24 | 13 |
+| The first 20 `hillclimb` evals | Claude Haiku | 20 | 16 |
 
-In the first 60, sessions took ten evals each and could use Python for arithmetic, which Inspect does not
-offer. In most `limited_*` attempts a run was wasted on a report variable that `add_output` accepts and
-APSIM then rejects. Checking names before the run is the most obvious way to raise this score.
+By `frontier` eval, out of two attempts:
+
+| Passed | Evals |
+|---|---|
+| 2 | `limited_match_all_seven`, `limited_more_nitrogen`, `limited_earlier_years`, `limited_changed_his_mind` |
+| 1 | `limited_match_neighbour`, `limited_forecast`, `limited_worst_decade`, `limited_grain_contract`, `limited_two_paddocks` |
+| 0 | `limited_best_plan`, `limited_safest_plan`, `limited_neighbours_rate` |
+
+Each session took three to ten evals in a row on the same farm, so what it learned in one could help in
+the next. A fresh session for every eval, as Inspect does, would probably score lower. In the first 60
+and in the Haiku trial, sessions could use Python for arithmetic, which Inspect does not offer. Two
+`frontier` questions had small wording changes after their trials; no result depends on them.
+
+Several attempts wasted a run on a report variable that `add_output` accepts and APSIM then rejects.
+Checking names before the run is the most obvious way to raise the `frontier` score.
 
 **Moving evals between sets.** When a hill-climb eval is efficient in at least 19 of 20 attempts on
 the model you care about, move it to `regression` and write a harder one in its place. In the code
 that means changing `@hard` to `@case` and dropping the budget. Note the model, date and count in the
 commit. If a regression eval starts failing, fix the cause; don't move it back.
 
-Tune against `hillclimb`, and never paste its questions or answers into tool descriptions or the
+Tune against `hillclimb` and `frontier`, and never paste its questions or answers into tool descriptions or the
 skill. If you do, the score goes up and the server is no better.
 
 ## Run them
@@ -73,7 +85,7 @@ Options for `agent`, each passed with `-T`:
 
 | Option | Default | Meaning |
 |---|---|---|
-| `set` | all | `regression` or `hillclimb` |
+| `set` | all | `regression`, `hillclimb` or `frontier` |
 | `category` | all | one of the categories below |
 | `engine` | `standin` | `apsim` runs real APSIM. It needs an install that `apsim-mcp-doctor` accepts. |
 | `skill` | `false` | `true` also gives the model the `apsim-modelling` skill |
@@ -86,18 +98,18 @@ server adds over the model's own knowledge.
 
 ## What they cover
 
-| Category | Regression | Hill-climb | Tests whether the model can |
-|---|---|---|---|
-| `read_model` | 5 | | read a setting out of a model without running it |
-| `single_run` | 5 | | run a model and read the results correctly |
-| `factorial` | 5 | | compare treatments |
-| `what_if` | 5 | | change a model, its starting state or its files |
-| `recovery` | 5 | | notice an error and still answer |
-| `scope` | 5 | | answer the part a crop model can answer, and only that part |
-| `diagnose` | 2 | 8 | find what is wrong with a model someone else set up |
-| `risk` | 4 | 9 | turn yields into a decision under uncertainty |
-| `tool_traps` | 2 | 3 | get it right where a tool's output invites a wrong answer |
-| `long_task` | 2 | 11 | plan and carry out a job with many steps |
+| Category | Regression | Hill-climb | Frontier | Tests whether the model can |
+|---|---|---|---|---|
+| `read_model` | 5 | |  | read a setting out of a model without running it |
+| `single_run` | 5 | |  | run a model and read the results correctly |
+| `factorial` | 5 | |  | compare treatments |
+| `what_if` | 5 | | 1 | change a model, its starting state or its files |
+| `recovery` | 5 | |  | notice an error and still answer |
+| `scope` | 5 | |  | answer the part a crop model can answer, and only that part |
+| `diagnose` | 2 | 6 | 3 | find what is wrong with a model someone else set up |
+| `risk` | 4 | 8 | 4 | turn yields into a decision under uncertainty |
+| `tool_traps` | 2 | 3 | | get it right where a tool's output invites a wrong answer |
+| `long_task` | 2 | 9 | 4 | plan and carry out a job with many steps |
 
 ## How scoring works
 
@@ -160,9 +172,9 @@ a change to the server alters a number. If the change is meant, rewrite the file
   `run_points` and weather downloads need the internet, and their answers change.
 - **The answer key uses the same server.** The evals show whether a model can use the tools. The unit
   tests in `tests/` check whether the tools are right.
-- **No held-out set.** If you tune on `hillclimb` for long, write new evals to check that the gain is
+- **No held-out set.** If you tune on `hillclimb` or `frontier` for long, write new evals to check that the gain is
   real.
-- **The targets for the two plan searches come from an offline search on the stand-in.** On real APSIM the
+- **The targets for the five plan searches come from an offline search on the stand-in.** On real APSIM the
   target is the best of a short list of plans, which is probably easier to beat.
 - **There is no calculator.** The model gets only the apsim-mcp tools, so some hill-climb evals also
   test its arithmetic.
@@ -170,7 +182,8 @@ a change to the server alters a number. If the change is meant, rewrite the file
 ## Add an eval
 
 1. Pick a file in `apsim_evals/cases/`, and write a `@case(...)` whose function works out the
-   answer with the tools. In `hard.py`, use `@hard(...)`.
+   answer with the tools. In `hard.py`, use `@hard(...)`, and for a limit on simulations add `set="frontier"`
+   and `max_sims`.
 2. Say in `trap` which mistake it catches, and write a `@wrong("<id>")` function that makes that
    mistake.
 3. Run `oracle` and `trapped` with `--sample-id <id>`. The first must pass and the second must fail.
