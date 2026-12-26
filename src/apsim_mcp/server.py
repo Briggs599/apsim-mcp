@@ -472,9 +472,11 @@ def build_server() -> FastMCP:
                 In summary and timeseries modes, a table with several simulations or
                 factorial treatments is split by them automatically; pass [] to pool all
                 rows.
-            agg: Column to function in aggregate mode, e.g. {"Yield": "mean"}, or one
-                function name such as "mean" for every numeric column.
-            resample: Period for timeseries mode.
+            agg: Column to function, e.g. {"Yield": "mean"}, or one function name for every
+                numeric column: mean, sum, min, max, median, count, std or var (sample
+                variance). Works in aggregate mode and, per period, in timeseries mode, where
+                the default is the mean. Use sum for rain, drainage or runoff.
+            resample: Period for timeseries mode. Each value is a mean unless agg says otherwise.
             limit: Rows per page (max 1000).
             offset: First row of the page.
             run_id: Read an older run of this session (see list_runs), e.g. 'run1' or

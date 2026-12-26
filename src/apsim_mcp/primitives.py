@@ -794,6 +794,7 @@ def run_model(
                  "design": "crossed" if permutation else "one at a time"} for fs in applied)
             sess.run_factor_columns = _factor_columns(applied)
         except Exception as e:
+            sess.last_attempt_failed = True
             notes = ["No results were produced; nothing is fabricated. If you just edited "
                      "a soil/clock/manager value — or a factor targets a node that does not "
                      "exist — the engine may have rejected it; see the error."]
@@ -811,6 +812,7 @@ def run_model(
         sess.n_runs += 1
         run_id = f"{sess.id}-run{sess.n_runs}"
         sess.last_run_id = run_id
+        sess.last_attempt_failed = False
         history.record_run(sess, run_id, applied, sess.results_model or sess.model, frame)
     tables = _table_manifest(sess.results_model or sess.model, frame)
     if applied:
@@ -999,6 +1001,9 @@ def read_output(
         notes.append(f"requested columns not in the table (ignored): {missing}")
     if old_run is not None:
         notes.append(f"read from stored run {old_run.run_id}, not the latest ({latest_id}).")
+    elif sess.last_attempt_failed:
+        notes.insert(0, f"The latest run_model call FAILED. These rows are from the earlier run "
+                        f"{latest_id}, before whatever made it fail.")
 
     # --- export: write the full selected columns (ALL rows) to CSV, bypassing the row cap ---
     if to_file:
@@ -1091,12 +1096,20 @@ def read_output(
             return OutputPage(ok=False, table=table, mode=mode, error=gerr)
         values = [c for c in sel if c != date_col and c not in keys
                   and not (select is None and c in frames.BOOKKEEPING)]
+        how = agg or "mean"
+        unknown = [c for c in how if c not in values] if isinstance(how, dict) else []
+        if unknown:
+            return OutputPage(ok=False, table=table, mode=mode, error=(
+                f"agg columns not among the ones being resampled: {unknown}. Columns: "
+                f"{values[:60]}"))
         try:
-            res = frames.resample(frame, date_col, values, keys, rule)
+            res = frames.resample(frame, date_col, values, keys, rule, how)
         except Exception as e:
             return OutputPage(ok=False, table=table, mode=mode,
                               error=f"timeseries resample failed ({type(e).__name__}: {e}).")
-        ts_notes = [f"resampled to {resample} means on {date_col}"]
+        what = ("means" if how == "mean" else f"values with agg {how}"
+                + (" (mean for the other columns)" if isinstance(how, dict) else ""))
+        ts_notes = [f"resampled to {resample} {what} on {date_col}"]
         if keys:
             ts_notes.append(f"one series per {', '.join(keys)}"
                             + (" (the table holds several simulations or treatments; pass "
@@ -1367,9 +1380,20 @@ def set_weather(
             if not os.path.isfile(met_path):
                 return EditResult(ok=False, session_id=session_id,
                                   error=f"no such .met file: {met_path}")
+            years = _met_years(met_path)
+            if years is None:
+                return EditResult(ok=False, session_id=session_id, error=(
+                    f"{os.path.basename(met_path)} is not a readable .met file, so it was not "
+                    "attached. It needs a header row naming year, day, radn, maxt, mint and "
+                    "rain, a units row, then one row per day."))
             engine.set_weather_met(sess.model, met_path)
             src = f".met file {os.path.basename(met_path)}"
-            years = _met_years(met_path)
+            notes.append(f"Weather attached: {src}, {years}.")
+            clock = engine.clock_years(sess.model)
+            first, last = (int(y) for y in years.split("-"))
+            if clock and (clock[0] < first or clock[1] > last):
+                notes.append(f"The Clock runs {clock[0]}-{clock[1]}, outside the file's years. Set "
+                             f"Clock Start and End inside {years} with edit, or the run will fail.")
         elif mode == "point":
             if lat is None or lon is None:
                 return EditResult(ok=False, session_id=session_id,

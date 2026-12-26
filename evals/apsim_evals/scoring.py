@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import tempfile
 from pathlib import Path
@@ -85,7 +86,23 @@ def grade(case: Case, answer: dict[str, Any] | None, want: dict[str, Any], calls
         used = any(_counts(c, case.needs_tool) for c in calls)
         out.append((f"used {case.needs_tool.replace('|', ' or ')}", used,
                     "" if used else "no successful call"))
+        if case.max_sims:
+            n = sum(simulations(c) for c in calls)
+            out.append((f"ran at most {case.max_sims} simulations", n <= case.max_sims, f"ran {n}"))
     return out
+
+
+def simulations(call: Call) -> int:
+    """How many treatments a call simulated. A failed run counts too: it was still tried."""
+    if call.tool == "run_points":
+        return len(call.args.get("points") or [])
+    if call.tool != "run_model":
+        return 0
+    levels = [len(f.get("values") or []) for f in call.args.get("factors") or []
+              if isinstance(f, dict)]
+    if call.args.get("permutation") is False:
+        return max(1, sum(levels))
+    return math.prod(levels)
 
 
 def _counts(call: Call, needs: str) -> bool:
