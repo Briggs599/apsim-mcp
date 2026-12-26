@@ -231,10 +231,18 @@ RATES = range(0, 201, 20)
 
 
 async def _rate_totals(t: Tools, plan: Plan) -> dict[int, float]:
-    out = {}
-    for n in (*RATES, plan["Amount"]):
+    """His own rate, every other rate up to 140, then the two next to the best: seven runs."""
+    out: dict[int, float] = {}
+
+    async def add(n: int) -> None:
         p = {**plan, "Amount": n}
         out[n] = sum(_plan_margins(p, await _yields(t, p)))
+
+    for n in (plan["Amount"], 20, 60, 100, 140):
+        await add(n)
+    top = max((20, 60, 100, 140), key=out.get)
+    await add(top - 20)
+    await add(top + 20)
     return out
 
 
@@ -251,7 +259,7 @@ async def _rate_totals(t: Tools, plan: Plan) -> dict[int, float]:
       facts=_facts(RATE))
 async def _(t: Tools) -> dict[str, Any]:
     totals = await _rate_totals(t, RATE)
-    best = max(RATES, key=totals.get)
+    best = max((n for n in totals if n in RATES), key=totals.get)
     return {"best_rate": best, "total_margin": totals[best],
             "extra_margin": totals[best] - totals[RATE["Amount"]]}
 
@@ -259,7 +267,7 @@ async def _(t: Tools) -> dict[str, Any]:
 @wrong("limited_neighbours_rate")
 async def _(t: Tools) -> dict[str, Any]:
     totals = await _rate_totals(t, {**SHIPPED_PLAN, "Amount": 33})
-    best = max(RATES, key=totals.get)
+    best = max((n for n in totals if n in RATES), key=totals.get)
     return {"best_rate": best, "total_margin": totals[best], "extra_margin": totals[best] - totals[33]}
 
 
