@@ -17,7 +17,7 @@ CASES = all_cases()
 
 def test_every_set_and_every_category_are_covered():
     assert collections.Counter(c.set for c in CASES) == {
-        "regression": 40, "hillclimb": 26, "frontier": 12}
+        "regression": 45, "hillclimb": 32, "frontier": 16}
     assert set(collections.Counter(c.category for c in CASES)) == set(CATEGORIES)
 
 
