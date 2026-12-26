@@ -44,10 +44,24 @@ class Case:
     verify: Verify | None = None  # checks files after the attempt
     set: str = "regression"       # "regression" must stay green; "hillclimb" is for improving
     budget: int | None = None     # tool calls a good toolset should need (hill-climb only)
+    max_sims: int | None = None   # simulations an attempt may run; more than this fails it
+    facts: Solve | None = None    # works out values the question quotes, such as {yields}
 
     def prompt(self) -> str:
         keys = "\n".join(f'- "{k}": {f.about}' for k, f in self.fields.items())
-        return f"{self.question.strip()}\n\nReport these keys:\n{keys}"
+        limit = (f"\n\nRunning the model is slow and I'm paying for it, so you may simulate at most "
+                 f"{self.max_sims} treatments in total. A plain run counts as one, and a factorial "
+                 "counts as one for each combination. A run that fails still counts. Going over the "
+                 "limit fails the job."
+                 if self.max_sims else "")
+        return f"{self.question.strip()}{limit}\n\nReport these keys:\n{keys}"
+
+    async def ask(self, tools: Any) -> str:
+        """The prompt with the question's ``facts`` filled in, worked out on the same engine."""
+        text = self.prompt()
+        for name, value in (await self.facts(tools) if self.facts else {}).items():
+            text = text.replace("{" + name + "}", str(value))
+        return text
 
 
 CASES: dict[str, Case] = {}
@@ -57,7 +71,8 @@ WRONG: dict[str, Solve] = {}  # one solution per eval that falls into its trap
 def case(id: str, category: str, *, question: str, trap: str, fields: dict[str, Field],
          needs_tool: str = "run_model", setup: Setup | None = None,
          verify: Verify | None = None, set: str = "regression",
-         budget: int | None = None) -> Callable[[Solve], Solve]:
+         budget: int | None = None, max_sims: int | None = None,
+         facts: Solve | None = None) -> Callable[[Solve], Solve]:
     """Register an eval. The decorated function is its reference solution."""
     if category not in CATEGORIES or set not in SETS:
         raise ValueError(f"unknown category or set: {category!r}, {set!r}")
@@ -66,7 +81,7 @@ def case(id: str, category: str, *, question: str, trap: str, fields: dict[str, 
         if id in CASES:
             raise ValueError(f"two evals share the id {id!r}")
         CASES[id] = Case(id, category, question, trap, fields, solve, needs_tool, setup, verify, set,
-                         budget)
+                         budget, max_sims, facts)
         return solve
 
     return register

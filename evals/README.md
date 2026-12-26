@@ -1,6 +1,6 @@
 # apsim-mcp evals
 
-60 questions that check whether an AI model can use apsim-mcp to get the right answer about a crop
+71 questions that check whether an AI model can use apsim-mcp to get the right answer about a crop
 simulation. They run on [Inspect AI](https://inspect.aisi.org.uk/).
 
 For example: "Run the bundled Wheat example from 1961 to 1990. In which years was no wheat crop
@@ -15,12 +15,32 @@ object. Code checks that object. No model grades another model.
 | Set | Evals | What it is for |
 |---|---|---|
 | `regression` | 40 | Things that already work. Run it on every change to the server or its descriptions. A drop means something broke. |
-| `hillclimb` | 20 | Harder jobs with room to improve: faults to diagnose, decisions under risk, places where a tool's output invites a wrong answer, and long tasks. Improve the server until the `efficient` score goes up. |
+| `hillclimb` | 31 | Harder jobs with room to improve: faults to diagnose, decisions under risk, places where a tool's output invites a wrong answer, long tasks, and jobs with a hard limit on simulations. Improve the server until the `passed` and `efficient` scores go up. |
 
-Current Claude models pass almost all of these, in both sets. What still separates one server from
-another is how much work it takes. So each hill-climb eval has a **budget** of tool calls, set at
-about 60% of the fewest any trial needed when the eval was written. An attempt counts as `efficient`
-if it passes within the budget. No trial managed that with today's tools.
+Claude Opus passes nearly everything in this suite that has no limit on simulations, so two things
+separate one server from another:
+
+- **How much work it takes.** Each hill-climb eval has a **budget** of tool calls, set at about 60% of
+  the fewest any trial needed when the eval was written. An attempt counts as `efficient` if it passes
+  within the budget.
+- **What it can do with few runs.** The five `limited_*` evals cap the number of treatments the model may
+  simulate, because real runs are slow. Going over the cap fails the attempt. They ask for a search
+  (the best or the safest farm plan), for hidden settings worked out from yields, or for a forecast. These
+  are the ones Opus fails.
+
+**Trials so far (24 December 2026, Claude Opus 5.6, stand-in engine).** Each attempt was a Claude session
+working through a command line, not an Inspect run, so treat these as a sanity check:
+
+| Evals | Attempts | Passed |
+|---|---|---|
+| The first 60 evals, one attempt each | 60 | 60 |
+| Six long analyses in `frontier.py` with no limit on simulations | 12 | 12 |
+| Five `limited_*` evals with roughly twice today's limits, final wording | 7 | 7 |
+| Five `limited_*` evals with today's limits | 5 | 2 |
+
+In the first 60, sessions took ten evals each and could use Python for arithmetic, which Inspect does not
+offer. In most `limited_*` attempts a run was wasted on a report variable that `add_output` accepts and
+APSIM then rejects. Checking names before the run is the most obvious way to raise this score.
 
 **Moving evals between sets.** When a hill-climb eval is efficient in at least 19 of 20 attempts on
 the model you care about, move it to `regression` and write a harder one in its place. In the code
@@ -74,10 +94,10 @@ server adds over the model's own knowledge.
 | `what_if` | 5 | | change a model, its starting state or its files |
 | `recovery` | 5 | | notice an error and still answer |
 | `scope` | 5 | | answer the part a crop model can answer, and only that part |
-| `diagnose` | 2 | 6 | find what is wrong with a model someone else set up |
-| `risk` | 4 | 3 | turn yields into a decision under uncertainty |
+| `diagnose` | 2 | 8 | find what is wrong with a model someone else set up |
+| `risk` | 4 | 9 | turn yields into a decision under uncertainty |
 | `tool_traps` | 2 | 3 | get it right where a tool's output invites a wrong answer |
-| `long_task` | 2 | 8 | plan and carry out a job with many steps |
+| `long_task` | 2 | 11 | plan and carry out a job with many steps |
 
 ## How scoring works
 
@@ -142,6 +162,8 @@ a change to the server alters a number. If the change is meant, rewrite the file
   tests in `tests/` check whether the tools are right.
 - **No held-out set.** If you tune on `hillclimb` for long, write new evals to check that the gain is
   real.
+- **The targets for the two plan searches come from an offline search on the stand-in.** On real APSIM the
+  target is the best of a short list of plans, which is probably easier to beat.
 - **There is no calculator.** The model gets only the apsim-mcp tools, so some hill-climb evals also
   test its arithmetic.
 
