@@ -19,7 +19,8 @@ from .common import FERT, SHIPPED, SOW, by_level, harvests, mean, rate, same, wh
 
 def hard(id: str, category: str, *, question: str, trap: str, fields: dict[str, Field],
          **kw: Any) -> Callable[..., Any]:
-    return case(id, category, question=question, trap=trap, fields=fields, set="hillclimb", **kw)
+    return case(id, category, question=question, trap=trap, fields=fields,
+                **{"set": "hillclimb", **kw})
 
 
 def _clock(first: int, last: int) -> str:

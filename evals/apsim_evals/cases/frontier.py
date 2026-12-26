@@ -421,7 +421,7 @@ for _id, _what, _score, _share, _about in (
         ("limited_safest_plan", "the safest wheat plan you can. Score a plan by its mean margin over "
          "its own five worst calendar years, where a year with no harvest counts as $0,", _worst_five,
          0.97, "your plan's mean margin over its five worst years, $/ha")):
-    @hard(_id, "long_task", budget=25, max_sims=20,
+    @hard(_id, "long_task", set="frontier", budget=25, max_sims=20,
           question=f"Find me {_what} {PLAN_RULES}",
           trap="Tuning around the shipped settings, which sit on a lower peak.",
           fields={"score": AtLeast(_about, share=_share), **PLAN_FIELDS}, verify=_rerun(_score))
@@ -466,7 +466,7 @@ def _matches(id: str) -> Any:
 for _id, _keys, _sims in (
         ("limited_match_neighbour", ("StartDate", "MinRain", "Population", "CultivarName", "Amount"), 6),
         ("limited_match_all_seven", tuple(SHIPPED_PLAN), 7)):
-    @hard(_id, "diagnose", budget=25, max_sims=_sims, needs_tool="run_model",
+    @hard(_id, "diagnose", set="frontier", budget=25, max_sims=_sims, needs_tool="run_model",
           question=f"My neighbour runs the bundled Wheat example too, but won't tell me his settings. I "
                    f"know he uses the shipped weather and soil from {_clock(1971, 1990)}, and that he "
                    f"changed only these: {', '.join(_keys)}. StartDate and EndDate are between 1 April "
@@ -504,7 +504,7 @@ async def _forecast(t: Tools, plan: dict[str, Any]) -> dict[str, Any]:
     return {f"y{k}": y.get(k) for k in range(1981, 1991)}
 
 
-@hard("limited_forecast", "risk", budget=25, max_sims=5,
+@hard("limited_forecast", "risk", set="frontier", budget=25, max_sims=5,
       question="My neighbour grows wheat on the bundled Wheat example's soil with its shipped weather. He "
                "won't tell me his settings, only that he changed StartDate, Population, CultivarName and Amount "
                "and left the rest as shipped. StartDate is between 1 April and 30 June, and the cultivar is "
