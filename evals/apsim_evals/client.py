@@ -107,12 +107,13 @@ class Tools:
             args["factors"] = factors
         return (await self.must("run_model", **args))["run_id"]
 
-    async def rows(self, sid: str, *columns: str) -> list[dict[str, Any]]:
-        """Every row of the last run's report (all pages)."""
+    async def rows(self, sid: str, *columns: str,
+                   table: str = "Report") -> list[dict[str, Any]]:
+        """Every row of one table from the last run (all pages)."""
         out: list[dict[str, Any]] = []
         while True:
-            page = await self.must("read_output", session_id=sid, mode="rows", limit=1000,
-                                   offset=len(out), **({"select": list(columns)} if columns else {}))
+            page = await self.must("read_output", session_id=sid, table=table, mode="rows",
+                                   limit=1000, offset=len(out), **({"select": list(columns)} if columns else {}))
             out += page["rows"]
             if not page["has_more"]:
                 return out

@@ -58,6 +58,19 @@ def generated(first: int = FIRST_YEAR, last: int = LAST_YEAR,
     return out
 
 
+@functools.lru_cache(maxsize=1)
+def wagga() -> dict[dt.date, dict[str, float]]:
+    """For the canola example, whose real weather file is just as short. 1994 has a dry autumn and
+    winter, so nothing is sown, as happens with the real file."""
+    out = {d: dict(r) for d, r in generated(1991, 1996, seed=35).items()
+           if dt.date(1991, 7, 1) <= d <= dt.date(1996, 6, 30)}
+    for d, r in out.items():
+        r["rain"] = round(r["rain"] * (1.5 if 4 <= d.month <= 10 else 0.8), 1)  # wetter winters
+        if d.year == 1994 and 4 <= d.month <= 9:
+            r["rain"] = round(min(r["rain"] * 0.35, 5.0), 1)
+    return out
+
+
 def write_met(path: str, first: int, last: int, seed: int,
               data: dict[dt.date, dict[str, float]] | None = None) -> None:
     """Write a valid APSIM .met file, from ``data`` if given."""

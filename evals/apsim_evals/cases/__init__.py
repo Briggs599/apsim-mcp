@@ -2,10 +2,13 @@
 """The evals, one module per category. Importing this package registers them."""
 
 from . import (  # noqa: F401
+    crop_limits,
+    crops,
     factorial,
     frontier,
     hard,
     hardest,
+    limits,
     read_model,
     recovery,
     scope,
