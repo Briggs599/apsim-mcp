@@ -23,7 +23,7 @@ CATEGORIES = {
     "long_task": "Plan and carry out a job with many steps",
 }
 
-SETS = ("regression", "hillclimb")
+SETS = ("regression", "hillclimb", "frontier")
 
 Outcome = tuple[str, bool, str]  # check name, passed, detail
 Solve = Callable[[Tools], Awaitable[dict[str, Any]]]
@@ -42,8 +42,8 @@ class Case:
     needs_tool: str = "run_model"  # a right answer needs a successful call to it; "a|b" is either
     setup: Setup | None = None    # puts files in the folder before the attempt
     verify: Verify | None = None  # checks files after the attempt
-    set: str = "regression"       # "regression" must stay green; "hillclimb" is for improving
-    budget: int | None = None     # tool calls a good toolset should need (hill-climb only)
+    set: str = "regression"       # "regression" must stay green; the other two are for improving
+    budget: int | None = None     # tool calls a good toolset should need (not for the regression set)
     max_sims: int | None = None   # simulations an attempt may run; more than this fails it
     facts: Solve | None = None    # works out values the question quotes, such as {yields}
 

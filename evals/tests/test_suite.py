@@ -15,8 +15,9 @@ from apsim_evals.scoring import grade
 CASES = all_cases()
 
 
-def test_both_sets_and_every_category_are_covered():
-    assert collections.Counter(c.set for c in CASES) == {"regression": 40, "hillclimb": 31}
+def test_every_set_and_every_category_are_covered():
+    assert collections.Counter(c.set for c in CASES) == {
+        "regression": 45, "hillclimb": 32, "frontier": 16}
     assert set(collections.Counter(c.category for c in CASES)) == set(CATEGORIES)
 
 
@@ -51,5 +52,5 @@ def test_every_case_file_has_the_canary():
         assert CANARY in path.read_text("utf-8"), path.name
 
 
-def test_only_the_hill_climb_set_has_a_budget():
-    assert all((c.budget is not None) == (c.set == "hillclimb") for c in CASES)
+def test_every_set_but_regression_has_a_budget():
+    assert all((c.budget is not None) == (c.set != "regression") for c in CASES)

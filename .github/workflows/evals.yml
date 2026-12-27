@@ -83,9 +83,14 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: uv run --no-sync inspect eval apsim_evals/tasks.py@agent -T set=hillclimb --model "$MODEL" --epochs "$EPOCHS" --continue-on-fail --retry-on-error=2 --display plain --log-dir logs/hillclimb
+      - name: Frontier set
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: uv run --no-sync inspect eval apsim_evals/tasks.py@agent -T set=frontier --model "$MODEL" --epochs "$EPOCHS" --continue-on-fail --retry-on-error=2 --display plain --log-dir logs/frontier
       - name: Scores (the job fails if the regression set slips)
         run: |
           uv run --no-sync python -m apsim_evals.show logs/hillclimb || true
+          uv run --no-sync python -m apsim_evals.show logs/frontier || true
           uv run --no-sync python -m apsim_evals.show logs/regression --at-least 0.95 --no-weak
       - uses: actions/upload-artifact@v7
         if: always()
