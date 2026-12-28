@@ -13,7 +13,7 @@ import pytest
 from apsim_mcp import prompts
 
 ROOT = Path(__file__).resolve().parents[1]
-SKILL_DIR = ROOT / "skills" / "apsim-modelling"
+SKILL_DIR = ROOT / "packaging" / "claude-code" / "skills" / "apsim-modelling"
 PROMPT_NAMES = {"nitrogen_rate_trial", "sowing_date_comparison", "yield_at_locations",
                 "explain_model", "soil_water_balance"}
 TOOL_NAMES = {"list_models", "open_model", "inspect", "edit", "set_weather", "set_soil",
