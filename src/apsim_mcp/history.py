@@ -282,12 +282,14 @@ def is_latest(sess: Any, rec: RunRecord) -> bool:
 
 
 def load_table(sess: Any, rec: RunRecord, table: str) -> Any:
-    """The DataFrame for ``table`` in a stored run. The latest run is read live from the
-    engine; older runs from their snapshot. Raises with a clear message if not available."""
-    if is_latest(sess, rec):
-        return engine.results_frame(sess.results_model or sess.model, table)
+    """The DataFrame for ``table`` in a stored run, from the snapshot taken when it finished.
+    The engine is only read when the latest run has no snapshot: a later run that failed can
+    have overwritten its results file. Raises with a clear message if not available."""
     names = [t["name"] for t in rec.tables]
     entry = next((t for t in rec.tables if t["name"] == table), None)
+    if is_latest(sess, rec) and not (entry and entry.get("file")
+                                     and os.path.isfile(entry["file"])):
+        return engine.results_frame(sess.results_model or sess.model, table)
     if entry is None:
         raise KeyError(f"run {rec.run_id} has no table '{table}'; stored tables: {names}")
     if not entry.get("file") or not os.path.isfile(entry["file"]):
@@ -302,6 +304,14 @@ def load_table(sess: Any, rec: RunRecord, table: str) -> Any:
     if not inside:
         raise PermissionError(f"stored table for run {rec.run_id} is outside the scratch dir")
     return _read_frame(path)
+
+
+def load_latest(sess: Any, table: str) -> Any:
+    """``table`` from the last successful run."""
+    rec = next((r for r in sess.runs if is_latest(sess, r)), None)
+    if rec is None:
+        return engine.results_frame(sess.results_model or sess.model, table)
+    return load_table(sess, rec, table)
 
 
 # ---------------------------------------------------------------------------
@@ -389,7 +399,8 @@ def _year_col(df: Any) -> Optional[str]:
     exact = next((c for c in cols if c.lower() == "year"), None)
     if exact:
         return exact
-    ends = next((c for c in cols if c.lower().endswith("year")), None)
+    ends = next((c for c in cols if c.lower().endswith("year")
+                 and not c.lower().endswith("dayofyear")), None)
     if ends:
         return ends
     dc = _date_col(cols)
@@ -473,7 +484,10 @@ def compare(sess: Any, rec_a: RunRecord, rec_b: RunRecord, variable: str, table:
     if by is None:
         keys: list[str] = []
         ya, yb = _year_col(da), _year_col(db)
-        if ya and ya == yb:
+        if ya and yb:
+            if ya != yb:  # one run has a year column and the other only a date, say
+                da["year"], db["year"] = da[ya], db[yb]
+                ya = "year"
             keys.append(ya)
         fa, fb = _factor_names(rec_a), _factor_names(rec_b)
         common = [c for c in dict.fromkeys(fa + fb) if c in da.columns and c in db.columns]
@@ -512,10 +526,11 @@ def compare(sess: Any, rec_a: RunRecord, rec_b: RunRecord, variable: str, table:
             return Comparison(ok=False, **base, by=keys, error=(
                 f"variable '{variable}' has no numeric values in {label}."))
 
+    how: Any = (lambda s: s.sum(min_count=1)) if agg == "sum" else agg  # all missing is not 0
     if keys:
         _align_key_dtypes(da, db, keys)
-        ga = da.groupby(keys, dropna=False)[variable].agg(agg).rename("a")
-        gb = db.groupby(keys, dropna=False)[variable].agg(agg).rename("b")
+        ga = da.groupby(keys, dropna=False)[variable].agg(how).rename("a")
+        gb = db.groupby(keys, dropna=False)[variable].agg(how).rename("b")
         size_a, size_b = da.groupby(keys, dropna=False).size(), db.groupby(keys, dropna=False).size()
         if int(size_a.max()) > 1 or int(size_b.max()) > 1:
             notes.append(f"some groups hold more than one row; each was reduced with agg='{agg}'.")
