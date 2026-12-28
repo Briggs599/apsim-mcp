@@ -1,6 +1,6 @@
 # Recipes
 
-Worked examples. Each one has a prompt you can paste, the tool calls it usually leads to, and tips. Claude chooses the calls itself, so yours may differ a little. The node paths and manager names below come from the example models that ship with APSIM 2026.7.
+Worked examples. Each one has a prompt you can paste, the tool calls it usually leads to, and tips. The model chooses the calls itself, so yours may differ a little, and the wording works with any MCP app. The node paths and manager names below come from the example models that ship with APSIM 2026.7.
 
 1. [Find your way around a model](#1-find-your-way-around-a-model)
 2. [SILO weather for an Australian site](#2-silo-weather-for-an-australian-site)
@@ -18,9 +18,9 @@ Worked examples. Each one has a prompt you can paste, the tool calls it usually 
 ## General tips
 
 - **Be specific.** Name the crop, the site (with coordinates if you have them), the years and the units. "Dalby, QLD (-27.18, 151.26), 1990 to 2020" beats "somewhere on the Darling Downs".
-- **Ask for the edit log.** Every run and read returns the list of edits applied. Ask Claude to show it when you want to check what actually ran.
-- **Ask for numbers from the tools**, not from memory. If Claude quotes a yield, it should come from a table it just read.
-- **Use `inspect` before `edit`.** Manager and report names differ between models. Claude should look them up, not guess.
+- **Ask for the edit log.** Every run and read returns the list of edits applied. Ask the assistant to show it when you want to check what actually ran.
+- **Ask for numbers from the tools**, not from memory. If the assistant quotes a yield, it should come from a table it just read.
+- **Use `inspect` before `edit`.** Manager and report names differ between models. The assistant should look them up, not guess.
 - **Give prices yourself.** `n_response` only works out margins from prices you give it.
 
 ## 1. Find your way around a model
@@ -36,7 +36,7 @@ inspect(session_id, path=".Simulations.Simulation.Clock")
 ```
 
 Tips:
-- `open_model` already returns the report names and their columns, so Claude often doesn't need more calls for those.
+- `open_model` already returns the report names and their columns, so the assistant often doesn't need more calls for those.
 - `inspect(node_type=...)` takes an APSIM class name. Useful ones: `Models.Manager`, `Models.Report`, `Models.Clock`, `Models.PMF.Cultivar`, `Models.Soils.Soil`.
 - The Wheat example has three managers: `Sow using a variable rule` (sowing window, cultivar, density), `Fertilise at sowing` (N amount) and `Harvest`. Its clock runs 1900 to 2000 on the Dalby weather file that ships with APSIM.
 - For a plain-words tour of a model without running it, use the `explain_model` prompt.
@@ -57,7 +57,7 @@ Tips:
 - With no years, SILO gives the last 30 complete years. Either way, the clock is set to the dates in the file.
 - `find_weather_stations(lat=-27.18, lon=151.26)` lists the nearest stations with their distance.
 - Results that use SILO carry its CC BY 4.0 attribution. Keep it when you publish them.
-- Outside Australia, use NASA POWER: `set_weather(session_id, lat=..., lon=..., start=1990, end=2020)`. Its daily record starts in 1981, so give years from 1981 on. The Wheat example's clock starts in 1900, so a NASA POWER call without years is refused.
+- Outside Australia, use NASA POWER: `set_weather(session_id, lat=..., lon=..., start=1990, end=2020)`. Its solar radiation starts in 1984, so give years from 1981 on. The Wheat example's clock starts in 1900, so a NASA POWER call without years is refused.
 
 ## 3. A local soil from APSoil
 
@@ -83,12 +83,13 @@ Tips:
 > The profile is about 60% full and a soil test shows 80 kg/ha of nitrate N in the top 90 cm. Set that as the starting point.
 
 ```text
-set_initial_conditions(session_id, water_fraction_full=0.6, nitrate_kg_ha=80, depth_cm=90)
+set_initial_conditions(session_id, water_fraction_full=0.6)
+set_initial_conditions(session_id, nitrate_kg_ha=80, depth_cm=90)
 ```
 
 Tips:
 - Give water as a fraction of plant available water capacity (`water_fraction_full`) or as mm (`water_mm`), not both. Add `ammonium_kg_ha` if the test has it.
-- `depth_cm` limits every change to the top of the profile. Deeper layers keep their values.
+- `depth_cm` limits every change in that call to the top of the profile, water included. Deeper layers keep their values. That is why this takes two calls.
 - `filled_from="top"` (the default) fills layers to the drained upper limit from the surface down, like a wetting front. `"evenly"` gives every layer the same fraction.
 - The reply has the per-layer values and the totals in mm and kg N/ha. Nothing is written if a value is out of range.
 - APSIM applies these once, on the first day of the run. In a 30-year run, later seasons start from whatever the previous season left, unless the model has a reset manager.
@@ -110,7 +111,7 @@ Tips:
 - Manager parameters live under `.Script`, so the factor path is `[Manager name].Script.Parameter`. Each factor adds a column named after its `name`.
 - `n_response` fits linear-plateau and quadratic-plateau curves, per season and pooled. It gives the agronomic optimum (where yield levels off), and with prices, the economic optimum N rate (EONR), margin per rate, and P10, P50 and P90 yield and margin per rate across seasons. Pass on its caveats with the numbers.
 - `n_price` is per kg of N, not per kg of product. Urea is 46% N, so urea at $800/t is about $1.74/kg N.
-- `plot_output` shows the chart in the chat and returns a short text summary, so Claude can quote numbers without reading them off the image. Add `to_file="D:\\out\\n_trial.png"` to also save it.
+- `plot_output` shows the chart in the chat and returns a short text summary, so the assistant can quote numbers without reading them off the image. Add `to_file="D:\\out\\n_trial.png"` to also save it.
 - The `nitrogen_rate_trial` prompt runs this study step by step.
 
 ## 6. Change one thing and compare with the last run
@@ -148,7 +149,7 @@ read_output(session_id, mode="aggregate", group_by=["SowStart"], agg={"Yield": "
 
 Tips:
 - This rule does not sow on a fixed date. It sows on the first day in the window with enough rain and soil water. The window shipped is 1 May to 10 July, so a 1 July start would leave only 10 days. Widen `EndDate` first, as above.
-- Factors are crossed. If you add `EndDate` as a second factor you get every start with every end, not matched pairs. Pass `permutation=False` to pair levels by position.
+- Factors are crossed. If you add `EndDate` as a second factor you get every start with every end, not matched pairs. To compare matched pairs, edit both dates and run each pair on its own.
 - Use the `spec` form when values are text, like dates.
 - The `sowing_date_comparison` prompt runs this study step by step.
 
@@ -186,10 +187,10 @@ export_output(session_id, path="D:\\out\\maize_daily.csv")
 ```
 
 Tips:
-- Call `list_variables` before `add_output`. A name that doesn't exist gives an empty column, not an error.
+- Call `list_variables` before `add_output`. A name or event that doesn't exist makes the next run fail.
 - `events=["[Clock].EndOfDay"]` makes the report record every day. It replaces the report's events, so the whole report becomes daily, including columns like Yield. Read your harvest results first; they stay readable as the previous run.
 - `SWmm` is a per-layer array and becomes one column per layer.
-- `resample` gives means (`daily`, `monthly`, `seasonal` for calendar quarters, `yearly`). For monthly drainage totals, use the CSV or ask Claude to sum the rows.
+- `resample` gives means (`daily`, `monthly`, `seasonal` for calendar quarters, `yearly`). For monthly drainage totals, use the CSV or ask the assistant to sum the rows.
 - Daily output is large (over 4,000 rows for the 11-year Maize run). Export it rather than paging rows into the chat.
 - `export_output` won't replace an existing file unless you pass `overwrite=True`. The path must end in `.csv`.
 - The report name defaults to `Report`. Other models use other names (the Sorghum example has `HarvestReport`), so pass `report_name` when needed.
@@ -209,7 +210,7 @@ Tips:
 - Pass `with_soil=False` to keep the model's own soil at every site, so differences come from weather only. `soil_ok` and `soil_error` show when a site fell back to the model's soil.
 - `variable` must be a column the base model already reports. Wheat and Maize report `Yield`. To map something else, use your own `.apsimx` with that column (`source_type="path"`).
 - Each site takes about 10 to 30 seconds. The limit is 60 sites per call, but a client may time out well before that. A site that fails returns `ok: false` with the reason, and the others still run.
-- Ask Claude to draw the map from the returned table.
+- Ask the assistant to draw the map from the returned table.
 - APSIM is a point model. This is one run per town, not a spatial surface. Compare towns with each other rather than reading the numbers as forecasts.
 - The `yield_at_locations` prompt runs this study step by step.
 
@@ -230,7 +231,7 @@ compare_runs(session_id, run_a="previous", run_b="latest", variable="Yield")
 Tips:
 - `open_model` works on a scratch copy, so your file is not changed until you `save_model` over it.
 - For both cultivars in one table, make the cultivar a factor: `{"name": "Cultivar", "spec": "[Sow using a variable rule].Script.CultivarName = Hartog, Scout"}`.
-- `node_type="Models.PMF.Cultivar"` lists every cultivar for every crop in the model, which can be a long list. Ask Claude to filter it.
+- `node_type="Models.PMF.Cultivar"` lists every cultivar for every crop in the model, which can be a long list. Ask the assistant to filter it.
 - Use an absolute path. A relative path is read from `APSIM_MCP_UPLOAD_DIR` if set, else from the folder the server started in. If `APSIM_MCP_UPLOAD_DIR` is set, the file must be inside it.
 - Your file runs with the weather, soil and management you built into it. Nothing is downloaded unless you ask.
 
