@@ -10,7 +10,26 @@ GitHub release notes.
 
 ## [0.1.0] - Unreleased
 
+### Security
+
+- `inspect(node_type=...)` only accepts a plain class name. apsimNGpy passed an unknown type to
+  `eval`, so a crafted value could run code on your computer.
+- With `--http`, requests addressed to another host name are refused, so a web page can't reach the
+  server through your browser. Behind a tunnel, pass its host name with `--allowed-host`.
+- Weather files used as factor levels must be inside `APSIM_MCP_UPLOAD_DIR`, like any other file.
+
 ### Added
+
+- Agent evals in `evals/`: 93 questions on Inspect AI, split into a regression set (45), a
+  hill-climb set (32) and a frontier set (16) that limits how many treatments the model may
+  simulate. Most use wheat; fifteen use sorghum, canola, soybean, mungbean, maize or
+  barley. They run on a
+  stand-in engine or on real APSIM, and CI checks that every reference answer passes and every known
+  mistake fails.
+- `apsim-mcp --http` serves MCP over streamable HTTP (default `http://127.0.0.1:8000/mcp`), for
+  apps that connect to a URL, such as ChatGPT custom MCP servers and web front ends.
+- Set-up instructions for apps beyond Claude: Cursor, LM Studio, Gemini CLI, VS Code with
+  GitHub Copilot, OpenAI Codex CLI, and URL-based apps.
 
 - CI on every push and pull request: the pure tests on Ubuntu and Windows with Python 3.11 to
   3.13, and a ruff lint job. CI installs from `uv.lock` and fails if the lock is out of date.
@@ -78,6 +97,17 @@ GitHub release notes.
 
 ### Changed
 
+- The top level of the repository is shorter, so the README shows sooner on GitHub. Release
+  packaging moved into `packaging/`: the Claude Desktop bundle manifest, `server.json` for
+  the MCP Registry, the Dockerfile, and the Claude Code plugin with its skill
+  (`packaging/claude-code`). The plugin now starts the server with `uvx`. CONTRIBUTING.md moved
+  to `.github/`. `glama.json`, `.mcpbignore` and the pre-commit config were removed (CI runs
+  ruff on every pull request).
+
+- The README and docs are model-provider agnostic: apsim-mcp works with any MCP app and model,
+  with Claude used for the examples. The warning that AI models aren't natively good APSIM
+  drivers is back at the top of the README.
+
 - The `dev` extra now includes ruff, pytest-cov and pandas, so the DataFrame tests run.
 - Finding APSIM: a folder counts only if it holds `Models.dll`, the newest install wins by
   version number (2026.10 beats 2026.7), and the Linux .deb, macOS app, Docker image and
@@ -123,6 +153,35 @@ GitHub release notes.
 
 ### Fixed
 
+- `read_output(mode="timeseries")` ignored `agg` and always returned means, so a yearly "sum" of rain
+  came back as the daily average. It now uses `agg`, as one function or per column.
+- `read_output` after a failed `run_model` returned the earlier run's rows without saying so. It now
+  says first that the latest run failed.
+- `set_weather(mode="met_file")` accepted any file and only failed at run time. It now refuses a file
+  it can't read, and says when the Clock runs outside the file's years.
+- The Evals workflow, started with a model name but no API key, failed after a few minutes with
+  nothing useful to see. It now stops at once and says which secret is missing.
+- After a run fails, results still come from the last good run. They could come from the failed
+  run's half-written file.
+- `edit` refuses a single value or a short list for a per-layer soil property. It used to change
+  only the top layers.
+- `read_output(mode="aggregate")` fails on an unknown column instead of ignoring it, and the sum of
+  an empty column is null instead of 0.
+- `n_response` no longer reports a plateau when yield is still rising at the top rate. It also warns
+  when seasons are missing at some rates, and when yield falls at high rates.
+- NASA POWER weather starts in 1984, the first year with solar radiation. Weather with missing-data
+  codes is refused.
+- A factorial's factors are listed only with that run, not with later ones.
+- Idle time counts from the end of a run, so a long run no longer expires its own session.
+- `save_model` copies downloaded weather next to the saved file, and waits for other tools using the
+  session.
+- `run_model(permutation=False)` is described as what APSIM does: one factor changes at a time.
+- `set_soil` with SoilGrids says that it replaces the starting water and nitrogen.
+- `compare_runs` no longer matches seasons on day of year.
+- `add_output` refuses a column name the report already uses. The docs now say what APSIM does with a
+  misspelt report variable or event: it fails the run. They used to say the column would be empty.
+- A stalled NASA POWER or SoilGrids download times out.
+- The sowing-date advice uses a trigger of -1. With 0, the wheat rule still waits for rain.
 - Overlapping tool calls are safe. fastmcp 4 runs tools in worker threads, so every tool that
   touches a session's model now holds that session's lock, and engine calls share one
   process-wide lock. `close_model` and session expiry wait for a running tool before deleting

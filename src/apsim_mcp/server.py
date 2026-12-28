@@ -441,8 +441,9 @@ def build_server() -> FastMCP:
             factors: Factors to cross, e.g. [{"name": "N", "path":
                 "[Fertilise at sowing].Script.Amount", "values": [0, 75, 150]}].
                 At most 4 factors and 64 treatments.
-            permutation: Cross every level of every factor (True), or pair levels by
-                position (False).
+            permutation: Cross every level of every factor (True), or change one factor at a
+                time with the others left at the model's own values (False). To compare fixed
+                packages of settings, edit and run each package instead.
         """
         return primitives.run_model(
             session_id, factors=factors, permutation=permutation, on_progress=_progress(ctx))
@@ -471,9 +472,11 @@ def build_server() -> FastMCP:
                 In summary and timeseries modes, a table with several simulations or
                 factorial treatments is split by them automatically; pass [] to pool all
                 rows.
-            agg: Column to function in aggregate mode, e.g. {"Yield": "mean"}, or one
-                function name such as "mean" for every numeric column.
-            resample: Period for timeseries mode.
+            agg: Column to function, e.g. {"Yield": "mean"}, or one function name for every
+                numeric column: mean, sum, min, max, median, count, std or var (sample
+                variance). Works in aggregate mode and, per period, in timeseries mode, where
+                the default is the mean. Use sum for rain, drainage or runoff.
+            resample: Period for timeseries mode. Each value is a mean unless agg says otherwise.
             limit: Rows per page (max 1000).
             offset: First row of the page.
             run_id: Read an older run of this session (see list_runs), e.g. 'run1' or
@@ -598,7 +601,7 @@ def build_server() -> FastMCP:
         """Attach weather to the loaded model: daily NASA POWER data for a point, or your own
         .met file. For a point, give both start and end years (every Clock is then set to
         1 Jan start to 31 Dec end) or neither (the model's Clock years are downloaded and the
-        Clock is left alone). NASA POWER daily data starts in 1981, so a Clock that starts
+        Clock is left alone). NASA POWER has solar radiation from 1984, so a Clock that starts
         earlier needs explicit years. The download goes to the session's scratch folder.
 
         For Australian sites use source='silo': SILO is the Queensland Government's climate
@@ -613,7 +616,7 @@ def build_server() -> FastMCP:
             mode: 'point' to download data for a place, 'met_file' to use a .met file.
             lat: Latitude for mode='point'.
             lon: Longitude for mode='point'.
-            start: First year. For NASA POWER, 1981 or later. Give start and end, or neither.
+            start: First year. For NASA POWER, 1984 or later. Give start and end, or neither.
             end: Last year.
             met_path: Path to a .met file for mode='met_file'.
             source: 'nasa' (NASA POWER, worldwide) or 'silo' (SILO, Australia only).
@@ -654,7 +657,8 @@ def build_server() -> FastMCP:
         source='isric' (default): ISRIC SoilGrids at lat/lon, a 250 m global grid. Six
         layers to 1 m, the depth SoilGrids covers, with generic crop values.
         source='apsoil': a soil characterised in the field, from APSoil (mostly Australia),
-        with measured crop lower limits. Pass soil_name (a full name from find_soils) or
+        with measured crop lower limits. Either way, call this before set_initial_conditions:
+        a new soil replaces the starting water, and SoilGrids the starting N as well. Pass soil_name (a full name from find_soils) or
         lat/lon for the nearest soil within 30 km. Fails, and changes nothing, if the soil
         has no LL/KL/XF for a crop the model grows. source='ssurgo': the US soil survey
         (USDA NRCS SSURGO) at lat/lon, the map unit's main component unless soil_name names
@@ -711,8 +715,10 @@ def build_server() -> FastMCP:
             water_mm: mm of plant available water above LL15, up to the soil's capacity.
             nitrate_kg_ha: Nitrate N in kg N/ha, e.g. 80 from a soil test.
             ammonium_kg_ha: Ammonium N in kg N/ha.
-            depth_cm: Limit every change to the top of the profile, e.g. 90 for a 0-90 cm
-                soil test. Deeper layers keep their values. Default: the whole profile.
+            depth_cm: Limit every change in this call, water and N alike, to the top of the
+                profile, e.g. 90 for a 0-90 cm soil test. Deeper layers keep their values.
+                Use two calls when water and N go to different depths. Default: the whole
+                profile.
             filled_from: 'top' fills layers to DUL from the surface down; 'evenly' gives
                 every layer the same fraction.
         """
@@ -810,7 +816,7 @@ def build_server() -> FastMCP:
             variable: A column the base model already reports, e.g. 'Yield'.
             agg: How to reduce each site's rows to one number.
             source_type: 'example' or 'path'.
-            start: First weather year, 1981 or later. Give start and end, or neither.
+            start: First weather year, 1984 or later for NASA POWER. Give start and end, or neither.
             end: Last weather year.
             with_soil: Fetch SoilGrids soil for each site (default true).
             report_name: The report table to read. Default: the first table.
@@ -865,10 +871,41 @@ def _warm_engine() -> None:
               "until it is available.", file=sys.stderr, flush=True)
 
 
-def main() -> None:
+def _parse_args(argv: Optional[list[str]] = None):
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        prog="apsim-mcp",
+        description="Run the apsim-mcp server. By default it talks MCP over stdio, which is what "
+                    "desktop and command-line AI apps expect.")
+    parser.add_argument(
+        "--http", action="store_true",
+        help="Serve MCP over streamable HTTP instead of stdio, for apps that connect to a URL.")
+    parser.add_argument(
+        "--host", default="127.0.0.1",
+        help="Address to listen on with --http (default 127.0.0.1, this computer only). "
+             "The server has no login: don't expose it to a network you don't trust.")
+    parser.add_argument("--port", type=int, default=8000,
+                        help="Port to listen on with --http (default 8000).")
+    parser.add_argument("--path", default="/mcp",
+                        help="URL path of the MCP endpoint with --http (default /mcp).")
+    parser.add_argument("--allowed-host", action="append", metavar="HOST",
+                        help="With --http, also accept requests addressed to this host name, "
+                             "such as your tunnel's. Repeat for more than one.")
+    return parser.parse_args(argv)
+
+
+def main(argv: Optional[list[str]] = None) -> None:
+    args = _parse_args(argv)
     load_dotenv()   # convenience: pick up a local .env if present
     _warm_engine()  # load the engine on the main thread before serving
-    build_server().run()
+    server = build_server()
+    if args.http:
+        # Refuse requests a web page could send to this computer under another host name.
+        server.run(transport="http", host=args.host, port=args.port, path=args.path,
+                   host_origin_protection="auto", allowed_hosts=args.allowed_host)
+    else:
+        server.run()
 
 
 if __name__ == "__main__":
