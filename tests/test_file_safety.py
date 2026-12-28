@@ -16,6 +16,8 @@ from apsim_mcp.session import SessionRegistry
 
 _NOT_PROVIDED = object()
 
+MET = ("[weather.met.weather]\nyear day radn maxt mint rain\n() () () () () ()\n2001 1 20 30 15 0\n")
+
 
 class _FakeApsimModel:
     """Mimics apsimNGpy ``CoreModel.save(file_name=_NOT_PROVIDED, reload=True)``: with
@@ -134,7 +136,7 @@ def test_open_model_relative_path_reads_launch_folder(reg, launch, monkeypatch):
 
 
 def test_set_weather_relative_met_path_reads_launch_folder(reg, launch, monkeypatch):
-    (launch / "Dalby.met").write_text("[weather.met.weather]\n")
+    (launch / "Dalby.met").write_text(MET)
     seen = {}
     sid = _open(monkeypatch, set_weather_met=lambda m, met_path: seen.update(p=met_path))
     er = primitives.set_weather(sid, mode="met_file", met_path="Dalby.met")
@@ -209,7 +211,7 @@ def test_met_path_is_jailed(reg, jail, monkeypatch, tmp_path):
 
 
 def test_met_path_inside_jail_is_allowed(reg, jail, monkeypatch):
-    (jail / "x.met").write_text("[weather.met.weather]\n")
+    (jail / "x.met").write_text(MET)
     sid = _open(monkeypatch)
     assert primitives.set_weather(sid, mode="met_file", met_path="x.met").ok
 
