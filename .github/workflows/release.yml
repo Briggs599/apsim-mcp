@@ -38,7 +38,7 @@ jobs:
           fi
           echo "version=${version}" >> "$GITHUB_OUTPUT"
 
-      # The pure tests need no APSIM engine. They also check that server.json, manifest.json
+      # The pure tests need no APSIM engine. They also check that packaging/server.json, packaging/manifest.json
       # and the plugin manifest carry the same version as the package.
       - name: Run tests
         run: uv run --python 3.13 --extra dev python -m pytest -q
@@ -53,10 +53,15 @@ jobs:
         with:
           node-version: "lts/*"
 
+      # The bundle holds the manifest plus what uv needs to install the server.
       - name: Build the Claude Desktop bundle
         run: |
-          npx -y @anthropic-ai/mcpb@2.1.2 validate manifest.json
-          npx -y @anthropic-ai/mcpb@2.1.2 pack . "bundle/apsim-mcp-${{ steps.version.outputs.version }}.mcpb"
+          mkdir -p build/mcpb bundle
+          cp packaging/manifest.json pyproject.toml README.md LICENSE build/mcpb/
+          cp -r src build/mcpb/src
+          find build/mcpb -name __pycache__ -prune -exec rm -rf {} +
+          npx -y @anthropic-ai/mcpb@2.1.2 validate build/mcpb/manifest.json
+          npx -y @anthropic-ai/mcpb@2.1.2 pack build/mcpb "bundle/apsim-mcp-${{ steps.version.outputs.version }}.mcpb"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -164,4 +169,4 @@ jobs:
       - name: Publish server.json
         run: |
           ./mcp-publisher login github-oidc
-          ./mcp-publisher publish
+          cd packaging && ../mcp-publisher publish
