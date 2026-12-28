@@ -39,6 +39,8 @@ class Session:
     edits: list[dict[str, Any]] = field(default_factory=list)   # append-only edit log
     last_run_id: Optional[str] = None
     n_runs: int = 0
+    # The newest run_model call failed, so stored results are older than the model's state.
+    last_attempt_failed: bool = False
     # Taken when the last successful run finished: its provenance (edits included) and the
     # factor columns it added. read_output reports these, not edits made since.
     run_provenance: Optional[dict[str, Any]] = None
@@ -127,6 +129,12 @@ class SessionRegistry:
             if sess is not None:
                 sess.last_used = now
             return sess
+
+    def touch(self, sess: Session) -> None:
+        """Mark a session used now. Called when a tool ends, so the idle time after a long
+        run counts from its end, not its start."""
+        with self._lock:
+            sess.last_used = self._clock()
 
     def close(self, session_id: str) -> bool:
         """Close a session and clean its scratch dir. True if it existed. If a tool is using
