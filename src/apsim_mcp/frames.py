@@ -139,9 +139,10 @@ def grouped_stats(
 
 
 def resample(frame: Any, date_col: str, value_cols: Sequence[str], keys: Sequence[str],
-             rule: str) -> Any:
-    """Mean of each numeric value column per period (``rule`` is a pandas offset such as
-    'MS'), per group when ``keys`` is given. Rows without a readable date are dropped."""
+             rule: str, agg: Any = "mean") -> Any:
+    """``agg`` (one function, or {column: function}) of each numeric value column per period
+    (``rule`` is a pandas offset such as 'MS'), per group when ``keys`` is given. Rows
+    without a readable date are dropped. A period with no values gives null, not 0."""
     pd = _pandas()
     from pandas.api import types as pdt
 
@@ -152,8 +153,19 @@ def resample(frame: Any, date_col: str, value_cols: Sequence[str], keys: Sequenc
     df = df.dropna(subset=[date_col])
     num = [c for c in vals if pdt.is_numeric_dtype(df[c].dtype) and not pdt.is_bool_dtype(df[c].dtype)]
     indexed = df.set_index(date_col)
-    if keys:
-        res = indexed.groupby(keys, sort=True, dropna=False)[num].resample(rule).mean()
-    else:
-        res = indexed[num].resample(rule).mean()
+
+    def periods(cols: list[str]) -> Any:
+        if keys:
+            return indexed.groupby(keys, sort=True, dropna=False)[cols].resample(rule)
+        return indexed[cols].resample(rule)
+
+    how = {c: agg.get(c, "mean") if isinstance(agg, dict) else agg for c in num}
+    if not how:
+        return periods(num).mean().reset_index()
+    parts = []
+    for f in dict.fromkeys(how.values()):
+        cols = [c for c in num if how[c] == f]
+        # min_count: pandas would sum a period with no values to 0
+        parts.append(periods(cols).sum(min_count=1) if f == "sum" else periods(cols).agg(f))
+    res = pd.concat(parts, axis=1)[num]
     return res.reset_index()

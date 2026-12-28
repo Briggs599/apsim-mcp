@@ -25,3 +25,7 @@ runs/
 
 # Local editor/agent settings (personal, machine-specific)
 .claude/settings.local.json
+
+# Eval logs and the evals environment
+evals/logs/
+evals/.venv/
