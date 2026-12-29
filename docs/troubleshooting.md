@@ -113,18 +113,31 @@ A session closes after 30 minutes without a call, and only 8 can be open at once
 - SILO covers Australia only. For other sites use NASA POWER or your own `.met` file.
 - `find_weather_stations` searches at most 10 characters of a name. If a name finds nothing, try a shorter one, or search by `lat` and `lon`.
 
+**Daymet**
+
+- Daymet covers the United States, Canada, Mexico, Hawaii and Puerto Rico from 1980. A point outside that, or over water, is refused; use NASA POWER or your own `.met` file.
+- Daymet publishes a year some months after it ends. With no years asked for, the download steps back a year if last year is not out yet. With an end year asked for, pick an earlier one.
+
+**ERA5 (Open-Meteo)**
+
+- Daily from 1940, about five days behind today. With no years it takes the last 30 full years.
+- "Open-Meteo answered HTTP 429": the free API allows about 10,000 calls a day and 600 a minute. Wait and try again, or set `OPEN_METEO_API_KEY`.
+- The free API is for non-commercial use. For commercial work set `OPEN_METEO_API_KEY` with a paid key; requests then go to `customer-archive-api.open-meteo.com`.
+
 **CHIRPS + NASA POWER**
 
 - CHIRPS covers 50 S to 50 N on land. "CHIRPS has no rain for ..." usually means the point is over water or a large lake; move it onto land.
 - The CHIRPS copy on NOAA's ERDDAP server runs some months behind. With no years the download ends at the last full year it has; asking for a later year is refused with the years it does have.
 - Years start in 1984, when NASA POWER's radiation starts.
 
-Downloads need internet access to `power.larc.nasa.gov`, `www.longpaddock.qld.gov.au` or `coastwatch.pfeg.noaa.gov`. A proxy or firewall that blocks them makes the download fail after `APSIM_MCP_NET_TIMEOUT` seconds.
+Downloads need internet access to `power.larc.nasa.gov`, `www.longpaddock.qld.gov.au`, `daymet.ornl.gov`, `archive-api.open-meteo.com` or `coastwatch.pfeg.noaa.gov`. A proxy or firewall that blocks them makes the download fail after `APSIM_MCP_NET_TIMEOUT` seconds.
 
 ## Soil download fails
 
 - **"No APSoil soil within 30 km"**: APSoil soils cluster in cropping regions. Search wider with `find_soils(..., radius_km=100)`, or use SoilGrids with `set_soil(source="isric")`.
 - **APSoil soil refused for a crop**: the soil has no crop lower limit for a crop the model grows, so `set_soil` changes nothing. `find_soils` lists the crops each soil covers; pick one that has yours.
+- **SSURGO: "no map unit" or "no horizon data"**: SSURGO covers the US and its territories only, and has no horizons for water, urban land or rock outcrop. Move the point onto farmland, pick another component with `soil_name` (the error lists them), or use `source="isric"`.
+- **SSURGO: "fails APSIM's soil checks"**: the component's data are inconsistent in a way the server could not fix. Try another component with `soil_name`.
 - **SoilGrids fails for a point**: SoilGrids has no data for some points, such as over water, and the server refuses an answer that is not for the point you asked for. Move the point into a nearby paddock.
 
 ## `plot_output` says it needs matplotlib
