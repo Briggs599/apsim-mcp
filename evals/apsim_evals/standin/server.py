@@ -55,6 +55,10 @@ def _offline(*args: Any, **kwargs: Any) -> Any:
 
 def install() -> None:
     """Swap the engine functions that need APSIM or the network."""
+    from apsim_mcp import primitives
+
+    for mod in primitives._MET_DOWNLOADS.values():  # downloaded weather (Daymet, ERA5, ...)
+        mod.fetch_met = _offline
     from apsim_mcp import apsoil, silo
 
     engine.ensure_engine = lambda: None
