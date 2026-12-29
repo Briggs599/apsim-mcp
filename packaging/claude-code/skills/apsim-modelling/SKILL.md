@@ -24,7 +24,8 @@ For tool argument shapes, node paths, variables, units and error fixes, see
    - `inspect(session_id, path=<manager path>)` for a script's parameters and current values.
    - `inspect(session_id, node_type="Models.PMF.Cultivar")` for valid cultivar names.
 4. `set_weather` if the user gave a location (`source="silo"` for Australian sites,
-   `source="era5"` elsewhere for a finer grid and years from 1940). Skip it if
+   `source="daymet"` for the United States, Canada and Mexico, `source="era5"` elsewhere for
+   a finer grid and years from 1940). Skip it if
    the user's own file already has the weather they want. Change the soil only if asked (see
    Soil below). `set_initial_conditions` sets starting soil water and N from grower numbers.
 5. `list_variables(session_id, node_path)` to find real output names. Do not guess them.
@@ -101,6 +102,10 @@ crop failure and belongs in the statistics; a missing year is a season that was 
 - In Australia, an APSoil soil: `find_soils(lat, lon)` lists nearby soils with measured crop
   lower limits and PAWC per crop; `set_soil(session_id, source="apsoil", soil_name=...)` swaps
   it in. It refuses a soil that has no values for a crop the model grows.
+- In the US, `set_soil(session_id, source="ssurgo", lat=..., lon=...)`: the county soil survey
+  (SSURGO) component under the point, layered to 2 m. Measured water limits where the survey
+  has them, Saxton & Rawls estimates where it doesn't, generic crop values. `soil_name` picks
+  another component of the same map unit; the result's notes list them.
 - `set_soil(session_id, lat=..., lon=...)`: ISRIC SoilGrids, a coarse 250 m global grid. Six
   layers to 1 m and generic crop values. Fine for a regional look, not a paddock decision.
 `run_points` fetches a SoilGrids soil per site by default (`with_soil=true`); `soil_ok` and
