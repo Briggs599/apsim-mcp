@@ -124,7 +124,13 @@ A session closes after 30 minutes without a call, and only 8 can be open at once
 - "Open-Meteo answered HTTP 429": the free API allows about 10,000 calls a day and 600 a minute. Wait and try again, or set `OPEN_METEO_API_KEY`.
 - The free API is for non-commercial use. For commercial work set `OPEN_METEO_API_KEY` with a paid key; requests then go to `customer-archive-api.open-meteo.com`.
 
-Downloads need internet access to `power.larc.nasa.gov`, `www.longpaddock.qld.gov.au`, `daymet.ornl.gov` or `archive-api.open-meteo.com`. A proxy or firewall that blocks them makes the download fail after `APSIM_MCP_NET_TIMEOUT` seconds.
+**CHIRPS + NASA POWER**
+
+- CHIRPS covers 50 S to 50 N on land. "CHIRPS has no rain for ..." usually means the point is over water or a large lake; move it onto land.
+- The CHIRPS copy on NOAA's ERDDAP server runs some months behind. With no years the download ends at the last full year it has; asking for a later year is refused with the years it does have.
+- Years start in 1984, when NASA POWER's radiation starts.
+
+Downloads need internet access to `power.larc.nasa.gov`, `www.longpaddock.qld.gov.au`, `daymet.ornl.gov`, `archive-api.open-meteo.com` or `coastwatch.pfeg.noaa.gov`. A proxy or firewall that blocks them makes the download fail after `APSIM_MCP_NET_TIMEOUT` seconds.
 
 ## Soil download fails
 
