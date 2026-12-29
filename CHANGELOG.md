@@ -37,6 +37,10 @@ GitHub release notes.
   `run_points(weather_source="era5")`. Daily from 1940 on a grid of about 10-25 km, finer and
   longer than NASA POWER. No key for non-commercial use; optional `OPEN_METEO_API_KEY` for
   commercial use. Results carry the CC BY 4.0 credit.
+- CHIRPS rain with NASA POWER temperature and radiation as a weather source for Africa, Latin
+  America and South and Southeast Asia: `set_weather(source="chirps")` and
+  `run_points(weather_source="chirps")`. 50 S to 50 N, from 1984, rain on a 5 km grid, no key.
+  Results carry both credits.
 - Shared plumbing (`metsource.py`) that turns any daily weather table into an APSIM `.met` file,
   so new weather sources plug into `set_weather` and `run_points` the same way.
 - CI on every push and pull request: the pure tests on Ubuntu and Windows with Python 3.11 to
