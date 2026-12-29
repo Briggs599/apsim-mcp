@@ -10,7 +10,7 @@ Detail behind [SKILL.md](SKILL.md). Read the section you need.
 | `open_model` | `source`, `source_type` (`example` or `path`) | `session_id`, node paths, reports, plants | A path must be a `.apsimx` inside `APSIM_MCP_UPLOAD_DIR` if that is set. |
 | `inspect` | `path` or `node_type` | tree, one node's parameters, or names of a type | An empty result means a wrong path, not an empty node. |
 | `edit` | `node_path`, `changes`, `replace` | old and new values | Not checked until the run. `replace=True` resets an array instead of appending. |
-| `set_weather` | `mode`, `lat`, `lon`, `start`, `end`, `met_path`, `source`, `station` | source and years | Point mode: both years or neither (then the Clock's years). NASA POWER from 1981; `source="silo"` for Australia; `source="daymet"` for North America (from 1980). Met mode leaves the clock alone. |
+| `set_weather` | `mode`, `lat`, `lon`, `start`, `end`, `met_path`, `source`, `station` | source and years | Point mode: both years or neither (then the Clock's years). NASA POWER from 1981; `source="silo"` for Australia; `source="daymet"` for North America (from 1980); `source="era5"` worldwide from 1940. Met mode leaves the clock alone. |
 | `find_weather_stations` | `query` or `lat`, `lon` | SILO stations | Australia only. Pass an `id` to `set_weather(station=...)`. |
 | `set_soil` | `lat`, `lon`, `source`, `soil_name`, `fraction_full` | source used | `isric`: SoilGrids, 6 layers to 1 m. `apsoil`: a measured Australian soil. `ssurgo`: the US soil survey component at the point, to 2 m. |
 | `find_soils` | `lat`, `lon`, `radius_km` | nearest APSoil soils | Names to pass to `set_soil(source="apsoil")`, with PAWC per crop. |
@@ -135,6 +135,11 @@ node) or a report that did not fire daily.
   `run_points(weather_source="daymet")`): daily from 1980 on a 1 km grid, from NASA ORNL DAAC.
   No key. With no years, the last 30 full years. Leap years have no 31 December in Daymet;
   it is filled from 30 December. Results carry the Daymet citation.
+- **ERA5 via Open-Meteo** (worldwide; `set_weather(source="era5")`,
+  `run_points(weather_source="era5")`): the Copernicus reanalysis, daily from 1940, about
+  10-25 km (ERA5-Land blended in). Finer and longer than NASA POWER; the default pick outside
+  Australia and North America. No vapour pressure column. Free API is non-commercial only;
+  commercial use needs `OPEN_METEO_API_KEY`. Results carry the CC BY 4.0 credit.
 - **SoilGrids/ISRIC** (`set_soil`): global 250 m soil property maps, converted to an APSIM
   profile with pedotransfer functions. Six layers to 1 m. No data over towns and water.
 - **APSoil** (Australia, `find_soils`, `set_soil(source="apsoil")`): characterised soils with
@@ -152,7 +157,7 @@ node) or a report that did not fire daily.
 | Run fails naming a cultivar | Cultivar not defined for that crop | `inspect(node_type="Models.PMF.Cultivar")` and pick a listed name. |
 | Run fails after `set_soil` | Fetched soil lacks parameters for the crop, or bad layer values | Report the engine message. Use the example soil, an APSoil soil, or the user's soil. |
 | `set_soil` says SoilGrids has no data | The point is a town, water or bare rock | Move the point to nearby farmland, or use `find_soils`. |
-| `set_weather` refuses the years | NASA POWER starts in 1984 and the Clock starts earlier | Pass `start` and `end`, or use `source="silo"` in Australia. |
+| `set_weather` refuses the years | NASA POWER starts in 1984 and the Clock starts earlier | Pass `start` and `end`, or use `source="silo"` in Australia or `source="era5"` elsewhere (from 1940). |
 | 77 harvests from 1900 in a fresh Wheat run | The example's own clock and weather file | Call `set_weather` with your years, or `edit` the clock inside the weather file. |
 | "Invalid report variables found" | A report variable name does not exist | Fix the name with `list_variables`, and reset the report with `edit(..., {"VariableNames": [...]}, replace=True)`. |
 | Fewer rows than years | Sowing rule did not sow in some years, or a summer crop cut off by the end date | Count seasons per treatment and report it. |

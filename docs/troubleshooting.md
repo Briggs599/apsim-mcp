@@ -118,7 +118,13 @@ A session closes after 30 minutes without a call, and only 8 can be open at once
 - Daymet covers the United States, Canada, Mexico, Hawaii and Puerto Rico from 1980. A point outside that, or over water, is refused; use NASA POWER or your own `.met` file.
 - Daymet publishes a year some months after it ends. With no years asked for, the download steps back a year if last year is not out yet. With an end year asked for, pick an earlier one.
 
-Downloads need internet access to `power.larc.nasa.gov`, `www.longpaddock.qld.gov.au` or `daymet.ornl.gov`. A proxy or firewall that blocks them makes the download fail after `APSIM_MCP_NET_TIMEOUT` seconds.
+**ERA5 (Open-Meteo)**
+
+- Daily from 1940, about five days behind today. With no years it takes the last 30 full years.
+- "Open-Meteo answered HTTP 429": the free API allows about 10,000 calls a day and 600 a minute. Wait and try again, or set `OPEN_METEO_API_KEY`.
+- The free API is for non-commercial use. For commercial work set `OPEN_METEO_API_KEY` with a paid key; requests then go to `customer-archive-api.open-meteo.com`.
+
+Downloads need internet access to `power.larc.nasa.gov`, `www.longpaddock.qld.gov.au`, `daymet.ornl.gov` or `archive-api.open-meteo.com`. A proxy or firewall that blocks them makes the download fail after `APSIM_MCP_NET_TIMEOUT` seconds.
 
 ## Soil download fails
 
