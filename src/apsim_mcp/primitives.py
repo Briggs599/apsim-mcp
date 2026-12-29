@@ -27,7 +27,7 @@ import re
 from collections.abc import Callable
 from typing import Any, Optional, TypeVar
 
-from . import engine, era5, frames, history, initial, metsource, silo, summary
+from . import daymet, engine, era5, frames, history, initial, metsource, silo, summary
 from .errors import format_error, is_timeout
 from .models import (
     EditResult,
@@ -1476,15 +1476,19 @@ def set_soil(session_id: str, lat: Optional[float] = None, lon: Optional[float] 
              fraction_full: Optional[float] = None) -> EditResult:
     """Attach a soil profile to the loaded model. source='isric': ISRIC SoilGrids (a 250 m
     global grid) at lat/lon, six layers down to 1 m. source='apsoil': a characterised
-    APSoil soil, by soil_name or the nearest to lat/lon (see find_soils)."""
+    APSoil soil, by soil_name or the nearest to lat/lon (see find_soils). source='ssurgo':
+    the US soil survey (USDA NRCS SSURGO) component under lat/lon, down to 2 m; soil_name
+    picks another component of that map unit."""
     sess, err = _get_session(session_id)
     if err:
         return EditResult(ok=False, session_id=session_id, error=err)
     if source == "apsoil":
         return _set_soil_apsoil(sess, lat, lon, soil_name, fraction_full)
+    if source == "ssurgo":
+        return _set_soil_ssurgo(sess, lat, lon, soil_name, fraction_full)
     if source != "isric":
         return EditResult(ok=False, session_id=session_id,
-                          error="source must be 'isric' or 'apsoil'.")
+                          error="source must be 'isric', 'apsoil' or 'ssurgo'.")
     if lat is None or lon is None:
         return EditResult(ok=False, session_id=session_id, error="set_soil needs both lat and lon.")
     if not (-90 <= lat <= 90 and -180 <= lon <= 180):
@@ -1582,6 +1586,58 @@ def _set_soil_apsoil(sess: Any, lat: Optional[float], lon: Optional[float],
                            "fraction_full": res.get("fraction_full")})
     return EditResult(ok=True, session_id=sid, applied=[applied],
                       notes=list(res.get("notes", [])))
+
+
+def _set_soil_ssurgo(sess: Any, lat: Optional[float], lon: Optional[float],
+                     soil_name: Optional[str], fraction_full: Optional[float]) -> EditResult:
+    from . import apsoil, ssurgo
+
+    sid = sess.id
+    bad = _check_point(lat, lon)
+    if not bad and lat is None:
+        bad = "source='ssurgo' needs lat and lon (a point in the United States)."
+    if not bad and fraction_full is not None and not 0 <= fraction_full <= 1:
+        bad = "fraction_full must be between 0 (LL15) and 1 (DUL)."
+    if bad:
+        return EditResult(ok=False, session_id=sid, error=bad)
+    try:
+        profile = ssurgo.fetch_soil(lat, lon, soil_name=soil_name)
+    except ssurgo.SsurgoError as e:
+        return EditResult(ok=False, session_id=sid, error=str(e))
+    except Exception as e:
+        return EditResult(ok=False, session_id=sid,
+                          error=f"SSURGO request failed: {format_error(e, limit=800)}")
+    # SSURGO has no crop parameters: give every crop the model grows LL = LL15 and
+    # generic KL/XF, as for SoilGrids, then check the soil the way APSIM will.
+    ssurgo.add_crops(profile, [p.lower() for p in engine.list_of_type(sess.model, "Models.PMF.Plant")])
+    problems = apsoil.check_profile(profile, crops=sorted(profile["crops"]))
+    if problems:
+        return EditResult(ok=False, session_id=sid, error=(
+            f"SSURGO soil '{profile['full_name']}' fails APSIM's soil checks: "
+            + "; ".join(problems[:8]) + ". Try another component with soil_name, or "
+            "source='isric'."))
+    try:
+        res = engine.set_soil_apsoil(sess.model, profile, fraction_full=fraction_full)
+    except ValueError as e:  # raised while planning, before any write
+        return EditResult(ok=False, session_id=sid, error=str(e))
+    except Exception as e:
+        return EditResult(ok=False, session_id=sid, error=(
+            f"set_soil failed while writing the soil: {format_error(e, limit=800)} The model "
+            "may be partly changed: open it again before running."))
+    src = ssurgo.provenance(profile)
+    th = profile["physical"]["Thickness"]
+    crops = {k: ("SSURGO generic (LL=LL15, KL=0.06, XF=1)" if v in profile["crops"] else v)
+             for k, v in res.get("crops", {}).items()}
+    applied = {"target": "soil", "source": src, "layers": len(th), "depth_mm": round(sum(th)),
+               "crops": crops, "fraction_full": res.get("fraction_full"),
+               "component": profile.get("component"), "components": profile.get("components")}
+    sess.soil_source = src
+    sess.log_edit("soil", {"source": src, "query": "SSURGO point query via Soil Data Access",
+                           "fraction_full": res.get("fraction_full")})
+    notes = [n.replace("APSoil", "SSURGO") for n in res.get("notes", [])]
+    notes.append(ssurgo.components_note(profile))
+    notes.append(ssurgo.ATTRIBUTION + ".")
+    return EditResult(ok=True, session_id=sid, applied=[applied], notes=notes)
 
 
 def _keep_weather(path: str, scratch: str) -> list[str]:
@@ -2087,6 +2143,7 @@ def _silo_point_weather(start: Optional[int], end: Optional[int]) -> Any:
 # source name -> module following the metsource contract (LABEL, ATTRIBUTION,
 # setup_problem, fetch_met, redact). Each source PR adds its own entry.
 _MET_DOWNLOADS: dict[str, Any] = {}
+_MET_DOWNLOADS["daymet"] = daymet
 _MET_DOWNLOADS["era5"] = era5
 
 

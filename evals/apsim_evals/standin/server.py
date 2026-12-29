@@ -74,6 +74,9 @@ def install() -> None:
     engine.save_model_to = _save
     engine.set_weather_web = engine.set_soil_web = engine.run_points = _offline
     apsoil.find_soils = apsoil.fetch_soil = _offline
+    from apsim_mcp import ssurgo
+
+    ssurgo.fetch_soil = _offline
     for name in ("fetch_met", "search_stations", "stations_near_station", "nearest_stations"):
         setattr(silo, name, _silo_offline)
 

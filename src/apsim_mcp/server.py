@@ -595,7 +595,7 @@ def build_server() -> FastMCP:
         session_id: str, mode: Literal["point", "met_file"] = "point",
         lat: Optional[float] = None, lon: Optional[float] = None,
         start: Optional[int] = None, end: Optional[int] = None,
-        met_path: Optional[str] = None, source: Literal["nasa", "silo", "era5"] = "nasa",
+        met_path: Optional[str] = None, source: Literal["nasa", "silo", "daymet", "era5"] = "nasa",
         station: Union[str, int, None] = None,
     ) -> EditResult:
         """Attach weather to the loaded model: daily NASA POWER data for a point, or your own
@@ -610,6 +610,11 @@ def build_server() -> FastMCP:
         Dalby) it uses that station's record. With no years it takes the last 30 complete
         years, and every Clock is set to the dates in the file. Needs SILO_EMAIL set on the
         server.
+
+        For the United States, Canada, Mexico, Hawaii and Puerto Rico use source='daymet':
+        Daymet (NASA ORNL DAAC) is daily weather on a 1 km grid from 1980, no key needed.
+        With no years it takes the last 30 full years, and every Clock is set to the dates
+        in the file.
 
         For Europe, South America, Asia and anywhere else, source='era5' uses ERA5, the
         Copernicus reanalysis, through Open-Meteo: daily from 1940 on a grid of about
@@ -626,7 +631,8 @@ def build_server() -> FastMCP:
             end: Last year.
             met_path: Path to a .met file for mode='met_file'.
             source: 'nasa' (NASA POWER, worldwide), 'silo' (SILO, Australia only) or
-                'era5' (ERA5 via Open-Meteo, worldwide, from 1940).
+                'daymet' (Daymet, North America, Hawaii and Puerto Rico) or 'era5' (ERA5 via
+                Open-Meteo, worldwide, from 1940).
             station: A SILO station number, e.g. 41023. Implies source='silo'. Find one with
                 find_weather_stations.
         """
@@ -656,7 +662,7 @@ def build_server() -> FastMCP:
     @mcp.tool(title="Attach soil", annotations=FETCH)
     def set_soil(
         session_id: str, lat: Optional[float] = None, lon: Optional[float] = None,
-        source: Literal["isric", "apsoil"] = "isric", soil_name: Optional[str] = None,
+        source: Literal["isric", "apsoil", "ssurgo"] = "isric", soil_name: Optional[str] = None,
         fraction_full: Optional[float] = None,
     ) -> EditResult:
         """Replace the loaded model's soil.
@@ -667,16 +673,20 @@ def build_server() -> FastMCP:
         with measured crop lower limits. Either way, call this before set_initial_conditions:
         a new soil replaces the starting water, and SoilGrids the starting N as well. Pass soil_name (a full name from find_soils) or
         lat/lon for the nearest soil within 30 km. Fails, and changes nothing, if the soil
-        has no LL/KL/XF for a crop the model grows. Starting water keeps the model's
-        fraction full unless you pass fraction_full.
+        has no LL/KL/XF for a crop the model grows. source='ssurgo': the US soil survey
+        (USDA NRCS SSURGO) at lat/lon, the map unit's main component unless soil_name names
+        another, layered down to 2 m with generic crop values; US and territories only.
+        Starting water keeps the model's fraction full unless you pass fraction_full.
 
         Args:
             session_id: The id from open_model.
             lat: Latitude in decimal degrees.
             lon: Longitude in decimal degrees.
-            source: 'isric' (SoilGrids) or 'apsoil' (APSoil).
-            soil_name: For source='apsoil', a full soil name from find_soils.
-            fraction_full: For source='apsoil', starting water from 0 (LL15) to 1 (DUL).
+            source: 'isric' (SoilGrids), 'apsoil' (APSoil) or 'ssurgo' (US soil survey).
+            soil_name: For source='apsoil', a full soil name from find_soils. For
+                source='ssurgo', a component (soil series) name in the map unit at lat/lon.
+            fraction_full: For source='apsoil' or 'ssurgo', starting water from 0 (LL15)
+                to 1 (DUL).
         """
         return primitives.set_soil(
             session_id, lat=lat, lon=lon, source=source, soil_name=soil_name,
@@ -802,7 +812,7 @@ def build_server() -> FastMCP:
         source_type: Literal["example", "path"] = "example",
         start: Optional[int] = None, end: Optional[int] = None,
         with_soil: bool = True, report_name: Optional[str] = None,
-        weather_source: Literal["nasa", "silo", "era5"] = "nasa",
+        weather_source: Literal["nasa", "silo", "daymet", "era5"] = "nasa",
     ) -> PointsResult:
         """Run one base model at many sites and return one number per site, ready to map.
         Each site gets a fresh copy of the model, NASA POWER (or SILO) weather for start-end
@@ -824,8 +834,9 @@ def build_server() -> FastMCP:
             with_soil: Fetch SoilGrids soil for each site (default true).
             report_name: The report table to read. Default: the first table.
             weather_source: 'nasa' (NASA POWER), 'silo' (SILO grid, Australian sites
-                only; needs SILO_EMAIL on the server) or 'era5' (ERA5 via Open-Meteo,
-                worldwide; last 30 full years when no years are given).
+                only; needs SILO_EMAIL on the server), 'daymet' (Daymet 1 km grid, North
+                America) or 'era5' (ERA5 via Open-Meteo, worldwide); last 30 full years when no
+                years are given.
         """
         return primitives.run_points(
             source, points, variable=variable, agg=agg, source_type=source_type,
