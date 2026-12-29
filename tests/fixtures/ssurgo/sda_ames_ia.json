@@ -1,0 +1,9 @@
+{"Table": [
+  ["mukey", "muname", "areasymbol", "areaname", "cokey", "compname", "comppct_r", "majcompflag", "taxorder", "taxsubgrp", "hydgrp", "hzname", "hzdept_r", "hzdepb_r", "dbthirdbar_r", "wthirdbar_r", "wfifteenbar_r", "wsatiated_r", "ksat_r", "om_r", "sandtotal_r", "silttotal_r", "claytotal_r", "ph1to1h2o_r", "cec7_r", "ec_r"],
+  ["411520", "Clarion loam, 2 to 6 percent slopes", "IA169", "Story County, Iowa", "23712001", "Clarion", "85", "Yes", "Mollisols", "Typic Hapludolls", "B", "Ap", "0", "23", "1.35", "26", "13", "45", "9", "4.0", "40", "38", "22", "6.3", "22", "0"],
+  ["411520", "Clarion loam, 2 to 6 percent slopes", "IA169", "Story County, Iowa", "23712001", "Clarion", "85", "Yes", "Mollisols", "Typic Hapludolls", "B", "Bw", "23", "58", "1.45", "24", "12", "41", "9", "1.5", "42", "34", "24", "6.5", "16", "0"],
+  ["411520", "Clarion loam, 2 to 6 percent slopes", "IA169", "Story County, Iowa", "23712001", "Clarion", "85", "Yes", "Mollisols", "Typic Hapludolls", "B", "Bw2", "58", "91", null, null, null, null, null, "0.5", "45", "33", "22", "7.4", "14", "0"],
+  ["411520", "Clarion loam, 2 to 6 percent slopes", "IA169", "Story County, Iowa", "23712001", "Clarion", "85", "Yes", "Mollisols", "Typic Hapludolls", "B", "C", "91", "152", "1.6", "20", "10", "38", "9", "0.3", "46", "32", "22", "7.9", "12", "0.5"],
+  ["411520", "Clarion loam, 2 to 6 percent slopes", "IA169", "Story County, Iowa", "23712002", "Webster", "10", "No", "Mollisols", "Typic Endoaquolls", "C/D", "Ap", "0", "30", "1.3", "33", "18", "48", "4", "6.0", "25", "40", "35", "6.8", "30", "0"],
+  ["411520", "Clarion loam, 2 to 6 percent slopes", "IA169", "Story County, Iowa", "23712003", "Water", "5", "No", null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null]
+]}
