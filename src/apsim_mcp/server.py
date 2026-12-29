@@ -595,7 +595,7 @@ def build_server() -> FastMCP:
         session_id: str, mode: Literal["point", "met_file"] = "point",
         lat: Optional[float] = None, lon: Optional[float] = None,
         start: Optional[int] = None, end: Optional[int] = None,
-        met_path: Optional[str] = None, source: Literal["nasa", "silo", "daymet"] = "nasa",
+        met_path: Optional[str] = None, source: Literal["nasa", "silo", "daymet", "era5"] = "nasa",
         station: Union[str, int, None] = None,
     ) -> EditResult:
         """Attach weather to the loaded model: daily NASA POWER data for a point, or your own
@@ -616,6 +616,12 @@ def build_server() -> FastMCP:
         With no years it takes the last 30 full years, and every Clock is set to the dates
         in the file.
 
+        For Europe, South America, Asia and anywhere else, source='era5' uses ERA5, the
+        Copernicus reanalysis, through Open-Meteo: daily from 1940 on a grid of about
+        10-25 km, finer than NASA POWER. No key for non-commercial use; commercial use needs
+        OPEN_METEO_API_KEY. With no years it takes the last 30 full years, and every Clock is
+        set to the dates in the file.
+
         Args:
             session_id: The id from open_model.
             mode: 'point' to download data for a place, 'met_file' to use a .met file.
@@ -625,7 +631,8 @@ def build_server() -> FastMCP:
             end: Last year.
             met_path: Path to a .met file for mode='met_file'.
             source: 'nasa' (NASA POWER, worldwide), 'silo' (SILO, Australia only) or
-                'daymet' (Daymet, North America, Hawaii and Puerto Rico).
+                'daymet' (Daymet, North America, Hawaii and Puerto Rico) or 'era5' (ERA5 via
+                Open-Meteo, worldwide, from 1940).
             station: A SILO station number, e.g. 41023. Implies source='silo'. Find one with
                 find_weather_stations.
         """
@@ -805,7 +812,7 @@ def build_server() -> FastMCP:
         source_type: Literal["example", "path"] = "example",
         start: Optional[int] = None, end: Optional[int] = None,
         with_soil: bool = True, report_name: Optional[str] = None,
-        weather_source: Literal["nasa", "silo", "daymet"] = "nasa",
+        weather_source: Literal["nasa", "silo", "daymet", "era5"] = "nasa",
     ) -> PointsResult:
         """Run one base model at many sites and return one number per site, ready to map.
         Each site gets a fresh copy of the model, NASA POWER (or SILO) weather for start-end
@@ -827,8 +834,9 @@ def build_server() -> FastMCP:
             with_soil: Fetch SoilGrids soil for each site (default true).
             report_name: The report table to read. Default: the first table.
             weather_source: 'nasa' (NASA POWER), 'silo' (SILO grid, Australian sites
-                only; needs SILO_EMAIL on the server) or 'daymet' (Daymet 1 km grid, North
-                America; last 30 full years when no years are given).
+                only; needs SILO_EMAIL on the server), 'daymet' (Daymet 1 km grid, North
+                America) or 'era5' (ERA5 via Open-Meteo, worldwide); last 30 full years when no
+                years are given.
         """
         return primitives.run_points(
             source, points, variable=variable, agg=agg, source_type=source_type,

@@ -27,7 +27,7 @@ import re
 from collections.abc import Callable
 from typing import Any, Optional, TypeVar
 
-from . import daymet, engine, frames, history, initial, metsource, silo, summary
+from . import daymet, engine, era5, frames, history, initial, metsource, silo, summary
 from .errors import format_error, is_timeout
 from .models import (
     EditResult,
@@ -2144,6 +2144,7 @@ def _silo_point_weather(start: Optional[int], end: Optional[int]) -> Any:
 # setup_problem, fetch_met, redact). Each source PR adds its own entry.
 _MET_DOWNLOADS: dict[str, Any] = {}
 _MET_DOWNLOADS["daymet"] = daymet
+_MET_DOWNLOADS["era5"] = era5
 
 
 def _weather_sources() -> tuple[str, ...]:
