@@ -216,9 +216,6 @@ def test_maize_reports_the_day_it_was_sown(crop):
     assert set(crop(fn)) <= {"1980", "1981", "1982", "1983", "1984"} and crop(fn)
 
 
-def test_a_setting_can_be_used_in_a_report_line(go):
-    async def fn(t: Tools, sid: str) -> dict[str, Any]:
-        await t.must("add_output", session_id=sid, variables=[f"[{FERT}].Script.Amount * 2 as Double"])
-        await t.must("run_model", session_id=sid, factors=[rate(40, 80)])
-        return {float(r["N"]): float(r["Double"]) for r in await t.rows(sid)}
-    assert go(fn) == {40: 80, 80: 160}
+def test_a_node_with_a_space_in_its_name_fails_in_a_sum(go):
+    """APSIM drops the spaces from a report line it has to work out, then can't find the node."""
+    assert go(lambda t, sid: _probe(t, sid, f"[{FERT}].Script.Amount * 2", "[Clock].EndOfYear")) == "refused"
