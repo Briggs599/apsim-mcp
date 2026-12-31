@@ -1,4 +1,4 @@
-"""What an answer field must hold. Every check is plain code; no model grades another."""
+"""What an answer field must hold. Every check here is plain code. Prose goes to judge.py."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ class Field:
     """One key of the answer. ``about`` is shown to the model."""
 
     about: str
+    free = False  # true: any value will do here, and the eval's ``verify`` tests it
 
     def passes(self, got: Any, want: Any) -> bool:
         raise NotImplementedError
@@ -27,6 +28,8 @@ class Field:
 def as_number(v: Any) -> float | None:
     if isinstance(v, bool):
         return None
+    if isinstance(v, str):
+        v = re.sub(r"(?<=\d),(?=\d{3}\b)", "", v)  # 1,234
     try:
         x = float(v)
     except (TypeError, ValueError, OverflowError):
@@ -58,7 +61,7 @@ class AtLeast(Field):
 
     def passes(self, got: Any, want: Any) -> bool:
         g, w = as_number(got), as_number(want)
-        return g is not None and w is not None and g >= self.share * w
+        return g is not None and w is not None and g >= w - (1 - self.share) * abs(w)
 
 
 @dataclass(frozen=True)
@@ -72,14 +75,20 @@ class Text(Field):
         return norm(got) == norm(want)
 
 
+_MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august", "september",
+           "october", "november", "december")
+
+
 @dataclass(frozen=True)
 class DayMonth(Field):
     """A day and month, such as 1-may. "1 May" and "01-May" are the same day."""
 
     def passes(self, got: Any, want: Any) -> bool:
         def norm(v: Any) -> tuple[int, str] | None:
-            m = re.fullmatch(r"\s*0?(\d{1,2})[-/ ]([A-Za-z]{3})[a-z]*\s*", str(v))
-            return (int(m.group(1)), m.group(2).lower()) if m else None
+            m = re.fullmatch(r"\s*0?(\d{1,2})[-/ ]([A-Za-z]+)\s*", str(v))
+            word = m.group(2).lower() if m else ""
+            month = next((n for n in _MONTHS if len(word) >= 3 and n.startswith(word)), None)
+            return (int(m.group(1)), month) if m and month else None
 
         return norm(got) is not None and norm(got) == norm(want)
 
@@ -88,8 +97,20 @@ class DayMonth(Field):
 class FileName(Field):
     """Any file name. The eval's ``verify`` opens the file itself."""
 
+    free = True
+
     def passes(self, got: Any, want: Any) -> bool:
         return isinstance(got, str) and bool(got.strip())
+
+
+@dataclass(frozen=True)
+class Setting(Field):
+    """A setting the attempt chose, such as a date or a rate. The eval's ``verify`` runs it."""
+
+    free = True
+
+    def passes(self, got: Any, want: Any) -> bool:
+        return not isinstance(got, (bool, list, dict)) and bool(str(got).strip())
 
 
 @dataclass(frozen=True)

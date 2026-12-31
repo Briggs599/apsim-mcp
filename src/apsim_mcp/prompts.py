@@ -112,6 +112,9 @@ def _parse_locations(text: Any) -> list[dict[str, Any]]:
             if len(tokens) < 2 or not (numeric[-1] and numeric[-2]):
                 raise ValueError(f"location {chunk.strip()!r} needs a latitude and a longitude, "
                                  "e.g. 'Dalby -27.18 151.26'.")
+            if any(numeric[j] and numeric[j + 1] for j in range(len(numeric) - 3)):
+                raise ValueError(f"location {chunk.strip()!r} looks like more than one site. "
+                                 "Separate sites with ';' or a new line.")
             label = " ".join(tokens[:-2]) or f"site_{i + 1}"
             points.append({
                 "label": label,
@@ -477,8 +480,8 @@ and follow these steps.
    new column is listed. `SWmm` comes back as one column per layer.
 6. Annual totals: `read_output(session_id, table=<report>, mode="aggregate", group_by=["year"],
    agg={{"rain": "sum", "runoff": "sum", "drainage": "sum", "soil_evap": "sum",
-   "crop_uptake": "sum"}})`. Do not use `mode="timeseries"` for these: it averages, so you get
-   mm/day, not totals.
+   "crop_uptake": "sum"}})`. `mode="timeseries"` averages unless you pass `agg`, so
+   without it you get mm/day, not totals.
 7. Change in storage: read the first and last rows (`mode="rows"`, `limit=1`, `offset=0` and
    `offset=<rows - 1>`) and add up the `SWmm` layer columns on each day.
 8. Check the balance over the whole run: rain - runoff - drainage - soil_evap - crop_uptake

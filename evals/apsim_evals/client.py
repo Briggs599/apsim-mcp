@@ -27,8 +27,7 @@ class Call:
 def server_command(engine: str) -> tuple[str, list[str]]:
     if engine not in ENGINES:
         raise ValueError(f"engine must be one of {ENGINES}, got {engine!r}")
-    module = "apsim_evals.standin.server" if engine == "standin" else "apsim_mcp.server"
-    return sys.executable, ["-m", module]
+    return sys.executable, ["-m", "apsim_evals.server", engine]
 
 
 def server_env(engine: str, workdir: Path) -> dict[str, str]:
@@ -88,7 +87,10 @@ class Tools:
     async def node(self, sid: str, name: str) -> str:
         """The full path of the node called ``name``."""
         tree = await self.must("inspect", session_id=sid)
-        return next(p for p in tree["node_paths"] if p.rsplit(".", 1)[-1] == name)
+        for path in tree["node_paths"]:
+            if path.rsplit(".", 1)[-1] == name:
+                return path
+        raise ToolError(f"no node called {name}")
 
     async def read(self, sid: str, name: str) -> dict[str, Any]:
         path = await self.node(sid, name)

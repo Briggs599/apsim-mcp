@@ -93,7 +93,7 @@ A session closes after 30 minutes without a call, and only 8 can be open at once
 
 ## A run fails right after an edit
 
-`edit` rejects text for a property that holds a number, and names the property. Other values are checked only when the model runs. If `run_model` fails after an edit, the error is usually APSIM rejecting that value: a soil array with the wrong number of layers, a date in the wrong format, a factor that names a node that doesn't exist. The error keeps APSIM's root cause, and the run result includes the full edit log, so you can see which change to undo.
+`edit` rejects text for a property that holds a number, or a soil array with the wrong number of layers, and names the property. Most other values are checked only when the model runs. If `run_model` fails after an edit, the error is usually APSIM rejecting that value: a sowing date in the wrong format, a factor that names a node that doesn't exist. The error keeps APSIM's root cause, and the run result includes the full edit log, so you can see which change to undo.
 
 ## "Invalid report variables found"
 
@@ -136,7 +136,7 @@ Downloads need internet access to `power.larc.nasa.gov`, `www.longpaddock.qld.go
 
 - **"No APSoil soil within 30 km"**: APSoil soils cluster in cropping regions. Search wider with `find_soils(..., radius_km=100)`, or use SoilGrids with `set_soil(source="isric")`.
 - **APSoil soil refused for a crop**: the soil has no crop lower limit for a crop the model grows, so `set_soil` changes nothing. `find_soils` lists the crops each soil covers; pick one that has yours.
-- **SSURGO: "no map unit" or "no horizon data"**: SSURGO covers the US and its territories only, and has no horizons for water, urban land or rock outcrop. Move the point onto farmland, pick another component with `soil_name` (the error lists them), or use `source="isric"`.
+- **SSURGO: "no map unit" or "no horizon data"**: SSURGO covers the US and its territories only, and has no horizons for water, urban land or rock outcrop. Move the point onto farmland, pick another component with `soil_name` (a name that is not there gives an error listing the ones that are), or use `source="isric"`.
 - **SSURGO: "fails APSIM's soil checks"**: the component's data are inconsistent in a way the server could not fix. Try another component with `soil_name`.
 - **SoilGrids fails for a point**: SoilGrids has no data for some points, such as over water, and the server refuses an answer that is not for the point you asked for. Move the point into a nearby paddock.
 
@@ -148,6 +148,6 @@ matplotlib installs with apsim-mcp, so this means the install is incomplete or o
 
 `apsim-mcp --http` serves MCP at `http://127.0.0.1:8000/mcp` for apps that connect to a URL instead of starting the server themselves. Change the port with `--port` and the path with `--path`.
 
-- **The app can't connect.** The server listens on this computer only. An app on another machine, or a web service such as ChatGPT, can't reach `127.0.0.1`. Use a tunnel or reverse proxy that adds authentication, and start the server with `--allowed-host your-tunnel.example.com`; requests for other host names are refused. Don't run `--host 0.0.0.0` on a network you don't trust: the server has no login, and anyone who reaches it can run models and write files in your work folder.
+- **The app can't connect.** The server listens on this computer only. An app on another machine, or a web service such as ChatGPT, can't reach `127.0.0.1`. Use a tunnel or reverse proxy that adds authentication, and start the server with `--allowed-host your-tunnel.example.com`; requests for other host names are refused. Don't run `--host 0.0.0.0` on a network you don't trust: the server has no login, and anyone who reaches it can run models, and can open and overwrite model files anywhere your account can unless you set `APSIM_MCP_UPLOAD_DIR`.
 - **Settings.** With `--http` there is no client `env` block. Set variables such as `SILO_EMAIL` in the terminal before you start the server, or in a `.env` file in the folder you start it from.
 - **Sessions survive reconnects.** Sessions are named by the `session_id` each tool returns, not by the connection, so a dropped connection doesn't lose your model while the server keeps running.

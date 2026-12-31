@@ -196,6 +196,68 @@ def test_replicate_rows_are_averaged_with_a_note():
     assert res.ok and any("averaged" in n for n in res.notes)
 
 
+def _crops(*days):
+    """One crop per date, at every rate. Each crop yields 1000 kg/ha more than the last."""
+    fr = {"N": [], "Yield": [], "Clock.Today": []}
+    for i, d in enumerate(days):
+        for r in RATES:
+            fr["N"].append(r)
+            fr["Yield"].append(lp_truth(r) + 1000.0 * i)
+            fr["Clock.Today"].append(f"{d} 00:00:00")
+    return fr
+
+
+def test_crops_either_side_of_new_year_are_separate_seasons():
+    # 13 January and 9 December 1978 are two crops, not one 1978 season.
+    res = nresponse.analyse_frame(_crops("1976-12-28", "1978-01-13", "1978-12-09"))
+    g = res.groups[0]
+    assert g["seasons"] == [1976, 1977, 1978]
+    assert g["rate_table"][-1]["yield_p50"] == 6000
+    assert any("1 January (9 December to 13 January)" in n for n in res.notes)
+    assert not any("averaged" in n for n in res.notes)
+    # and the same when the report has [Clock].Today.Year as well
+    fr = _crops("1976-12-28", "1978-01-13", "1978-12-09")
+    fr["year"] = [int(d[:4]) for d in fr["Clock.Today"]]
+    assert nresponse.analyse_frame(fr).groups[0]["seasons"] == [1976, 1977, 1978]
+
+
+@pytest.mark.parametrize("days", [
+    ("1990-02-01", "1991-06-30", "1992-11-30"),   # none in December or January
+    ("1990-04-10", "1990-11-20", "1991-04-12"),   # two crops a year, longest gap in winter
+    ("1990-12-01", "1991-12-20", "1992-12-31"),   # all before New Year
+    ("1990-01-05", "1991-05-20", "1992-09-01", "1993-12-20"),  # all through the year
+])
+def test_other_harvest_dates_keep_calendar_years(days):
+    res = nresponse.analyse_frame(_crops(*days))
+    assert res.groups[0]["seasons"] == sorted({int(d[:4]) for d in days})
+    assert not any("1 January" in n for n in res.notes)
+
+
+def test_season_comes_from_today_not_a_start_date_factor():
+    fr = _seasons_frame(lp_truth)
+    fr = {"StartDate": ["1950-05-01"] * len(fr["N"]), **fr}
+    res = nresponse.analyse_frame(fr)
+    assert res.season_column == "Clock.Today" and res.groups[0]["n_seasons"] == 10
+
+
+def test_level_between_the_top_two_rates_is_not_called_rising():
+    fr = _seasons_frame(lambda x: lp_truth(x, join=140.0), years=[2000, 2001])
+    g = nresponse.analyse_frame(fr).groups[0]
+    assert "still rising" not in g["text"] and "between the top two rates" in g["text"]
+    assert {e["response"] for e in g["per_season"]} == {"fit levels off between the top two rates"}
+    g = nresponse.analyse_frame(_seasons_frame(lambda x: 1000 + 15 * x)).groups[0]
+    assert "still rising" in g["text"]
+    assert {e["response"] for e in g["per_season"]} == {"still rising at top rate"}
+
+
+def test_grain_weight_column_gets_a_unit_warning():
+    fr = _seasons_frame(lp_truth)
+    fr["Sorghum.Grain.Wt"] = [y / 10.0 for y in fr.pop("Yield")]
+    res = nresponse.analyse_frame(fr, yield_column="Sorghum.Grain.Wt")
+    assert res.ok and any("g/m2" in n for n in res.notes)
+
+
+
 # --- edge cases -------------------------------------------------------------
 def test_single_rate_fails_closed():
     fr = {"N": ["80"] * 5, "Yield": [3000, 3100, 2900, 3050, 2950],

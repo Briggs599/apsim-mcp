@@ -57,7 +57,7 @@ Tips:
 - With no years, SILO gives the last 30 complete years. Either way, the clock is set to the dates in the file.
 - `find_weather_stations(lat=-27.18, lon=151.26)` lists the nearest stations with their distance.
 - Results that use SILO carry its CC BY 4.0 attribution. Keep it when you publish them.
-- Outside Australia, use NASA POWER: `set_weather(session_id, lat=..., lon=..., start=1990, end=2020)`. Its solar radiation starts in 1984, so give years from 1981 on. The Wheat example's clock starts in 1900, so a NASA POWER call without years is refused.
+- Outside Australia, use NASA POWER: `set_weather(session_id, lat=..., lon=..., start=1990, end=2020)`. Its solar radiation starts in 1984, so give years from 1984 on. The Wheat example's clock starts in 1900, so a NASA POWER call without years is refused.
 
 ## 3. A local soil from APSoil
 
@@ -190,7 +190,7 @@ Tips:
 - Call `list_variables` before `add_output`. A name or event that doesn't exist makes the next run fail.
 - `events=["[Clock].EndOfDay"]` makes the report record every day. It replaces the report's events, so the whole report becomes daily, including columns like Yield. Read your harvest results first; they stay readable as the previous run.
 - `SWmm` is a per-layer array and becomes one column per layer.
-- `resample` gives means (`daily`, `monthly`, `seasonal` for calendar quarters, `yearly`). For monthly drainage totals, use the CSV or ask the assistant to sum the rows.
+- `resample` (`daily`, `monthly`, `seasonal` for calendar quarters, `yearly`) gives means unless you pass `agg`. For monthly drainage totals, add `agg={"drainage": "sum"}`.
 - Daily output is large (over 4,000 rows for the 11-year Maize run). Export it rather than paging rows into the chat.
 - `export_output` won't replace an existing file unless you pass `overwrite=True`. The path must end in `.csv`.
 - The report name defaults to `Report`. Other models use other names (the Sorghum example has `HarvestReport`), so pass `report_name` when needed.

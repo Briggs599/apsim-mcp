@@ -147,8 +147,9 @@ def fetch_met(dest_dir: str, *, lat: float, lon: float, start_year: Optional[int
                                           last_year=last, service="Daymet")
     try:
         text = _http_get(data_url(lat, lon, date(s, 1, 1), date(e, 12, 31)))
-    except WeatherDownloadError:
-        if end_year is not None or e != last or s >= e:
+    except WeatherDownloadError as err:
+        refused = "answered HTTP 400" in str(err)  # not a timeout or a server fault
+        if end_year is not None or e != last or s >= e or not refused:
             raise
         # Last year may not be published yet: step back one year once.
         s = s - 1 if start_year is None and s > FIRST_YEAR else s

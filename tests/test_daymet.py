@@ -111,6 +111,13 @@ def test_fetch_met_steps_back_when_last_year_unpublished(tmp_path, monkeypatch):
     assert any("not published 2025" in x for x in dl.notes)
 
 
+def test_fetch_met_does_not_step_back_after_a_timeout(tmp_path, monkeypatch):
+    n = FakeNet([WeatherDownloadError("Daymet did not answer within 45 s."), CSV])
+    monkeypatch.setattr(daymet, "_http_get", n)
+    with pytest.raises(WeatherDownloadError, match="did not answer"):
+        daymet.fetch_met(str(tmp_path), lat=41.93, lon=-93.62, today=TODAY)
+
+
 def test_fetch_met_no_step_back_for_asked_end(tmp_path, monkeypatch):
     n = FakeNet([WeatherDownloadError("Daymet answered HTTP 400: bad")])
     monkeypatch.setattr(daymet, "_http_get", n)

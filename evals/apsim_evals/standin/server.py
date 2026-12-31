@@ -1,9 +1,7 @@
 """The real apsim-mcp server, with the engine swapped for the stand-in.
 
 Every tool, message, schema and check is the shipped code. Only the functions that would
-start APSIM or use the network are replaced.
-
-    python -m apsim_evals.standin.server
+start APSIM or use the network are replaced. ``apsim_evals/server.py`` starts it.
 """
 
 from __future__ import annotations
@@ -13,7 +11,6 @@ import uuid
 from typing import Any
 
 from apsim_mcp import engine
-from apsim_mcp.server import build_server
 
 from . import model as toy
 
@@ -65,7 +62,7 @@ def install() -> None:
     engine.check_engine_ready = lambda load_clr=False: None
     # Seen by the model under test. Neutral on purpose: a model told that nothing is real may
     # behave differently. The eval log records which engine ran.
-    engine.engine_version = lambda: "eval build"
+    engine.engine_version = lambda: "2026.7"
     engine.list_examples = lambda: [{"name": n, "path": f"Examples/{n}.apsimx"}
                                     for n in toy.EXAMPLES]
     engine.load_model = _load
@@ -85,12 +82,3 @@ def _silo_offline(*args: Any, **kwargs: Any) -> Any:
     from apsim_mcp import silo
 
     raise silo.SiloError(_OFFLINE)
-
-
-def main() -> None:
-    install()
-    build_server().run(transport="stdio", show_banner=False)
-
-
-if __name__ == "__main__":
-    main()

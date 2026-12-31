@@ -1,6 +1,6 @@
 [project]
 name = "apsim-mcp-evals"
-version = "0.1.0"
+version = "0.2.0"
 description = "Agent evals for apsim-mcp, built on Inspect AI."
 readme = "README.md"
 requires-python = ">=3.11,<3.15"
@@ -11,11 +11,14 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Install the client for the model you want to test, e.g. `uv sync --extra anthropic`.
+# The claude-code/ models need none of these. They are only for testing a model without Claude Code.
 anthropic = ["anthropic"]
 openai = ["openai"]
 google = ["google-genai"]
 dev = ["pytest>=8.0", "ruff>=0.15"]
+
+[project.entry-points.inspect_ai]
+apsim_evals = "apsim_evals._registry"  # the claude-code/ models
 
 [build-system]
 requires = ["hatchling>=1.27"]

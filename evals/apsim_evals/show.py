@@ -13,6 +13,8 @@ from typing import Any
 
 from inspect_ai.log import list_eval_logs, read_eval_log
 
+from . import CANARY
+
 
 def _close(a: Any, b: Any) -> bool:
     if isinstance(a, dict) and isinstance(b, dict):
@@ -48,26 +50,29 @@ def main(argv: list[str] | None = None) -> int:
         print(f"\n{log.eval.task}  model={log.eval.model}  engine={log.eval.task_args.get('engine', 'standin')}"
               f"  status={log.status}")
         tally: dict[str, list[bool]] = {}
+        errors = 0
         for s in log.samples or []:
-            total += 1
-            tally.setdefault(str(s.id), []).append(False)
             if s.limit:
                 print(f"  CUT OFF  {s.id}: {s.limit.type} limit")
             score = next(iter((s.scores or {}).values()), None)
             if score is None:
+                errors += 1  # a crash says nothing about the model, so it isn't counted as a miss
                 print(f"  ERROR {s.id}: {s.error.message if s.error else 'no score'}")
                 continue
-            ok = score.value["passed"] == 1
+            total += 1
+            value = score.value["passed"] if isinstance(score.value, dict) else score.value
+            ok = value == 1
             passed += ok
-            tally[str(s.id)][-1] = ok
-            answers[str(s.id)] = score.metadata["expected"]
-            print(f"  {'pass' if ok else 'FAIL'}  {s.id}  {json.dumps(score.metadata['expected'])}")
+            tally.setdefault(str(s.id), []).append(ok)
+            answers[str(s.id)] = score.metadata.get("expected")
+            print(f"  {'pass' if ok else 'FAIL'}  {s.id}  {json.dumps(score.metadata.get('expected'))}")
             if not ok:
                 print("        " + (score.explanation or "").replace("\n", "\n        "))
         share = passed / total if total else 0.0
-        calls = [next(iter(s.scores.values())).value["tool_calls"] for s in log.samples or []
-                 if s.scores]
-        print(f"  {passed}/{total} passed" + (f", {sum(calls) / len(calls):.1f} tool calls per "
+        values = [next(iter(s.scores.values())).value for s in log.samples or [] if s.scores]
+        calls = [v["tool_calls"] for v in values if isinstance(v, dict)]
+        missing = f", {errors} incomplete" if errors else ""
+        print(f"  {passed}/{total} passed{missing}" + (f", {sum(calls) / len(calls):.1f} tool calls per "
                                               "attempt" if calls else ""))
         weak = {k: v for k, v in tally.items() if 2 * sum(v) <= len(v)}
         if any(len(v) > 1 for v in tally.values()):
@@ -75,13 +80,15 @@ def main(argv: list[str] | None = None) -> int:
             print("  weak: " + (", ".join(f"{k} {sum(v)}/{len(v)}" for k, v in weak.items())
                                 or "none"))
         bad |= args.no_weak and bool(weak)
-        bad |= log.status != "success" or total == 0
+        bad |= log.status != "success" or total == 0 or errors > 0
         bad |= args.require is not None and abs(share - args.require) > 1e-9
         bad |= args.at_least is not None and share < args.at_least
     if args.answers and args.write_answers:
-        Path(args.answers).write_text(json.dumps(answers, indent=1, sort_keys=True) + "\n", "utf-8")
+        Path(args.answers).write_text(json.dumps({"_canary": CANARY, **dict(sorted(answers.items()))},
+                                                 indent=1) + "\n", "utf-8")
     elif args.answers:
         known = json.loads(Path(args.answers).read_text("utf-8"))
+        known.pop("_canary", None)
         for k in sorted(known.keys() | answers.keys()):
             if not _close(known.get(k), answers.get(k)):
                 bad = True

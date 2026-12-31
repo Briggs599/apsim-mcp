@@ -88,3 +88,18 @@ def test_without_permutation_one_factor_changes_at_a_time():
         {"name": "N", "spec": "[Fertilise at sowing].Script.Amount = 0, 50, 100"},
         {"name": "D", "spec": f"[{toy.VARIABLE_RULE}].Script.Population = 60, 90"}], False)
     assert exp.results.groupby(["N", "D"], dropna=False).ngroups == 5
+
+
+def test_soil_values_the_model_works_out_can_be_reported():
+    m = toy.Model("Wheat")
+    m._props("Clock").update(Start="1990-01-01", End="1990-12-31")
+    m.add_report_variable(["sum([Physical].DULmm) - sum([Physical].LL15mm) as Room"])
+    m.run()
+    assert m.results["Room"][0] == pytest.approx(361.05, abs=0.01)
+
+
+def test_no_crop_stands_after_the_harvest():
+    m = toy.Model("Canola")
+    m.run()
+    unsown = m.results[m.results["Clock.Today"].str.startswith("1994")]
+    assert len(unsown) == 365 and unsown["Canola.AboveGround.Wt"].max() == 0

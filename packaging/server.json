@@ -34,6 +34,10 @@
           "name": "APSIM_MCP_UPLOAD_DIR",
           "description": "Only read and save your own .apsimx files inside this folder. Unset means no restriction.",
           "format": "filepath"
+        },
+        {
+          "name": "SILO_EMAIL",
+          "description": "Your email address, needed only for SILO weather. Sent only to SILO."
         }
       ]
     }

@@ -1,0 +1,32 @@
+# Write an eval by hand
+
+You don't need to code. An eval is one text file: what a user asks, and what is true of a good reply.
+Only people write in this folder. Claude's drafts live in the code.
+
+1. **Copy** `_template.toml` and give the copy its own name, such as `late_frost.toml`.
+2. **Fill it in** with any text editor. The notes in the file say what goes where.
+3. **Check** it, from the `evals` folder. This prints what the model will be asked, or what to fix:
+
+   ```
+   uv run python -m apsim_evals.handwritten
+   uv run python -m apsim_evals.review sync
+   ```
+
+4. **Run** it, with the name from its `id` line:
+
+   ```
+   uv run inspect eval apsim_evals/tasks.py@agent --model claude-code/claude-haiku-5-5 --sample-id late_frost
+   ```
+
+What makes a good one:
+
+- You have seen a model, or a person, get it wrong.
+- The question doesn't hint at the mistake.
+- Each statement tests one thing, and matters to the user. Style doesn't.
+- Two experts would give the same yes or no to every statement.
+
+**Numbers.** A number typed in under `[expect]` is only right on the engine you got it from (`standin`, the
+default, or `apsim`). To have an eval that works on both, leave `[expect]` out and write statements.
+
+**Sample replies.** One good and one bad reply test the judge. They're worth writing, but you can leave
+them out.

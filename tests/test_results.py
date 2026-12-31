@@ -232,6 +232,35 @@ def test_group_keys_adds_simulation_when_it_varies_inside_a_treatment():
 
 
 # --- N1: provenance is the snapshot of what ran -----------------------------------
+def test_yearly_sum_keeps_zones_apart(reg, monkeypatch):
+    days = pd.date_range("2001-01-01", "2001-12-31").strftime("%Y-%m-%d 00:00:00")
+    df = pd.concat([pd.DataFrame({"SimulationName": "Sim", "Zone": z, "Clock.Today": days,
+                                  "Drainage": mm}) for z, mm in (("Crop", 0.5), ("Tree", 0.1))])
+    sid = _open_and_run(monkeypatch, df)
+    page = primitives.read_output(sid, mode="timeseries", resample="yearly",
+                                  agg={"Drainage": "sum"})
+    assert page.ok, page.error
+    assert [(r["Zone"], round(r["Drainage"], 6)) for r in page.rows] == [("Crop", 182.5),
+                                                                       ("Tree", 36.5)]
+
+
+def test_group_keys_skips_zone_that_only_follows_the_simulation():
+    df = pd.DataFrame({"SimulationName": ["A", "B"], "Zone": ["FieldA", "FieldB"]})
+    assert frames.group_keys(df) == ["SimulationName"]
+
+
+def test_timeseries_uses_today_not_a_start_date_factor(reg, monkeypatch):
+    df = pd.DataFrame({"Start": ["1950-01-01", "1970-01-01"], "Yield": [1.0, 2.0],
+                       "Clock.Today": ["1950-11-17 00:00:00", "1970-11-20 00:00:00"]})
+    sid = _open_and_run(monkeypatch, df, factors=[
+        {"name": "Start", "path": "[Clock].Start", "values": ["1950-01-01", "1970-01-01"]}])
+    page = primitives.read_output(sid, mode="timeseries", resample="yearly", select=["Yield"])
+    assert page.ok, page.error
+    assert [(r["Clock.Today"], r["Yield"]) for r in page.rows] == [("1950-01-01", 1.0),
+                                                                 ("1970-01-01", 2.0)]
+
+
+
 def test_provenance_ignores_edits_after_the_run(reg, monkeypatch):
     sid = _open_and_run(monkeypatch)
     assert primitives.edit(sid, "[Fert]", {"Amount": "120"}).ok

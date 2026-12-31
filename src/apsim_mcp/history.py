@@ -26,6 +26,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Optional
 
 from . import engine
+from .frames import group_keys
 
 DEFAULT_MAX_RUNS = 20
 _COMPARE_ROW_CAP = 100      # most groups returned by compare_runs
@@ -286,7 +287,7 @@ def load_table(sess: Any, rec: RunRecord, table: str) -> Any:
     The engine is only read when the latest run has no snapshot: a later run that failed can
     have overwritten its results file. Raises with a clear message if not available."""
     names = [t["name"] for t in rec.tables]
-    entry = next((t for t in rec.tables if t["name"] == table), None)
+    entry = next((t for t in rec.tables if t["name"].lower() == table.lower()), None)
     if is_latest(sess, rec) and not (entry and entry.get("file")
                                      and os.path.isfile(entry["file"])):
         return engine.results_frame(sess.results_model or sess.model, table)
@@ -387,29 +388,73 @@ def _key_val(v: Any) -> Any:
     return str(v)
 
 
-def _date_col(cols: list[str]) -> Optional[str]:
-    return next((c for c in cols if c.lower().endswith("today") or "date" in c.lower()), None)
-
-
-def _year_col(df: Any) -> Optional[str]:
-    """Name of a year key for ``df``, adding a derived 'year' column from a date if needed."""
+def _dates(df: Any) -> Any:
+    """``df``'s dates, or None: from ``Clock.Today`` if it is there, else from a column with
+    'date' in its name. Skips numbers (RainToDate) and days with no year, such as a sowing
+    date factor's '1-may', which pandas reads as year 1."""
     import pandas as pd
 
+    cols = [str(c) for c in df.columns]
+    for c in ([c for c in cols if c.lower().endswith("today")]
+              + [c for c in cols if "date" in c.lower()]):
+        if pd.api.types.is_numeric_dtype(df[c]):
+            continue
+        dates = pd.to_datetime(df[c], errors="coerce")
+        if dates.dt.year.between(1800, 2300).any():
+            return dates
+    return None
+
+
+def _own_year_col(df: Any) -> Optional[str]:
     cols = [str(c) for c in df.columns]
     exact = next((c for c in cols if c.lower() == "year"), None)
     if exact:
         return exact
-    ends = next((c for c in cols if c.lower().endswith("year")
+    return next((c for c in cols if c.lower().endswith("year")
                  and not c.lower().endswith("dayofyear")), None)
-    if ends:
-        return ends
-    dc = _date_col(cols)
-    if dc is not None:
-        years = pd.to_datetime(df[dc], errors="coerce").dt.year
-        if years.notna().any():
-            df["year"] = years
-            return "year"
-    return None
+
+
+def _year_col(df: Any) -> Optional[str]:
+    """Name of a year key for ``df``, adding a derived 'year' column from a date if needed."""
+    own = _own_year_col(df)
+    if own:
+        return own
+    dates = _dates(df)
+    if dates is None:
+        return None
+    df["year"] = dates.dt.year
+    return "year"
+
+
+def _year_is_from_date(df: Any) -> bool:
+    """True if the table's year is the calendar year of its dates: it has no year column of its
+    own, or that column says the same (``[Clock].Today.Year``)."""
+    own, dates = _own_year_col(df), _dates(df)
+    return dates is not None and (own is None or bool((_num_col(df[own]) == dates.dt.year).all()))
+
+
+def _num_col(s: Any) -> Any:
+    import pandas as pd
+
+    return pd.to_numeric(s, errors="coerce")
+
+
+def _new_year_note(da: Any, db: Any, keys: list[str], variable: str) -> Optional[str]:
+    """A warning when the same calendar year holds dates over 180 days apart in the two runs."""
+    import pandas as pd
+
+    days = []
+    for df in (da, db):
+        day = _dates(df).dt.dayofyear.where(df[variable].notna())
+        days.append(day.groupby([df[k] for k in keys], dropna=False).mean())
+    both = pd.concat(days, axis=1, join="inner").dropna()
+    n_far = int(((both.iloc[:, 0] - both.iloc[:, 1]).abs() > 180).sum())
+    if not n_far:
+        return None
+    return (f"rows are matched on calendar year, and in {n_far} of {len(both)} rows the two "
+            "runs' dates are more than 180 days apart. Harvest has probably moved across "
+            "1 January, so those rows compare different seasons: do not use their differences, "
+            "or the mean difference, as the effect of the change.")
 
 
 def _factor_names(rec: RunRecord) -> list[str]:
@@ -481,6 +526,7 @@ def compare(sess: Any, rec_a: RunRecord, rec_b: RunRecord, variable: str, table:
                 f"runs: {_cols_hint(da, db)}"))
 
     notes: list[str] = []
+    year_from_date = _year_is_from_date(da) and _year_is_from_date(db)
     if by is None:
         keys: list[str] = []
         ya, yb = _year_col(da), _year_col(db)
@@ -496,6 +542,13 @@ def compare(sess: Any, rec_a: RunRecord, rec_b: RunRecord, variable: str, table:
         if one_side:
             notes.append(f"factor column(s) {one_side} exist in only one run; their treatments "
                          f"were pooled with agg='{agg}'. Pass by=[...] to choose the grouping.")
+        split_a, split_b = group_keys(da, fa), group_keys(db, fb)
+        for c in ("Zone", "SimulationName"):
+            if c in split_a and c in split_b and set(da[c]) == set(db[c]):
+                keys.insert(len(common), c)
+            elif c in split_a or c in split_b:
+                notes.append(f"the table holds several {c} values, which differ between the "
+                             f"runs; they were pooled with agg='{agg}'.")
     else:
         keys = list(dict.fromkeys(by))
         for k in keys:
@@ -534,9 +587,15 @@ def compare(sess: Any, rec_a: RunRecord, rec_b: RunRecord, variable: str, table:
         size_a, size_b = da.groupby(keys, dropna=False).size(), db.groupby(keys, dropna=False).size()
         if int(size_a.max()) > 1 or int(size_b.max()) > 1:
             notes.append(f"some groups hold more than one row; each was reduced with agg='{agg}'.")
+        if year_from_date and any(k.lower().endswith("year") for k in keys):
+            note = _new_year_note(da, db, keys, variable)
+            if note:
+                notes.append(note)
         merged = pd.concat([ga, gb], axis=1, join="outer").reset_index()
     else:
-        merged = pd.DataFrame({"a": [da[variable].agg(agg)], "b": [db[variable].agg(agg)]})
+        # one group of every row: pandas has 'first' and 'last' for groups only
+        merged = pd.DataFrame({k: df.groupby([0] * len(df))[variable].agg(how).tolist()
+                               for k, df in (("a", da), ("b", db))})
         notes.append(f"no year or factor columns to align on; compared whole-run {agg} values.")
 
     only_a = merged[merged["b"].isna() & merged["a"].notna()]

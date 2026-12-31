@@ -53,8 +53,8 @@ and re-apply the edits listed in the last provenance block.
   1900 and gives 77 harvests before you change anything.
 - With `mode="met_file"`, the clock is not changed. Read the clock with `inspect` and, if needed,
   `edit` it (`Start`, `End` as `"YYYY-MM-DD"`) so it sits inside the file's dates.
-- NASA POWER daily data starts in 1981 and its solar radiation in 1984. Use 1984 or later unless
-  the user supplies a `.met` file. The latest months may be missing, so end at the last full year.
+- NASA POWER weather starts in 1984, when its solar radiation does; earlier years are refused. The
+  latest months may be missing, so end at the last full year.
 - A crop sown in one calendar year and harvested in the next (summer crops in the southern
   hemisphere, winter wheat in the north) loses its last season at a 31 Dec end date.
 
@@ -173,8 +173,8 @@ User: "Show me daily drainage and soil water for the Maize example in 2000."
 5. `run_model(sid)`. `SWmm` comes back as one column per layer, numbered `(1)`, `(2)`, ...
    Check the exact column names in the manifest.
 6. Monthly drainage totals: `read_output(sid, mode="aggregate", group_by=["year", "month"],
-   agg={"drainage": "sum"})`, and report only the 2000 rows. Avoid `mode="timeseries"` for fluxes: it averages, so a monthly
-   value is mm/day, not the monthly total.
+   agg={"drainage": "sum"})`, and report only the 2000 rows. `mode="timeseries"` averages unless
+   you pass `agg`, so without it a monthly value is mm/day, not the monthly total.
 
 ### 3. Explaining a user's model
 
