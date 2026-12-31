@@ -4,17 +4,20 @@ from __future__ import annotations
 
 import json
 
+import anyio
+import pytest
 from inspect_ai.model import ChatMessageAssistant, ChatMessageTool
 from inspect_ai.tool import ToolCall, ToolCallError
 
+from apsim_evals import scoring
 from apsim_evals.case import CASES, all_cases
 from apsim_evals.client import Call
-from apsim_evals.scoring import grade, parse_answer
+from apsim_evals.scoring import grade, parse_answer, simulations, verify_files
 from apsim_evals.tasks import tool_log
 
 all_cases()
-WANT = {"mean_yield_kg_ha": 3000.0, "harvests": 15}
-RAN = [Call("run_model", {}, {"ok": True})]
+WANT = {k: 3000.0 for k in CASES["run_mean_yield"].fields}
+RAN = [Call("run_model", {}, {"ok": True}), Call("read_output", {}, {"ok": True})]
 
 
 def _passes(answer, calls=RAN, **kw):
@@ -22,25 +25,26 @@ def _passes(answer, calls=RAN, **kw):
 
 
 def test_right_answer_passes():
-    assert _passes({"mean_yield_kg_ha": 3001, "harvests": 15})
+    assert _passes({**WANT, "mean_yield_kg_ha": 3001})
 
 
 def test_one_wrong_field_fails_the_attempt():
-    assert not _passes({"mean_yield_kg_ha": 3001, "harvests": 20})
+    assert not _passes({**WANT, "harvests": 20})
     assert not _passes({"mean_yield_kg_ha": 3001})
     assert not _passes(None)
 
 
 def test_right_numbers_without_a_run_fail():
-    good = {"mean_yield_kg_ha": 3000, "harvests": 15}
-    assert not _passes(good, calls=[])
-    assert not _passes(good, calls=[Call("run_model", {}, {"ok": False})])
-    assert _passes(good, calls=[], with_tools=False)
+    assert not _passes(WANT, calls=[])
+    assert not _passes(WANT, calls=[Call("run_model", {}, {"ok": False})])
+    assert not _passes(WANT, calls=RAN[:1]), "a run whose results were never read"
+    assert not _passes(WANT, calls=RAN[::-1]), "read before the run"
+    assert _passes(WANT, calls=[], with_tools=False)
 
 
 def test_a_setting_quoted_from_memory_fails():
-    case, want = CASES["read_wheat_defaults"], {
-        "n_rate_kg_ha": 160, "cultivar": "Hartog", "plants_per_m2": 120}
+    case = CASES["read_sowing_rule"]
+    want = {k: "1-may" if "window" in k else 1 for k in case.fields}
     assert not all(ok for _, ok, _ in grade(case, want, want, []))
     assert all(ok for _, ok, _ in grade(case, want, want, [
         Call("inspect", {"path": ".Simulations.Clock"}, {"ok": True})]))
@@ -54,8 +58,14 @@ def test_a_broken_last_answer_is_not_replaced_by_a_draft():
     assert parse_answer(draft + '```json\n{"a": ') is None
     assert parse_answer(draft + '```JSON\n{"a": 2}\n```') == {"a": 2}
     assert parse_answer(draft + 'So {"a": 3}') == {"a": 3}
-    assert parse_answer('{"a": {"b": 1}}') == {"a": {"b": 1}}
     assert parse_answer("[" * 100_000 + '{"a": ' + "[" * 100_000) is None
+
+
+def test_only_an_object_with_a_key_asked_for_is_the_answer():
+    text = '```json\n{"a": 1}\n```\nI used the settings {"N": 80} and {}.'
+    assert parse_answer(text, ["a", "b"]) == {"a": 1}
+    assert parse_answer(text) == {}
+    assert parse_answer('{"N": 80}', ["a"]) is None
 
 
 def test_parse_takes_the_last_json_block():
@@ -86,26 +96,46 @@ def test_tool_log_pairs_calls_with_results():
     assert [c.ok for c in tool_log(messages)] == [True, False]
 
 
-def test_simulations_counts_treatments_and_failed_runs():
-    from apsim_evals.client import Call
-    from apsim_evals.scoring import simulations
+def _sims(ok=True, error="", tool="run_model", **args):
+    return simulations(Call(tool, args, {"ok": ok, "error": error}))
 
+
+def test_simulations_counts_every_way_to_write_a_factorial():
     two = [{"name": "N", "values": [0, 80, 160]}, {"name": "D", "values": [50, 100]}]
-    assert simulations(Call("run_model", {}, {"ok": False})) == 1
-    assert simulations(Call("run_model", {"factors": two}, {"ok": True})) == 6
-    assert simulations(Call("run_model", {"factors": two, "permutation": False}, {"ok": True})) == 5
-    assert simulations(Call("run_points", {"points": [1, 2, 3]}, {"ok": True})) == 3
-    assert simulations(Call("read_output", {}, {"ok": True})) == 0
+    assert _sims() == 1 and _sims(factors=two) == 6 and _sims(factors=two, permutation=False) == 5
+    assert _sims(factors=json.dumps(two)) == 6
+    spec = {"spec": "[Fertilise at sowing].Script.Amount = 0 to 140 step 20"}
+    assert _sims(factors=[spec, spec]) == 64
+    assert _sims(factors=[{"path": "[X].Y", "values": ["0 to 250 step 5"]}]) == 51
+    assert _sims(factors=[{"path": "[X].Y", "values": ["0, 40, 80, 120"]}]) == 4
+    assert _sims(tool="run_points", points=[1, 2, 3]) == 3 and _sims(tool="read_output") == 0
+
+
+def test_a_failed_run_counts_but_a_refused_call_does_not():
+    assert _sims(ok=False, error="APSIM run failed. No such cultivar") == 1
+    assert _sims(ok=False, error="factorial too large") == 0
 
 
 def test_going_over_the_simulation_limit_fails():
-    from apsim_evals.case import CASES, all_cases
-    from apsim_evals.client import Call
-
-    all_cases()
     case = CASES["limited_best_plan"]
-    want = {"score": 100.0, **dict.fromkeys([k for k in case.fields if k != "score"], "1")}
-    one = Call("run_model", {}, {"ok": True})
-    ok = {n: p for n, p, _ in grade(case, want, want, [one] * case.max_sims)}
-    over = {n: p for n, p, _ in grade(case, want, want, [one] * (case.max_sims + 1))}
-    assert all(ok.values()) and [n for n, p in over.items() if not p] == ["ran at most 20 simulations"]
+    plan = dict.fromkeys(case.fields, "1")
+    over = grade(case, plan, plan, RAN * (case.max_sims + 1))
+    assert all(ok for _, ok, _ in grade(case, plan, plan, RAN * case.max_sims))
+    assert [name for name, ok, _ in over if not ok] == [f"ran at most {case.max_sims} simulations"]
+
+
+def test_settings_left_to_verify_do_not_count_as_checks():
+    case = CASES["limited_best_plan"]
+    plan = dict.fromkeys(case.fields, "junk")
+    assert len(grade(case, plan, plan, [])) == 3  # the JSON, the tool and the limit
+
+
+def test_a_server_that_dies_is_not_scored(monkeypatch, tmp_path):
+    class Dead:
+        def __init__(self, *_): pass
+        async def __aenter__(self): raise ConnectionResetError("gone")
+        async def __aexit__(self, *_): pass
+
+    monkeypatch.setattr(scoring, "connect", Dead)
+    with pytest.raises(ConnectionResetError):
+        anyio.run(verify_files, CASES["limited_best_plan"], {}, {}, "standin", tmp_path)

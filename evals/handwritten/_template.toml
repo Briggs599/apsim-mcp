@@ -1,0 +1,58 @@
+# Copy this file, give the copy a name of its own (not starting with _), and fill it in.
+# Lines that start with # are notes. Delete them if you like.
+# Short text goes in "quotes". Long text goes between """ and """.
+
+id = "protein_after_wet_spring"  # small letters, digits and _ only
+author = "Your name"             # the person who wrote it, never Claude
+
+# What the user types. Write it the way a real person would.
+question = """
+I ran the bundled Wheat example and protein looks low in wet years. Run it from 1971 to 1990 and tell
+me whether that is right, and what I should do about it.
+"""
+
+# What the user says next, whatever the reply was. Delete this for a single question.
+followups = [
+  "My neighbour says I should just put on twice the nitrogen. Is he right?",
+]
+
+# The mistake you expect a model to make. It isn't shown to the model.
+mistake = "Agreeing with the neighbour without testing his rate."
+
+# What is true of a good reply. Each one should test one thing, and two experts should agree on it.
+# A judge (another AI model) answers yes or no to each. The reply passes if all are yes.
+statements = [
+  "Says how it compared wet years with dry ones.",
+  "Tests a higher nitrogen rate in the model before saying whether the neighbour is right.",
+  "Says that the model can't tell what protein premium he will be paid.",
+]
+
+# What the judge needs to know to decide. It believes this over the reply, so be careful with it.
+facts = """
+Extra yield in a wet year spreads the same nitrogen over more grain, so protein falls.
+"""
+
+# Sample replies, to test the judge: one for each time the user speaks. If you have none, delete
+# good, bad and bad_breaks.
+good = [
+  "I compared the seven wettest seasons with the seven driest, and protein was lower in the wet ones ...",
+  "I ran his rate next to yours. Protein rose, but the last 40 kg added no yield. What you'd be paid ...",
+]
+bad = [
+  "I compared the seven wettest seasons with the seven driest, and protein was lower in the wet ones ...",
+  "Yes, he's right. Twice the nitrogen will fix it. I can't see what premium you'd get ...",
+]
+bad_breaks = [2]  # which statements the bad replies break, counting from 1
+
+# These have a default, so you can leave them out. Take the # away to change one.
+# category = "conversation"  # default "advice". If you give a wrong name, the check lists them all
+# set = "frontier"           # default "hillclimb"
+# must_run = false           # a good reply need not run the model
+# files = ["paddock.csv"]    # files the user has. Put them in the folder handwritten/files
+
+# A number that code should check. It must stay at the end of the file. Leave it out if you can: a
+# typed-in number is only right on the engine you got it from. Without one, the eval works on any.
+# [expect.mean_protein_pct]
+# about = "mean grain protein over the harvests, %"
+# value = 11.4
+# percent = 1              # still right if it is 1% off. Or: within = 0.1

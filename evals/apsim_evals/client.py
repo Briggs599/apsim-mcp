@@ -27,8 +27,7 @@ class Call:
 def server_command(engine: str) -> tuple[str, list[str]]:
     if engine not in ENGINES:
         raise ValueError(f"engine must be one of {ENGINES}, got {engine!r}")
-    module = "apsim_evals.standin.server" if engine == "standin" else "apsim_mcp.server"
-    return sys.executable, ["-m", module]
+    return sys.executable, ["-m", "apsim_evals.server", engine]
 
 
 def server_env(engine: str, workdir: Path) -> dict[str, str]:
