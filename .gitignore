@@ -29,3 +29,6 @@ runs/
 # Eval logs and the evals environment
 evals/logs/
 evals/.venv/
+
+# Files that handwritten evals use, weather files included
+!evals/handwritten/files/*

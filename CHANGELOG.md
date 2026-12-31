@@ -20,12 +20,12 @@ GitHub release notes.
 
 ### Added
 
-- Agent evals in `evals/`: 93 questions on Inspect AI, split into a regression set (45), a
-  hill-climb set (32) and a frontier set (16) that limits how many treatments the model may
-  simulate. Most use wheat; fifteen use sorghum, canola, soybean, mungbean, maize or
-  barley. They run on a
-  stand-in engine or on real APSIM, and CI checks that every reference answer passes and every known
-  mistake fails.
+- Agent evals in `evals/`: 92 on Inspect AI, split into a regression set (34), a hill-climb set (38) and
+  a frontier set (20). Code grades most of them, a stronger model grades advice, and nine are
+  conversations of several turns. They run through Claude Code on an ordinary Claude account, on a
+  stand-in engine or on real APSIM. A benchmark compares versions of Claude on score, cost and time,
+  and a review page lets people check the evals and the judge. CI checks that every reference answer
+  passes and every known mistake fails.
 - `apsim-mcp --http` serves MCP over streamable HTTP (default `http://127.0.0.1:8000/mcp`), for
   apps that connect to a URL, such as ChatGPT custom MCP servers and web front ends.
 - Set-up instructions for apps beyond Claude: Cursor, LM Studio, Gemini CLI, VS Code with
