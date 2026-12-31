@@ -107,7 +107,7 @@ def test_check_engine_ready_refuses_on_low_disk(monkeypatch):
     reason = engine.check_engine_ready()
     # returns the disk message BEFORE importing apsimNGpy (which is installed here, so a
     # non-short-circuit would have returned None / the bin message instead)
-    assert reason and "0.30 GB free" in reason and "HANG" in reason
+    assert reason and "0.30 GB free" in reason and "hangs" in reason
 
 
 # --- doctor: disk-first + import-safe --------------------------------------

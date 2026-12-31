@@ -7,10 +7,9 @@ name = "apsim-mcp"
 dynamic = ["version"]  # read from src/apsim_mcp/__init__.py (see [tool.hatch.version])
 description = "MCP server that lets an LLM drive the APSIM Next Gen crop and farming-systems simulator."
 readme = "README.md"
-# 3.11 is the floor for fastmcp 4 and pythonnet 3.2 (3.10 reached end of life in
-# Oct 2026). The engine extra (apsimNGpy 1.5.6 -> pythonnet 3.2.1) resolves on 3.11-3.14
-# for Windows, macOS and Linux. pythonnet also ships 3.15 wheels, but 3.15 is new and
-# untested here, so the cap stays below it for now.
+# 3.11 is the floor for fastmcp 4 and pythonnet 3.2 (3.10 reached end of life in Oct 2026).
+# apsimNGpy 1.5.6 needs pythonnet, which installs on 3.11 to 3.14 for Windows, macOS and Linux.
+# 3.15 is untested here, so the cap stays below it for now.
 requires-python = ">=3.11,<3.15"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
@@ -95,7 +94,7 @@ include = [
 testpaths = ["tests"]
 markers = [
     "engine: requires an installed APSIM Next Gen engine (apsimNGpy + .NET).",
-    "network: needs internet (NASA POWER weather, ISRIC SoilGrids soil). Deselect with -m 'not network'.",
+    "network: needs internet (weather and soil downloads). Deselect with -m 'not network'.",
 ]
 
 [tool.ruff]

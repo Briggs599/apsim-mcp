@@ -2,7 +2,7 @@
   "name": "apsim-mcp",
   "displayName": "APSIM Next Gen",
   "version": "0.1.0",
-  "description": "Drive the APSIM Next Gen crop simulator from Claude Code: open a model, edit any node, attach weather and soil, run it (including factorials), and read the results.",
+  "description": "Use the APSIM Next Gen crop simulator from Claude Code: open a model, change any part of it, set the weather and soil, run it (including factorials), and read the results.",
   "author": {
     "name": "Braden Riggs",
     "url": "https://github.com/Briggs599"

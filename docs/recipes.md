@@ -1,6 +1,6 @@
 # Recipes
 
-Worked examples. Each one has a prompt you can paste, the tool calls it usually leads to, and tips. The model chooses the calls itself, so yours may differ a little, and the wording works with any MCP app. The node paths and manager names below come from the example models that ship with APSIM 2026.7.
+Worked examples. Each one has a prompt you can paste, the tool calls it usually leads to, and tips. The AI chooses the calls itself, so yours may differ a little. The prompts work in any MCP app. The node paths and manager names below come from the example models that ship with APSIM 2026.7.
 
 1. [Find your way around a model](#1-find-your-way-around-a-model)
 2. [SILO weather for an Australian site](#2-silo-weather-for-an-australian-site)
@@ -9,7 +9,7 @@ Worked examples. Each one has a prompt you can paste, the tool calls it usually 
 5. [Nitrogen rate trial and the economic N rate](#5-nitrogen-rate-trial-and-the-economic-n-rate)
 6. [Change one thing and compare with the last run](#6-change-one-thing-and-compare-with-the-last-run)
 7. [Compare sowing windows in one factorial](#7-compare-sowing-windows-in-one-factorial)
-8. [Bad-year risk from many seasons](#8-bad-year-risk-from-many-seasons)
+8. [Yield in bad, median and good years](#8-yield-in-bad-median-and-good-years)
 9. [Daily soil water and drainage](#9-daily-soil-water-and-drainage)
 10. [Run one model at many towns](#10-run-one-model-at-many-towns)
 11. [Your own .apsimx: change the cultivar](#11-your-own-apsimx-change-the-cultivar)
@@ -17,9 +17,9 @@ Worked examples. Each one has a prompt you can paste, the tool calls it usually 
 
 ## General tips
 
-- **Be specific.** Name the crop, the site (with coordinates if you have them), the years and the units. "Dalby, QLD (-27.18, 151.26), 1990 to 2020" beats "somewhere on the Darling Downs".
+- **Be specific.** Name the crop, the site (with coordinates if you have them), the years and the units. "Dalby, QLD (-27.18, 151.26), 1990 to 2020" is easier to act on than "somewhere on the Darling Downs".
 - **Ask for the edit log.** Every run and read returns the list of edits applied. Ask the assistant to show it when you want to check what actually ran.
-- **Ask for numbers from the tools**, not from memory. If the assistant quotes a yield, it should come from a table it just read.
+- **Check where a number came from.** If the assistant quotes a yield, it should come from a table it just read.
 - **Use `inspect` before `edit`.** Manager and report names differ between models. The assistant should look them up, not guess.
 - **Give prices yourself.** `n_response` only works out margins from prices you give it.
 
@@ -57,7 +57,7 @@ Tips:
 - With no years, SILO gives the last 30 complete years. Either way, the clock is set to the dates in the file.
 - `find_weather_stations(lat=-27.18, lon=151.26)` lists the nearest stations with their distance.
 - Results that use SILO carry its CC BY 4.0 attribution. Keep it when you publish them.
-- Outside Australia, use NASA POWER: `set_weather(session_id, lat=..., lon=..., start=1990, end=2020)`. Its solar radiation starts in 1984, so give years from 1984 on. The Wheat example's clock starts in 1900, so a NASA POWER call without years is refused.
+- Outside Australia, the default is NASA POWER: `set_weather(session_id, lat=..., lon=..., start=1990, end=2020)`. Its solar radiation starts in 1984, so give years from 1984 on. The Wheat example's clock starts in 1900, so a NASA POWER call without years is refused. `source="daymet"` (North America) and `"era5"` (anywhere) use finer grids, and `"chirps"` (Africa and the tropics) has more detailed rainfall.
 
 ## 3. A local soil from APSoil
 
@@ -74,9 +74,9 @@ Tips:
 - `set_soil(source="apsoil", lat=..., lon=...)` takes the nearest soil within 30 km instead of a name.
 - It refuses a soil that has no crop values for a crop the model grows, and changes nothing. Pick another soil, or ask which crops each soil covers.
 - Starting water keeps the model's fraction full. Pass `fraction_full` (0 to 1) to change it, or see recipe 4.
-- In the US, `set_soil(session_id, source="ssurgo", lat=..., lon=...)` takes the county soil survey's main soil at the point, to 2 m. Crop lower limits are LL15, so check them if you have local data.
-- Outside APSoil's coverage, `set_soil(session_id, lat=..., lon=...)` builds a soil from ISRIC SoilGrids: six layers to 1 m, with generic crop values. It is a global grid, not a survey of your paddock, so treat it as a starting point.
-- Soil often matters more than anything else you change. Check it before you compare runs or sites.
+- In the US, `set_soil(session_id, source="ssurgo", lat=..., lon=...)` takes the county soil survey's main soil at the point, to 2 m. A crop's lower limit is how dry it can make the soil. SSURGO doesn't have one for each crop, so every crop gets LL15, the soil's general wilting point. Check these if you have local data.
+- Outside APSoil's coverage, `set_soil(session_id, lat=..., lon=...)` builds a soil from ISRIC SoilGrids: six layers to 1 m, with generic crop values. It comes from a global map, so treat it as a starting point.
+- The soil can change the results a lot, so check it before you compare runs or sites.
 
 ## 4. Starting soil water and N
 
@@ -109,7 +109,7 @@ plot_output(session_id, kind="box", y="Yield", group_by="N")
 
 Tips:
 - Manager parameters live under `.Script`, so the factor path is `[Manager name].Script.Parameter`. Each factor adds a column named after its `name`.
-- `n_response` fits linear-plateau and quadratic-plateau curves, per season and pooled. It gives the agronomic optimum (where yield levels off), and with prices, the economic optimum N rate (EONR), margin per rate, and P10, P50 and P90 yield and margin per rate across seasons. Pass on its caveats with the numbers.
+- `n_response` fits two kinds of curve, linear-plateau and quadratic-plateau, for each season and for all seasons together. Both rise with N and then level off. It gives the agronomic optimum, which is the rate where yield levels off. With prices it also gives the economic optimum N rate (EONR) and the margin at each rate. P10, P50 and P90 show the yield and margin in a poor, a median and a good season. Its reply includes caveats, so read them with the numbers.
 - `n_price` is per kg of N, not per kg of product. Urea is 46% N, so urea at $800/t is about $1.74/kg N.
 - `plot_output` shows the chart in the chat and returns a short text summary, so the assistant can quote numbers without reading them off the image. Add `to_file="D:\\out\\n_trial.png"` to also save it.
 - The `nitrogen_rate_trial` prompt runs this study step by step.
@@ -153,9 +153,9 @@ Tips:
 - Use the `spec` form when values are text, like dates.
 - The `sowing_date_comparison` prompt runs this study step by step.
 
-## 8. Bad-year risk from many seasons
+## 8. Yield in bad, median and good years
 
-> Run the Wheat example at Dalby with 1985 to 2020 weather. What yield do I get in a 1-in-10 bad year, a median year and a 1-in-10 good year?
+> Run the Wheat example at Dalby with SILO weather for 1985 to 2020. What yield do I get in a 1-in-10 bad year, a median year and a 1-in-10 good year?
 
 ```text
 open_model(source="Wheat")
@@ -211,7 +211,7 @@ Tips:
 - `variable` must be a column the base model already reports. Wheat and Maize report `Yield`. To map something else, use your own `.apsimx` with that column (`source_type="path"`).
 - Each site takes about 10 to 30 seconds. The limit is 60 sites per call, but a client may time out well before that. A site that fails returns `ok: false` with the reason, and the others still run.
 - Ask the assistant to draw the map from the returned table.
-- APSIM is a point model. This is one run per town, not a spatial surface. Compare towns with each other rather than reading the numbers as forecasts.
+- APSIM simulates one point at a time, so this is one run per town. Use it to compare the towns with each other. The numbers aren't forecasts.
 - The `yield_at_locations` prompt runs this study step by step.
 
 ## 11. Your own .apsimx: change the cultivar

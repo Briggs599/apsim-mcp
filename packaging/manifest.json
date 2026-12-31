@@ -4,8 +4,8 @@
   "name": "apsim-mcp",
   "display_name": "APSIM Next Gen",
   "version": "0.1.0",
-  "description": "Drive the APSIM Next Gen crop simulator: open, edit, run and read farming-systems models.",
-  "long_description": "Open a bundled APSIM example or your own .apsimx file, inspect and edit any node, attach weather (NASA POWER, ERA5, SILO, Daymet, CHIRPS or your .met file) and soil (APSoil, SSURGO or SoilGrids), set starting soil water and N, run single runs, factorials or many sites, then read, chart, compare and export the results, including an economic N rate. Needs APSIM Next Gen installed on this computer (free for non-commercial use from registration.apsim.info). The weather and soil fetches send the latitude and longitude you ask for to the source used: NASA POWER, Open-Meteo (ERA5), SILO, Daymet (NASA ORNL DAAC), NOAA (CHIRPS), APSoil, USDA (SSURGO) or SoilGrids. SILO also needs your email address, which is sent only to SILO.",
+  "description": "Open, change, run and read APSIM Next Gen crop and farming-systems models.",
+  "long_description": "Open an APSIM example or your own .apsimx file and change any part of it. Set the weather (NASA POWER, ERA5, SILO, Daymet, CHIRPS or your .met file), the soil (APSoil, SSURGO or SoilGrids), and the starting soil water and nitrogen. Run one simulation, a factorial or many sites, then read, chart, compare and export the results. It can also work out an economic nitrogen rate from your prices. Needs APSIM Next Gen installed on this computer (free for non-commercial use from registration.apsim.info). The weather and soil fetches send the latitude and longitude you ask for to the source used: NASA POWER, Open-Meteo (ERA5), SILO, Daymet (NASA ORNL DAAC), NOAA (CHIRPS), APSoil, USDA (SSURGO) or SoilGrids. SILO also needs your email address, which is sent only to SILO.",
   "author": {
     "name": "Braden Riggs",
     "url": "https://github.com/Briggs599"
@@ -166,7 +166,7 @@
     "upload_dir": {
       "type": "directory",
       "title": "Your models folder",
-      "description": "If set, your own .apsimx files can only be opened from and saved to this folder. Leave empty for no restriction.",
+      "description": "If set, your .apsimx and .met files are read only from this folder, and files are saved only inside it. Leave empty for no limit.",
       "required": false,
       "default": ""
     },

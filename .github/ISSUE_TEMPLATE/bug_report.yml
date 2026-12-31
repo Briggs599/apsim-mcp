@@ -41,16 +41,14 @@ body:
     id: apsimngpy-version
     attributes:
       label: apsimNGpy version
-      description: "`uv pip show apsimNGpy` or `pip show apsimNGpy`"
+      description: "From `uv pip show apsimNGpy` or `pip show apsimNGpy`. Leave it blank if you start the server with `uvx`."
       placeholder: "1.5.6"
-    validations:
-      required: true
 
   - type: input
     id: apsim-mcp-version
     attributes:
       label: apsim-mcp version or commit
-      placeholder: "0.0.1, or a commit hash"
+      placeholder: "0.1.0, or a commit hash"
 
   - type: input
     id: os
@@ -72,7 +70,7 @@ body:
     id: doctor
     attributes:
       label: Doctor output
-      description: Output of `apsim-mcp-doctor`.
+      description: Output of the setup check, `apsim-mcp-doctor`. The README's quick start has the full command.
       render: text
     validations:
       required: true

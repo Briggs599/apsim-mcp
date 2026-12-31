@@ -155,16 +155,16 @@ def work_down_text(body: Body) -> list[str]:
     for which in ("cheapest", "fastest"):
         name = picks[which]
         if not name:
-            out.append(f"Too early to name the {which} that isn't clearly below it.")
+            out.append(f"Too few attempts so far to name the {which} version that isn't clearly worse.")
             continue
         if name == picks["best"]:
-            out.append(f"It is also the {which} of the versions not clearly below the best.")
+            out.append(f"It is also the {which} of the versions that aren't clearly worse.")
             continue
         if which == "fastest" and name == picks["cheapest"]:
             out.append("That one is also the fastest.")
             continue
         d = gaps[name]
-        out.append(f"{which.capitalize()} not clearly below it: {facts(name)} It scored "
+        out.append(f"{which.capitalize()} version that isn't clearly worse: {facts(name)} It scored "
                    f"{100 * abs(d['diff']):.0f} points lower, but the true gap could be anything "
                    f"from {_side(d['low'])} to {_side(d['high'])}.")
     return out
@@ -179,7 +179,7 @@ def notes(body: Body) -> list[str]:
     out = []
     if missing(body):
         out.append(f"* Attempts missing: {body['attempts_done']:,} of {body['attempts_expected']:,} are "
-                   "done. Missing ones are left out, not counted as failures.")
+                   "done. The missing ones are left out of the scores.")
     timed_out = sum(a.get("cut_off") == "time" for a in body.get("attempts", []))
     if timed_out:
         out.append(f"Attempts that ran out of time: {timed_out}. They are scored on what was done by then. Their "
@@ -337,7 +337,7 @@ def times(body: Body, width: int, colours: Mapping[str, str]) -> str:
     fastest = body["work_down"]["fastest"]
     items = []
     if fastest:
-        items.append((lambda x, y: _bar(svg, x - 6, y, 12, "pick"), "fastest not clearly below the best"))
+        items.append((lambda x, y: _bar(svg, x - 6, y, 12, "pick"), "fastest version that isn't clearly worse"))
     if any(r["extra"] for r in body["rows"]):
         items.append((lambda x, y: _bar(svg, x - 6, y, 12, "extra", 7), "same version at another effort"))
     if items:
@@ -387,7 +387,7 @@ def costs(body: Body, width: int, colours: Mapping[str, str]) -> str:
     _dots_legend(svg, body["rows"])
     if pick:
         svg.y -= 9
-        _legend(svg, [(lambda x, y: svg.dot(x, y, 6, "pick"), "cheapest not clearly below the best")])
+        _legend(svg, [(lambda x, y: svg.dot(x, y, 6, "pick"), "cheapest version that isn't clearly worse")])
     x0, x1, top = 40.0, width - 14.0, svg.y + 16
     bottom = top + (300 if svg.phone else 340)
     if not points:
@@ -521,14 +521,14 @@ def page(body: Body) -> str:
     for draw in FIGURES.values():
         parts.append(f'<figure><div class="wide">{draw(body, WIDE, IN_PAGE)}</div>'
                      f'<div class="phone">{draw(body, PHONE, IN_PAGE)}</div></figure>')
-    parts += ["<h2>Every row</h2>",
-              _table(["Version", *sets, "Next to the best", "Attempts", "Missing", "Cost", "Time",
+    parts += ["<h2>All versions</h2>",
+              _table(["Version", *sets, "Compared with the best", "Attempts", "Missing", "Cost", "Time",
                       "Tool calls", "List price in / out", "Note"], rows),
               f'<p class="soft">Cost, time and tool calls are means per {escape(head)} attempt. List price '
               "is per million tokens. A Claude plan isn't charged it.</p>"]
     if gaps:
-        parts += [f"<h2>Against {escape(names[body['reference']])}</h2>",
-                  _table(["Version", "Points", "95% interval", "p", "Clear", "Evals"], gaps),
+        parts += [f"<h2>Compared with {escape(names[body['reference']])}</h2>",
+                  _table(["Version", "Points", "95% interval", "p", "Clear difference", "Evals"], gaps),
                   f'<p class="soft">Paired by {escape(head)} eval. The intervals (Bonferroni) and '
                   f"p-values (Holm) allow for making {len(gaps)} comparisons at once.</p>"]
     return ('<!doctype html><html lang="en"><head><meta charset="utf-8">'

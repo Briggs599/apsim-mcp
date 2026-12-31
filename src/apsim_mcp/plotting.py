@@ -23,9 +23,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any, Optional, Union
 
+from .engine import REINSTALL
+
 KINDS = ("line", "box", "scatter", "bar", "cdf")
 INSTALL_HINT = ('plot_output needs matplotlib and pandas, which install with apsim-mcp. '
-                'Reinstall it, e.g. `uvx --refresh apsim-mcp` or `pip install -U apsim-mcp`.')
+                + REINSTALL)
 
 # 1200 x 750 px.
 _WIDTH_IN, _HEIGHT_IN, _DPI = 8.0, 5.0, 150

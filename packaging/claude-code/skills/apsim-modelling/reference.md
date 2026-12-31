@@ -10,7 +10,7 @@ Detail behind [SKILL.md](SKILL.md). Read the section you need.
 | `open_model` | `source`, `source_type` (`example` or `path`) | `session_id`, node paths, reports, plants | A path must be a `.apsimx` inside `APSIM_MCP_UPLOAD_DIR` if that is set. |
 | `inspect` | `path` or `node_type` | tree, one node's parameters, or names of a type | An empty result means a wrong path, not an empty node. |
 | `edit` | `node_path`, `changes`, `replace` | old and new values | Text for a number and the wrong number of soil layers are refused at once. Most other values are checked at the run. `replace=True` resets a report's `VariableNames` instead of adding to it. |
-| `set_weather` | `mode`, `lat`, `lon`, `start`, `end`, `met_path`, `source`, `station` | source and years | Point mode: both years or neither (then the Clock's years). NASA POWER from 1984; `source="silo"` for Australia; `source="daymet"` for North America (from 1980); `source="chirps"` for Africa and the tropics (from 1984); `source="era5"` worldwide from 1940. Met mode leaves the clock alone. |
+| `set_weather` | `mode`, `lat`, `lon`, `start`, `end`, `met_path`, `source`, `station` | source and years | Point mode: both years or neither (then the Clock's years for NASA POWER, the last 30 full years for the rest). NASA POWER from 1984; `source="silo"` for Australia; `source="daymet"` for North America (from 1980); `source="chirps"` for Africa and the tropics (from 1984); `source="era5"` worldwide from 1940. Met mode leaves the clock alone. |
 | `find_weather_stations` | `query` or `lat`, `lon` | SILO stations | Australia only. Pass an `id` to `set_weather(station=...)`. |
 | `set_soil` | `lat`, `lon`, `source`, `soil_name`, `fraction_full` | source used | `isric`: SoilGrids, 6 layers to 1 m. `apsoil`: a measured Australian soil. `ssurgo`: the US soil survey component at the point, to 2 m. |
 | `find_soils` | `lat`, `lon`, `radius_km` | nearest APSoil soils | Names to pass to `set_soil(source="apsoil")`, with PAWC per crop. |
@@ -137,8 +137,8 @@ node) or a report that did not fire daily.
   it is filled from 30 December. Results carry the Daymet citation.
 - **ERA5 via Open-Meteo** (worldwide; `set_weather(source="era5")`,
   `run_points(weather_source="era5")`): the Copernicus reanalysis, daily from 1940, about
-  10-25 km (ERA5-Land blended in). Finer and longer than NASA POWER; the default pick outside
-  Australia and North America. No vapour pressure column. Free API is non-commercial only;
+  10-25 km (ERA5-Land blended in). Finer and longer than NASA POWER, so pick it outside
+  Australia, North America and the regions CHIRPS suits (below). No vapour pressure column. Free API is non-commercial only;
   commercial use needs `OPEN_METEO_API_KEY`. Results carry the CC BY 4.0 credit.
 - **CHIRPS + NASA POWER** (50 S to 50 N; `set_weather(source="chirps")`,
   `run_points(weather_source="chirps")`): rain from CHIRPS (satellite blended with gauges,

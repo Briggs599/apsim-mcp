@@ -28,9 +28,9 @@ def check() -> list[tuple[str, bool, str]]:
     disk_ok = not low
     if low:
         path, free = min(low, key=lambda pf: pf[1])
-        disk_detail = (f"only {free:.2f} GB free on {path} (need >= {min_free:g} GB) -- APSIM's "
-                       ".NET runtime will HANG on a full disk. Free space, or set "
-                       "APSIM_MCP_WORKDIR / TEMP to a roomier drive.")
+        disk_detail = (f"only {free:.2f} GB free on {path} (need >= {min_free:g} GB). APSIM's .NET "
+                       "runtime hangs on a full disk. Free some space, or point "
+                       "APSIM_MCP_WORKDIR and TEMP at a drive with more room.")
     else:
         disk_detail = f">= {min_free:g} GB free on the workdir and system drive"
     rows.append(("Disk free", disk_ok, disk_detail))
@@ -44,23 +44,23 @@ def check() -> list[tuple[str, bool, str]]:
         synced = any(s in wd.lower() for s in ("onedrive", "dropbox", "google drive"))
         rows.append((
             "Work dir (APSIM_MCP_WORKDIR)", not synced,
-            wd + (" -- WARNING: looks cloud-synced; the results DB can corrupt mid-run. "
-                  "Set APSIM_MCP_WORKDIR to a LOCAL dir." if synced else " (local; ok)"),
+            wd + (" looks like a cloud-synced folder, which can corrupt the results during a run. "
+                  "Set APSIM_MCP_WORKDIR to a local folder." if synced else " (local; ok)"),
         ))
 
     # 3. APSIM bin (env/glob, no import)
     bin_path = find_apsim_bin()
     rows.append((
         "APSIM Next Gen bin", _bin_detail(bin_path) == bin_path and bool(bin_path),
-        _bin_detail(bin_path) or "not found -> install APSIM Next Gen (registration.apsim.info); "
-        "apsimNGpy may still find it via PATH, or set APSIM_BIN_PATH",
+        _bin_detail(bin_path) or "not found. Install APSIM Next Gen (https://registration.apsim.info), "
+        "or if it is installed, set APSIM_BIN_PATH to its bin folder",
     ))
     if bin_path:
         ex = examples_beside_bin(bin_path)
         rows.append((
             "APSIM examples", bool(ex),
-            ex or "no Examples folder beside the bin folder -> opening a bundled example "
-            "by name will fail (the Docker image has none: mount them at /opt/Examples)",
+            ex or "no Examples folder beside the bin folder, so opening a bundled example by name "
+            "will fail (the Docker image has none: mount them at /opt/Examples)",
         ))
 
     # 4. The engine itself, with the same check the server uses, plus starting .NET (a
@@ -78,7 +78,7 @@ def check() -> list[tuple[str, bool, str]]:
                          f"loads; APSIM {ver}" if ver else "loads"))
     else:
         rows.append(("apsimNGpy (engine binding)", False,
-                     "SKIPPED -- importing apsimNGpy on a near-full disk can hang; free disk first."))
+                     "skipped, because loading APSIM on a nearly full disk can hang. Free some space first."))
 
     # 5. fastmcp (transport)
     try:
@@ -86,7 +86,7 @@ def check() -> list[tuple[str, bool, str]]:
         rows.append(("fastmcp (MCP transport)", True, "installed"))
     except Exception:
         rows.append(("fastmcp (MCP transport)", False,
-                     'not installed -> pip install -e ".[serve]"'))
+                     'not installed. Reinstall apsim-mcp: run this check again with `--refresh` after `uvx`'))
     return rows
 
 
@@ -95,7 +95,7 @@ def _bin_detail(bin_path: str | None) -> str | None:
     import os
 
     if bin_path and not os.path.isdir(bin_path):
-        return f"{bin_path} is not a folder -> fix or unset APSIM_BIN_PATH"
+        return f"{bin_path} is not a folder. Fix or unset APSIM_BIN_PATH"
     return bin_path
 
 
@@ -116,8 +116,7 @@ def main() -> None:
     if engine_ready:
         print("Engine ready. You can open, run and read models.")
     else:
-        print("Engine NOT ready (see '--' rows). Tools fail-closed with a clear reason "
-              "until the blocker is resolved.")
+        print("Engine NOT ready. Fix the rows marked '--', then run this check again.")
     # Non-zero exit when the engine is not ready, so scripts and CI can gate on it.
     raise SystemExit(0 if engine_ready else 1)
 

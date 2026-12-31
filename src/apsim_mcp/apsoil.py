@@ -19,12 +19,13 @@ SoilUtilities).
 from __future__ import annotations
 
 import math
-import os
 import re
 from collections.abc import Callable
 from typing import Any, Optional
 from urllib.parse import quote, urlencode
 from xml.etree import ElementTree as ET
+
+from .engine import net_timeout
 
 BASE_URL = "https://apsoil.apsim.info"
 NAN = float("nan")
@@ -47,14 +48,6 @@ _SOIL_FIELDS = ("RecordNumber", "ASCOrder", "ASCSubOrder", "SoilType", "LocalNam
 # ---------------------------------------------------------------------------
 # network
 # ---------------------------------------------------------------------------
-def net_timeout() -> float:
-    """Seconds before a soil request gives up (APSIM_MCP_NET_TIMEOUT, default 45)."""
-    try:
-        return float(os.environ.get("APSIM_MCP_NET_TIMEOUT", "45"))
-    except (TypeError, ValueError):
-        return 45.0
-
-
 def search_url(**params: Any) -> str:
     """The APSoil /search URL for these query parameters (None values are dropped)."""
     q = {k: v for k, v in params.items() if v is not None}

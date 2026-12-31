@@ -241,9 +241,9 @@ def _pin_scratch_dirs() -> None:
 
 _NOT_FOUND = (
     "APSIM Next Gen is not installed or could not be found on this device. Install "
-    "it (free non-commercial: https://registration.apsim.info); a standard install "
-    "is auto-detected on Windows, macOS and Linux, or set APSIM_BIN_PATH to its bin "
-    "directory."
+    "it from https://registration.apsim.info (free for non-commercial use). A standard install "
+    "is found automatically on Windows, macOS and Linux. For any other, set APSIM_BIN_PATH to "
+    "its bin folder."
 )
 # Environment variables apsimNGpy reads for the APSIM bin folder when it is first imported.
 _APSIMNGPY_ENV = ("APSIM_BIN_PATH", "APSIM_PATH", "APSIM", "Models")
@@ -307,6 +307,11 @@ def _apsimngpy_installed() -> bool:
         return False
 
 
+# How to repair a broken install, whichever app starts the server.
+REINSTALL = ("Reinstall apsim-mcp: add `--refresh` after `uvx` in the command you start it with, "
+             "run that once, then restart your app.")
+
+
 def check_engine_ready(load_clr: bool = False) -> Optional[str]:
     """None if a real run can proceed on THIS device; otherwise a clear, cross-platform
     reason plus the fix. Two things are needed: the apsimNGpy Python binding (the ``engine``
@@ -331,16 +336,15 @@ def check_engine_ready(load_clr: bool = False) -> Optional[str]:
     if low:
         path, free = min(low, key=lambda pf: pf[1])
         return (
-            f"only {free:.2f} GB free on {path} - APSIM's .NET runtime needs >= {min_free:g} GB "
-            "of scratch and will HANG (not error) on a full disk. Free space, or point "
-            "APSIM_MCP_WORKDIR / TEMP / DOTNET_BUNDLE_EXTRACT_BASE_DIR at a roomier drive; if "
-            "you have already pinned all scratch off the full drive, lower the bar with "
-            "APSIM_MCP_MIN_FREE_GB."
+            f"only {free:.2f} GB free on {path}. APSIM needs at least {min_free:g} GB, because its "
+            ".NET runtime hangs on a full disk and gives no error. Free some space, or point "
+            "APSIM_MCP_WORKDIR, TEMP and DOTNET_BUNDLE_EXTRACT_BASE_DIR at a drive with more room. "
+            "If they are already on another drive, lower the limit with APSIM_MCP_MIN_FREE_GB."
         )
     if not _apsimngpy_installed():
         return (
-            "the APSIM engine binding (apsimNGpy) is not installed. It installs with apsim-mcp, so "
-            "reinstall it (e.g. `uvx --refresh apsim-mcp` or `pip install -U apsim-mcp`) and restart."
+            "the APSIM engine binding (apsimNGpy) is not installed. It installs with apsim-mcp. "
+            + REINSTALL
         )
     env_bin = os.environ.get("APSIM_BIN_PATH")
     if env_bin and not os.path.isdir(env_bin):
@@ -357,9 +361,8 @@ def check_engine_ready(load_clr: bool = False) -> Optional[str]:
     except ModuleNotFoundError as e:
         if (e.name or "").split(".")[0] == "apsimNGpy":
             return (
-                "the APSIM engine binding (apsimNGpy) is not installed. It installs with apsim-mcp, "
-                "so reinstall it (e.g. `uvx --refresh apsim-mcp` or `pip install -U apsim-mcp`) "
-                "and restart."
+                "the APSIM engine binding (apsimNGpy) is not installed. It installs with "
+                "apsim-mcp. " + REINSTALL
             )
         return _import_failed(e)
     except Exception as e:
@@ -385,8 +388,7 @@ def _import_failed(e: BaseException) -> str:
 
     return (
         f"apsimNGpy is installed but failed to import: {format_error(e, limit=600)}. "
-        "Reinstall the engine extra (pip install -e \".[serve,engine]\") in the Python "
-        "environment the server runs in, then restart."
+        + REINSTALL
     )
 
 
@@ -492,10 +494,7 @@ def ensure_engine() -> None:
     # only a wedged read trips it -> the fetch raises -> we fail-closed. Kept BELOW a typical
     # MCP client request timeout so a stalled fetch fails cleanly server-side (ok=False)
     # instead of the client giving up and losing the session. Override via APSIM_MCP_NET_TIMEOUT (s).
-    try:
-        socket.setdefaulttimeout(float(os.environ.get("APSIM_MCP_NET_TIMEOUT", "45")))
-    except (TypeError, ValueError):
-        socket.setdefaulttimeout(45.0)
+    socket.setdefaulttimeout(net_timeout())
     _bound_requests()
 
     os.chdir(workdir())
@@ -505,6 +504,19 @@ def ensure_engine() -> None:
 
 
 _DEFAULT_RUN_TIMEOUT = 1800.0
+
+
+def net_timeout() -> float:
+    """Seconds to wait on a stalled download, from APSIM_MCP_NET_TIMEOUT. Anything that isn't a
+    positive number means the default of 45."""
+    import math
+    import os
+
+    try:
+        seconds = float(os.environ.get("APSIM_MCP_NET_TIMEOUT", "45"))
+    except ValueError:
+        return 45.0
+    return seconds if seconds > 0 and math.isfinite(seconds) else 45.0
 
 
 def run_timeout() -> Optional[float]:
@@ -952,7 +964,7 @@ def check_power_years(start: int, end: int, how: str) -> None:
         raise ValueError(
             f"NASA POWER has solar radiation only from {NASA_POWER_FIRST_YEAR}; {where}. Pass start "
             f"and end years from {NASA_POWER_FIRST_YEAR} on, e.g. start=1990, end=2020, or "
-            "use source='silo' for an Australian site (SILO starts in 1889).")
+            "use source='silo' in Australia (from 1889) or source='era5' elsewhere (from 1940).")
     if end > last:
         raise ValueError(
             f"NASA POWER has complete years only up to {last}; {where}. Pass an end year of "
@@ -1445,10 +1457,10 @@ def run_points(
     ``agg``. A failed point (including a malformed one) becomes a row with ok=False and a
     reason; it never stops the batch. Per-point scratch is deleted so a big grid can't fill
     the disk. Returns ``[{label, lat, lon, <variable>, ok, error, n_rows, weather_years,
-    soil_ok, soil_error}]``. ``on_progress`` is called as (done, total, message) before
-    each point and once at the end. ``weather``, if given, replaces the NASA POWER step: it
+    soil_ok, soil_error}]``, plus ``weather_notes`` where a download had something to say.
+    ``on_progress`` is called as (done, total, message) before each point and once at the end. ``weather``, if given, replaces the NASA POWER step: it
     is called as ``weather(model, lat, lon, scratch)``, must attach climate and align the
-    Clock, and returns ``{"years": "YYYY-YYYY", ...}`` (used for SILO)."""
+    Clock, and returns ``{"years": "YYYY-YYYY", "notes": [...]}``."""
     from .errors import format_error
     from .session import remove_dir
 
@@ -1478,6 +1490,8 @@ def run_points(
             if weather is not None:
                 wx = weather(model, latf, lonf, scratch) or {}
                 row["weather_years"] = wx.get("years")
+                if wx.get("notes"):
+                    row["weather_notes"] = list(wx["notes"])
             else:
                 wx = set_weather_web(model, latf, lonf, start=start, end=end, out_dir=scratch)
                 row["weather_years"] = f"{wx['start']}-{wx['end']}"

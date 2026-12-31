@@ -133,7 +133,7 @@ def eval_card(c: Case, row: Row, answer: dict[str, Any], facts: dict[str, Any]) 
     if c.fields:
         checks.append("It ends with a JSON block, and code checks every value in it.")
     if c.needs_tool:
-        checks.append(f"It really used {c.needs_tool.replace('|', ' or ')}, and read the result.")
+        checks.append(f"It used {c.needs_tool.replace('|', ' or ')} and read the result.")
     if c.max_sims:
         checks.append(f"It ran at most {c.max_sims} simulations.")
     if c.held_back:

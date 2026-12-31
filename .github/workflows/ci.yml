@@ -32,9 +32,9 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      # Pure tests only: no APSIM engine on CI runners, so engine tests skip.
+      # This job has no APSIM, so the engine tests skip here. engine.yml runs them.
       - name: Install
-        run: uv sync --locked --extra serve --extra dev
+        run: uv sync --locked --extra dev
 
       - name: Test
         run: uv run --no-sync pytest -q

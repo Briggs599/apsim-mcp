@@ -182,8 +182,9 @@ def test_http_get_reply_cut_off_part_way(monkeypatch):
 def test_net_timeout_env(monkeypatch):
     monkeypatch.setenv("APSIM_MCP_NET_TIMEOUT", "7")
     assert metsource.net_timeout() == 7.0
-    monkeypatch.setenv("APSIM_MCP_NET_TIMEOUT", "nope")
-    assert metsource.net_timeout() == 45.0
+    for bad in ("nope", "0", "-3", "inf", "nan"):
+        monkeypatch.setenv("APSIM_MCP_NET_TIMEOUT", bad)
+        assert metsource.net_timeout() == 45.0, bad
 
 
 # --- wiring: a fake registered source ---------------------------------------
@@ -327,8 +328,24 @@ def test_run_points_download_hook_and_labels(monkeypatch, fake, tmp_path):
     model = FakeModel()
     monkeypatch.setattr(engine, "set_weather_met", lambda m, p: None)
     info = seen["weather"](model, 41.9, -93.6, str(tmp_path))
-    assert info == {"years": "2020-2020", "label": "Fake (41.9, -93.6) 2020-2020"}
+    assert info["years"] == "2020-2020" and info["label"] == "Fake (41.9, -93.6) 2020-2020"
+    assert isinstance(info["notes"], list)  # what the download filled in, shown for each site
     assert model.edits == [("Clock", {"Start": "2020-01-01", "End": "2020-12-31"})]
+
+
+def test_run_points_says_what_a_download_filled_in(monkeypatch, fake):
+    def site(label, *notes):
+        return {"label": label, "Yield": 1.0, "ok": True, "weather_years": "2020-2020",
+                "soil_ok": True, "weather_notes": list(notes)}
+    rows = [site("a", "same everywhere", "2 day(s) filled"), site("b", "same everywhere")]
+    monkeypatch.setattr(engine, "run_points", lambda *a, **k: rows)
+    r = primitives.run_points("Maize", [{}, {}], weather_source="fake", start=2020, end=2020)
+    assert r.points[0]["weather_notes"] == ["2 day(s) filled"]
+    assert "weather_notes" not in r.points[1]
+    assert r.notes.count("same everywhere") == 1
+    rows[:] = [site("a", "only here"), site("b")]
+    r = primitives.run_points("Maize", [{}, {}], weather_source="fake", start=2020, end=2020)
+    assert r.points[0]["weather_notes"] == ["only here"] and "only here" not in r.notes
 
 
 def test_run_points_download_hook_errors(monkeypatch, tmp_path):
