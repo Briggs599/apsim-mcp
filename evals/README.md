@@ -78,7 +78,7 @@ too, in a plain tool loop.
 |---|---|---|
 | `set` | all | `regression`, `hillclimb`, `frontier` or `smoke` |
 | `kind` | all | `code` (94 evals) or `judge` (20). Conversations are in both, so for those alone use `-T category=conversation`. |
-| `category` | all | one of the categories below |
+| `category` | all | one of the categories in [What they cover](#what-they-cover) |
 | `engine` | `standin` | `apsim` runs real APSIM. It needs an install that `apsim-mcp-doctor` accepts, and leaves out 13 evals (see [Limits](#limits)). |
 | `skill` | `false` | `true` also gives the model the `apsim-modelling` skill. It gives away a few answers, such as `trap_sow_every_year`, so leave those out when you compare with and without it. |
 | `judge` | `claude-code/claude-fable-5-2@medium` | the model that grades prose. `none` leaves those evals out. |

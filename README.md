@@ -225,7 +225,7 @@ All settings are optional environment variables. Put them in the `"env"` block o
 
 ## Limits
 
-- **The model matters.** Larger models with strong tool use do best; a small local model may not cope with 21 tools. When an answer matters, save the model and check it in the APSIM GUI.
+- **The AI model matters.** Larger ones with strong tool use do best; a small local one may not cope with 21 tools. When an answer matters, save the APSIM model and check it in the APSIM GUI.
 - **Results are model estimates, not measurements.** Check them against local trial data before you act on them.
 - **Downloaded inputs are coarse.** NASA POWER is a grid of about 50 km and starts in 1984. SoilGrids is a 250 m global grid built from maps and models, stops at 1 m, and uses generic crop values. In Australia, prefer SILO and APSoil; in North America, Daymet weather and SSURGO soils; in Africa and the tropics, CHIRPS (`source="chirps"`) gives much better point rain; elsewhere ERA5 (`source="era5"`) is finer than NASA POWER. Use your own files where you have them.
 - **No adding or removing nodes.** You can edit any existing node, but not add a new report or manager. Build the structure in the APSIM GUI, then open the file.

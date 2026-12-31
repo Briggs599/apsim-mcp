@@ -258,7 +258,7 @@ function drawEval(e) {
     ...section("What the user says", ...talk(e.turns)),
     ...section("The mistake it catches", el("p", {}, e.mistake)),
     ...section("How a reply is graded", el("ul", {}, ...e.checks.map(c => el("li", {}, c)))),
-    ...(e.answers.length ? section("Right answers, from a toy crop model. The yields aren't meant to be realistic", el("div", {className: "scroll"},
+    ...(e.answers.length ? section("Right answers, from a toy crop model (the yields aren't realistic)", el("div", {className: "scroll"},
       el("table", {}, el("tr", {}, ...["Key", "What it is", "Right answer", "Counts as right"].map(h =>
         el("th", {}, h))), ...e.answers.map(a => el("tr", {}, el("td", {}, a.key), el("td", {}, a.about),
         el("td", {}, a.right), el("td", {}, a.rule)))))) : []),

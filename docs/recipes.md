@@ -57,7 +57,7 @@ Tips:
 - With no years, SILO gives the last 30 complete years. Either way, the clock is set to the dates in the file.
 - `find_weather_stations(lat=-27.18, lon=151.26)` lists the nearest stations with their distance.
 - Results that use SILO carry its CC BY 4.0 attribution. Keep it when you publish them.
-- Outside Australia, the default is NASA POWER: `set_weather(session_id, lat=..., lon=..., start=1990, end=2020)`. Its solar radiation starts in 1984, so give years from 1984 on. The Wheat example's clock starts in 1900, so a NASA POWER call without years is refused. `source="daymet"` (North America), `"chirps"` (Africa and the tropics) and `"era5"` (anywhere) use finer grids.
+- Outside Australia, the default is NASA POWER: `set_weather(session_id, lat=..., lon=..., start=1990, end=2020)`. Its solar radiation starts in 1984, so give years from 1984 on. The Wheat example's clock starts in 1900, so a NASA POWER call without years is refused. `source="daymet"` (North America) and `"era5"` (anywhere) use finer grids, and `"chirps"` (Africa and the tropics) has finer rain.
 
 ## 3. A local soil from APSoil
 

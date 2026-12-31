@@ -695,8 +695,9 @@ def build_server() -> FastMCP:
         main component unless soil_name names another, layered down to 2 m with generic crop
         values. US and territories only.
 
-        Call this before set_initial_conditions, because a new soil resets the starting water.
-        'apsoil' and 'ssurgo' keep the model's fraction full unless you pass fraction_full.
+        Call this before set_initial_conditions, because a new soil rewrites the starting water.
+        'apsoil' and 'ssurgo' keep the model's overall fraction full, spread evenly over the
+        new layers, unless you pass fraction_full.
         'isric' replaces the starting water and the starting N.
 
         Args:
