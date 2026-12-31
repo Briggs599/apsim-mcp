@@ -87,7 +87,10 @@ class Tools:
     async def node(self, sid: str, name: str) -> str:
         """The full path of the node called ``name``."""
         tree = await self.must("inspect", session_id=sid)
-        return next(p for p in tree["node_paths"] if p.rsplit(".", 1)[-1] == name)
+        for path in tree["node_paths"]:
+            if path.rsplit(".", 1)[-1] == name:
+                return path
+        raise ToolError(f"no node called {name}")
 
     async def read(self, sid: str, name: str) -> dict[str, Any]:
         path = await self.node(sid, name)

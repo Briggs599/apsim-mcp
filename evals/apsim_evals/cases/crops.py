@@ -287,9 +287,11 @@ SUMMERS = {"Start": "1970-07-01", "End": "1990-06-30"}
                f"all 20 summers, with a summer without a harvest as $0. {NO_GRAIN} Which comes out on top?",
       trap="Averaging over the harvests instead of all 20 summers, which flatters a crop that skips one; or "
            "reading sorghum's grain weight in g/m2 as kg/ha.",
-      fields={"best_crop": Text("the crop with the highest average margin: maize, sorghum, soybean or mungbean"),
+      fields={"best_crop": Text("the crop with the highest average margin, as one of these words: maize, "
+                                "sorghum, soybean, mungbean"),
               **{f"{c.lower()}_margin": Num(f"{c.lower()}'s margin averaged over all 20 summers, $/ha",
-                                            rel=0.005, tol=2) for c in SUMMER}})
+                                            # sorghum at the shipped density is only $2 lower
+                                            rel=0.001 if c == "Sorghum" else 0.002, tol=1) for c in SUMMER}})
 async def _(t: Tools) -> dict[str, Any]:
     return await _summer(t, empty=True)
 

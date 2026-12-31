@@ -45,8 +45,8 @@ _RULE = "#b3b3b3"       # axis lines
 _GRID = "#e6e6e6"       # gridlines
 
 # Units for common APSIM report names, matched on the last dotted segment, case-insensitive.
+# "Yield" is not here: it is a name the report's author picks, so it can be kg/ha or t/ha.
 _UNITS_BY_NAME = {
-    "yield": "kg/ha",
     "wt": "g/m²",
     "lai": "m²/m²",
     "esw": "mm", "swmm": "mm", "rain": "mm", "drainage": "mm", "runoff": "mm",
@@ -91,7 +91,7 @@ class Chart:
 def axis_label(col: str) -> str:
     """A readable axis label with units when known.
 
-    'yield_kg_ha' -> 'Yield (kg/ha)', 'Yield' -> 'Yield (kg/ha)',
+    'yield_kg_ha' -> 'Yield (kg/ha)', 'Yield' -> 'Yield' (its unit is not known),
     'Wheat.Grain.Wt' -> 'Wheat.Grain.Wt (g/m²)'. APSIM dotted names are kept as written."""
     name = str(col)
     low = name.lower()
@@ -116,6 +116,8 @@ def _tidy(name: str) -> str:
 
 
 def _num(v: Any) -> Optional[float]:
+    if "_" in str(v):
+        return None      # Python reads '2019_20' as 201920
     try:
         f = float(str(v).strip())
     except (TypeError, ValueError):
@@ -212,8 +214,8 @@ def _render(frame, kind, y, x, group_by, title, formats) -> Chart:
                             "Pass x, or add [Clock].Today to the report.")
     if kind == "scatter" and not x:
         raise PlotError("scatter needs x: the column for the horizontal axis.")
-    if kind in ("box", "bar") and not gb and x:
-        gb, x = [x], None      # box/bar: x names the categories
+    if kind in ("box", "bar") and x:
+        gb, x = [x] + [g for g in gb if g != x], None      # box/bar: x names the categories
     if kind == "cdf" and x:
         notes.append(f"x ({x}) is not used by cdf: the horizontal axis is {y}.")
         x = None
@@ -260,9 +262,10 @@ def _render(frame, kind, y, x, group_by, title, formats) -> Chart:
     _style_axes(ax)
 
     if kind == "line":
-        if not gb and df[x].duplicated().any():
-            notes.append(f"{x} has repeated values (several simulations?). Pass group_by "
-                         "(a factor column or SimulationName) to draw one line per group.")
+        if df.duplicated(subset=list(dict.fromkeys(gb + [x]))).any():
+            notes.append(f"{x} has repeated values" + (" within a group" if gb else "")
+                         + " (several simulations?). Pass group_by (every factor column, "
+                         "SimulationName or Zone) to draw one line per simulation.")
         stats = _draw_lines(ax, groups, labels, x, y)
     elif kind == "scatter":
         stats = _draw_scatter(ax, groups, labels, x, y)
@@ -518,7 +521,7 @@ def _draw_cdf(ax, groups, labels, y) -> list[dict[str, Any]]:
         marker = "o" if n <= 60 else None
         ax.plot(v, p, color=c, linewidth=1.4, marker=marker, markersize=3.5,
                 markeredgecolor="white", markeredgewidth=0.5, label=lab)
-        lo, med, hi = np.percentile(v, [20, 50, 80])
+        lo, med, hi = np.percentile(v, [20, 50, 80], method="weibull")  # as the curve
         out.append({"group": lab, "n": int(n), "median": _r(med),
                     "exceeded_80pct": _r(lo), "exceeded_20pct": _r(hi)})
     ax.axhline(50, color=_INK_2, linewidth=0.9, linestyle=(0, (6, 4)), zorder=1)

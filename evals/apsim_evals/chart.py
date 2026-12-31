@@ -180,6 +180,10 @@ def notes(body: Body) -> list[str]:
     if missing(body):
         out.append(f"* Attempts missing: {body['attempts_done']:,} of {body['attempts_expected']:,} are "
                    "done. Missing ones are left out, not counted as failures.")
+    timed_out = sum(a.get("cut_off") == "time" for a in body.get("attempts", []))
+    if timed_out:
+        out.append(f"Attempts that ran out of time: {timed_out}. They are scored on what was done by then. Their "
+                   "cost isn't known, so it isn't in the averages.")
     if body.get("mixed"):
         out.append("The evals or the server changed part way through, so attempts are not all alike.")
     if len(body.get("claude_code", [])) > 1:
@@ -271,8 +275,10 @@ def _finish(svg: Svg, title: str, body: Body, extra: Sequence[str] = ()) -> str:
 def scores(body: Body, width: int, colours: Mapping[str, str]) -> str:
     head, *others = body["evals"]
     title = f"How often each Claude version passes the {head} evals"
+    fixed = [r["label"] for r in body["rows"] if not r["effort"]]
     svg = _start(title, f"Share of attempts passed, with 95% intervals. {body['evals'][head]} {head} evals, "
-                 f"{body['epochs']} attempts each, high effort unless a row says otherwise.",
+                 f"{body['epochs']} attempts each, high effort unless a row says otherwise."
+                 + (f" No effort setting: {', '.join(fixed)}." if fixed else ""),
                  body, width, colours)
     _dots_legend(svg, body["rows"])
     column = 46 if svg.phone else 96

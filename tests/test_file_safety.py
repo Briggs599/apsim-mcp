@@ -216,6 +216,102 @@ def test_met_path_inside_jail_is_allowed(reg, jail, monkeypatch):
     assert primitives.set_weather(sid, mode="met_file", met_path="x.met").ok
 
 
+def _weather_tree(name, prop="FileName"):
+    return {"Children": [{"$type": "Models.Climate.Weather, Models", prop: name}]}
+
+
+def _factor_tree(name):
+    return {"Children": [{"$type": "Models.Factorial.Factor, Models",
+                          "Specification": f"[Weather].FileName = in.met, {name}"}]}
+
+
+@pytest.mark.parametrize("tree", [
+    _weather_tree("../secret.met"), _weather_tree("..\\secret.met"),
+    _weather_tree("../co2.csv", "ConstantsFile"), _factor_tree("../secret.met")])
+def test_weather_named_inside_a_model_is_jailed(reg, jail, monkeypatch, tree):
+    import json
+
+    def must_not_load(*a, **k):
+        raise AssertionError("the engine was given a model that names a file outside the jail")
+
+    _wire(monkeypatch, load_model=must_not_load)
+    monkeypatch.setattr(primitives.engine, "run_points", must_not_load)
+    (jail / "m.apsimx").write_text(json.dumps(tree))
+    ms = primitives.open_model("m.apsimx", "path")
+    assert ms.ok is False and "outside the allowed" in ms.error
+    r = primitives.run_points("m.apsimx", [{"lat": 0, "lon": 0}], source_type="path")
+    assert r.ok is False and "outside the allowed" in r.error
+
+
+def test_a_model_the_jail_cannot_read_is_refused(reg, jail, monkeypatch):
+    _wire(monkeypatch)
+    (jail / "m.apsimx").write_text("// not plain JSON\n{}")
+    ms = primitives.open_model("m.apsimx", "path")
+    assert ms.ok is False and "not valid JSON" in ms.error
+
+
+def test_models_with_allowed_weather_open_in_the_jail(reg, jail, monkeypatch, tmp_path):
+    import json
+
+    _wire(monkeypatch)
+    monkeypatch.setenv("APSIM_MCP_WORKDIR", str(tmp_path / "wd"))
+    apsim = tmp_path / "apsim"
+    (apsim / "Examples").mkdir(parents=True)
+    monkeypatch.setenv("APSIM_BIN_PATH", str(apsim / "bin"))
+    for name in ("mine.met", str(jail / "mine.met"), "%root%/Examples/WeatherFiles/Dalby.met", None,
+                 str(tmp_path / "wd" / "sessions" / "abc" / "weather" / "nasa.met"),
+                 str(apsim / "Examples" / "WeatherFiles" / "Dalby.met")):
+        (jail / "m.apsimx").write_text(json.dumps(_weather_tree(name)))
+        ms = primitives.open_model("m.apsimx", "path")
+        assert ms.ok, (name, ms.error)
+
+
+@pytest.mark.parametrize("name", ["%root%/../../out/secret.met", r"%root%\..\secret.met", "%other%/x.met"])
+def test_only_names_that_stay_under_root_skip_the_jail(reg, jail, monkeypatch, name):
+    import json
+
+    sid = _open(monkeypatch)
+    (jail / "m.apsimx").write_text(json.dumps(_weather_tree(name)))
+    ms = primitives.open_model("m.apsimx", "path")
+    assert ms.ok is False and "outside the allowed" in ms.error
+    er = primitives.edit(sid, "[Weather]", {"FileName": name})
+    assert er.ok is False and "outside the allowed" in er.error
+
+
+@pytest.mark.skipif(os.name == "nt", reason="about Windows paths on other systems")
+def test_a_model_from_a_windows_computer_still_opens_in_the_jail(reg, jail, monkeypatch):
+    import json
+
+    _wire(monkeypatch)
+    (jail / "m.apsimx").write_text(json.dumps(_weather_tree(r"C:\Users\me\x.met")))
+    assert primitives.open_model("m.apsimx", "path").ok
+
+
+def test_saved_model_with_downloaded_weather_opens_again_in_the_jail(reg, jail, monkeypatch, tmp_path):
+    import json
+
+    scratch = tmp_path / "wd" / "sessions" / "abc"
+    (scratch / "weather").mkdir(parents=True)
+    met = scratch / "weather" / "nasa.met"
+    met.write_text(MET)
+
+    def save(m, path):
+        Path(path).write_text(json.dumps(_weather_tree(str(met))))
+        return path
+
+    sid = _open(monkeypatch, save_model_to=save,
+                load_model=lambda source, source_type="example": (FAKE_MODEL, str(scratch)))
+    assert primitives.save_model(sid, "keep.apsimx")["ok"] and (jail / "nasa.met").is_file()
+    assert primitives.open_model("keep.apsimx", "path").ok
+
+
+def test_export_does_not_say_which_files_exist_outside_the_jail(reg, jail, monkeypatch, tmp_path):
+    (tmp_path / "there.csv").write_text("x")
+    sid = _open(monkeypatch)
+    page = primitives.export_output(sid, str(tmp_path / "there.csv"))
+    assert page.ok is False and "outside the allowed" in page.error
+
+
 # --- N6: a path passed as source_type='example' must not bypass the jail ------
 @pytest.mark.parametrize("source", ["/etc/x.apsimx", "C:/any/x.apsimx", r"..\up\Wheat",
                                     "sub/Wheat", "Wheat.APSIMX"])
@@ -578,3 +674,19 @@ def test_load_dotenv_default_reads_launch_folder(monkeypatch, tmp_path, clean_en
     monkeypatch.setattr(engine, "LAUNCH_CWD", str(tmp_path))
     server.load_dotenv()
     assert os.environ["APSIM_T_EXPORT"] == "launch"
+
+
+def test_load_dotenv_skips_a_file_it_cannot_read(tmp_path, clean_env, capsys):
+    from apsim_mcp import server
+
+    env = tmp_path / ".env"
+    env.write_text("APSIM_T_EXPORT=yes\n", encoding="utf-16")  # what PowerShell 5's > writes
+    server.load_dotenv(str(env))
+    assert "APSIM_T_EXPORT" not in os.environ and "UTF-8" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("line, value", [("K=   # not set", ""), ("K=#1", "#1"), ("K=a # b", "a")])
+def test_dotenv_comment_after_an_empty_value(line, value):
+    from apsim_mcp import server
+
+    assert server._parse_dotenv_line(line) == ("K", value)

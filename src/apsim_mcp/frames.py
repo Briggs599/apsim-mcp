@@ -79,34 +79,34 @@ def tidy(frame: Any) -> tuple[Any, dict[str, list[str]]]:
 
 
 def date_column(frame: Any, columns: Sequence[str]) -> Optional[str]:
-    """The column to use as the time axis: a datetime column if there is one, else a
-    column named like a date (``Clock.Today``, ``Date``)."""
+    """The column to use as the time axis: a datetime column if there is one (``Clock.Today``
+    before others, since a factor such as the start date is a date too), else a column named
+    like a date (``Clock.Today``, ``Date``)."""
     if is_frame(frame):
         from pandas.api import types as pdt
 
-        for c in columns:
-            if pdt.is_datetime64_any_dtype(frame[c].dtype):
-                return c
+        dates = [c for c in columns if pdt.is_datetime64_any_dtype(frame[c].dtype)]
+        if dates:
+            return next((c for c in dates if c.lower().endswith("today")), dates[0])
     return next((c for c in columns if c.lower().endswith("today") or "date" in c.lower()), None)
 
 
 def group_keys(frame: Any, factor_columns: Sequence[str] = ()) -> list[str]:
-    """Columns that split the table into separate simulations or treatments.
+    """Columns that split the table into separate simulations, zones or treatments.
 
     The factor columns of the last factorial run come first (those with more than one
     level). ``SimulationName`` is used when no factor column splits the table, or added
-    when it still varies inside a treatment. Returns [] when the table is one simulation."""
+    when it still varies inside a treatment, and then ``Zone`` in the same way (a model with
+    several paddocks or intercrops). Returns [] when the table is one simulation and zone."""
     if not is_frame(frame) or len(frame) == 0:
         return []
     cols = [str(c) for c in frame.columns]
     keys = [c for c in factor_columns if c in cols and frame[c].nunique(dropna=False) > 1]
-    has_sims = "SimulationName" in cols and frame["SimulationName"].nunique(dropna=False) > 1
-    if keys:
-        if has_sims and int(frame.groupby(keys, dropna=False)["SimulationName"]
-                            .nunique(dropna=False).max()) > 1:
-            keys.append("SimulationName")
-        return keys
-    return ["SimulationName"] if has_sims else []
+    for c in ("SimulationName", "Zone"):
+        if c in cols and frame[c].nunique(dropna=False) > 1 and (not keys or int(
+                frame.groupby(keys, dropna=False)[c].nunique(dropna=False).max()) > 1):
+            keys.append(c)
+    return keys
 
 
 def grouped_stats(

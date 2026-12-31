@@ -14,8 +14,9 @@ shape ``apsoil.map_soil`` returns, so ``engine.set_soil_apsoil`` can write it:
   down to the deepest horizon with data, at most 2 m.
 * DUL = water at 1/3 bar, LL15 = water at 15 bar, SAT = saturated water, BD = bulk
   density at 1/3 bar, KS = Ksat (um/s x 86.4 = mm/day), Carbon = organic matter / 1.724.
-  Where SSURGO leaves a water value or BD blank, the Saxton & Rawls (2006) equations fill
-  it from sand, clay and organic matter, and the layer's metadata says so.
+  Where SSURGO leaves a horizon's water value or BD blank, the Saxton & Rawls (2006)
+  equations fill it from that horizon's sand, clay and organic matter, and the metadata of
+  each layer it touches says so.
 * SAT is kept within what BD allows, and DUL and LL15 below SAT, as APSIM checks.
 * SSURGO has no crop lower limits, so every crop gets LL = LL15, KL = 0.06 and XF = 1,
   as with SoilGrids. Organic pools (FBiom, FInert, FOM) use generic values for
@@ -47,6 +48,7 @@ SOIL_CN = 12.0
 ROOT_WT = 500.0
 ROOT_CN = 40.0
 SWCON = 0.3
+MIN_LL15 = 0.005
 _FBIOM = (0.04, 0.02, 0.02, 0.02, 0.01)
 _FINERT = (0.4, 0.6, 0.8, 0.9, 0.95)
 _USER_AGENT = "apsim-mcp (+https://github.com/Briggs599/apsim-mcp)"
@@ -193,7 +195,8 @@ def pick_component(comps: list[dict[str, Any]], name: Optional[str]) -> dict[str
         if not hits:
             have = ", ".join(sorted({str(c.get("compname")) for c in comps})) or "none"
             raise SsurgoError(f"no component named '{name}' at this point (it has: {have}).")
-        if not hits[0]["usable"]:
+        hits = [c for c in hits if c["usable"]]  # two components can share a name
+        if not hits:
             raise SsurgoError(f"SSURGO has no horizon data for component '{name}' here.")
         return hits[0]
     usable = [c for c in comps if c["usable"]]
@@ -273,7 +276,8 @@ def saxton_rawls(sand_pct: float, clay_pct: float, om_pct: float) -> dict[str, f
     om = min(max(0.0 if _nan(om_pct) else om_pct, 0.0), 8.0)
     t1500 = -0.024 * s + 0.487 * c + 0.006 * om + 0.005 * s * om - 0.013 * c * om \
         + 0.068 * s * c + 0.031
-    ll15 = t1500 + (0.14 * t1500 - 0.02)
+    # The equation reaches 0 and below in nearly pure sand, where the log further down fails.
+    ll15 = max(t1500 + (0.14 * t1500 - 0.02), MIN_LL15)
     t33 = -0.251 * s + 0.195 * c + 0.011 * om + 0.006 * s * om - 0.027 * c * om \
         + 0.452 * s * c + 0.299
     dul = t33 + (1.283 * t33 * t33 - 0.374 * t33 - 0.015)
@@ -285,6 +289,36 @@ def saxton_rawls(sand_pct: float, clay_pct: float, om_pct: float) -> dict[str, f
     lam = (math.log(dul) - math.log(ll15)) / (math.log(1500) - math.log(33))
     ks_mm_h = 1930.0 * max(sat - dul, 1e-6) ** (3.0 - lam)
     return {"LL15": ll15, "DUL": dul, "SAT": sat, "BD": bd, "KS": ks_mm_h * 24.0}
+
+
+# SSURGO column -> (saxton_rawls key, factor from that key's unit to SSURGO's).
+_PTF_COLUMNS = {"dbthirdbar_r": ("BD", 1.0), "wfifteenbar_r": ("LL15", 100.0),
+                "wthirdbar_r": ("DUL", 100.0), "wsatiated_r": ("SAT", 100.0),
+                "ksat_r": ("KS", 1 / 86.4)}
+
+
+def fill_blanks(horizons: list[dict[str, Any]]) -> list[str]:
+    """Fill each horizon's blank organic matter, BD, water limits and Ksat in place, before
+    the layers are averaged, so that a layer doesn't take them from the horizon next to it.
+    A horizon with no texture can't be estimated and stays blank.
+    ``h["filled"]`` names what was estimated. Returns notes."""
+    notes: list[str] = []
+    above = NAN
+    for h in horizons:
+        if _nan(h["om_r"]):
+            h["om_r"] = 0.1 if _nan(above) else max(0.1, above * 0.5)
+            notes.append(f"Horizon {h.get('hzname') or '?'} has no organic matter in SSURGO; "
+                         f"{h['om_r']:.2f}% was used.")
+        above = h["om_r"]
+        blank = [c for c in _PTF_COLUMNS if _nan(h[c])]
+        h["filled"] = set()
+        if blank and not _nan(h["sandtotal_r"]) and not _nan(h["claytotal_r"]):
+            est = saxton_rawls(h["sandtotal_r"], h["claytotal_r"], h["om_r"])
+            for c in blank:
+                key, scale = _PTF_COLUMNS[c]
+                h[c] = est[key] * scale
+                h["filled"].add(key)
+    return notes
 
 
 # ---------------------------------------------------------------------------
@@ -299,35 +333,33 @@ def map_component(comp: dict[str, Any], lat: float, lon: float) -> dict[str, Any
                      f"at {MAX_DEPTH_MM} mm.")
     n = len(th)
     edges = [sum(th[:i]) for i in range(n + 1)]
+    notes += fill_blanks(horizons)
     lay = {k: [_weighted(horizons, k, edges[i], edges[i + 1]) for i in range(n)]
            for k in _COLUMNS[14:]}
 
     bd, ll15, dul, sat, ks = [], [], [], [], []
     meta: dict[str, list[str]] = {k: [] for k in ("BD", "LL15", "DUL", "SAT", "KS")}
-    om = list(lay["om_r"])
-    for i in range(n):
-        if _nan(om[i]):
-            om[i] = max(0.1, (om[i - 1] * 0.5) if i and not _nan(om[i - 1]) else 0.1)
-            notes.append(f"Layer {i + 1} has no organic matter in SSURGO; {om[i]:.2f}% was used.")
-            lay["om_r"][i] = om[i]
     adjusted: list[str] = []
+    borrowed: list[str] = []
+    columns = {key: c for c, (key, _) in _PTF_COLUMNS.items()}
     for i in range(n):
-        ptf = None
-        if not _nan(lay["sandtotal_r"][i]) and not _nan(lay["claytotal_r"][i]):
-            ptf = saxton_rawls(lay["sandtotal_r"][i], lay["claytotal_r"][i], om[i])
+        inside = [h for h in horizons
+                  if h["hzdept_r"] * 10 < edges[i + 1] and h["hzdepb_r"] * 10 > edges[i]]
         vals = {"BD": lay["dbthirdbar_r"][i], "LL15": lay["wfifteenbar_r"][i] / 100.0,
                 "DUL": lay["wthirdbar_r"][i] / 100.0, "SAT": lay["wsatiated_r"][i] / 100.0,
                 "KS": lay["ksat_r"][i] * 86.4}
         for k, v in vals.items():
-            if _nan(v) and ptf is not None:
-                vals[k] = ptf[k]
-                meta[k].append(PTF_TAG)
-            elif _nan(v):
+            if _nan(v):
                 raise SsurgoError(f"SSURGO layer {i + 1} has no {k} and no texture to "
                                   "estimate it from.")
-            else:
-                meta[k].append(SOURCE_TAG)
-        b = round(min(max(vals["BD"], 0.5), 2.2), 3)
+            filled = [k in h["filled"] for h in inside]
+            if any(_nan(h[columns[k]]) for h in inside):
+                borrowed.append(f"layer {i + 1} {k}")
+            meta[k].append(PTF_TAG if all(filled) else
+                           f"{SOURCE_TAG} and {PTF_TAG}" if any(filled) else SOURCE_TAG)
+        b = round(min(max(vals["BD"], 0.1), 2.2), 3)  # peat can be as light as 0.1
+        if b != round(vals["BD"], 3):
+            adjusted.append(f"layer {i + 1} BD changed from {vals['BD']:.2f} to {b:.2f}")
         max_sat = math.floor((1.0 - b / 2.65) * 1000) / 1000.0
         s_ = round(vals["SAT"], 3)
         d = round(vals["DUL"], 3)
@@ -344,10 +376,13 @@ def map_component(comp: dict[str, Any], lat: float, lon: float) -> dict[str, Any
         bd.append(b)
         sat.append(s_)
         dul.append(d)
-        ll15.append(max(ll, 0.005))
+        ll15.append(max(ll, MIN_LL15))
         ks.append(round(max(vals["KS"], 0.1), 2))
     if adjusted:
         notes.append("Adjusted to pass APSIM's soil checks: " + "; ".join(adjusted[:6]) + ".")
+    if borrowed:
+        notes.append("Part of these layers has neither a value nor a texture in SSURGO, so the rest of "
+                     f"the layer stands in for it: {', '.join(borrowed[:8])}.")
     if any(PTF_TAG in v for m in meta.values() for v in m):
         notes.append("Some water limits, BD or KS were blank in SSURGO and were estimated with "
                      "Saxton & Rawls (2006); each layer's metadata says which.")
@@ -370,7 +405,7 @@ def map_component(comp: dict[str, Any], lat: float, lon: float) -> dict[str, Any
     for p in ("Sand", "Silt", "Clay"):
         physical[f"ParticleSize{p}Metadata"] = [SOURCE_TAG] * n \
             if physical[f"ParticleSize{p}"] else None
-    carbon = [round(v / 1.724, 3) for v in om]
+    carbon = [round(v / 1.724, 3) for v in lay["om_r"]]
     organic: dict[str, Any] = {
         "Thickness": th, "Carbon": carbon, "CarbonUnits": "Total",
         "CarbonMetadata": ["SSURGO organic matter / 1.724"] * n,
@@ -407,6 +442,9 @@ def map_component(comp: dict[str, Any], lat: float, lon: float) -> dict[str, Any
         "ASCOrder": None, "ASCSubOrder": None, "ApsoilNumber": None, "NearestTown": None,
         "NaturalVegetation": None, "YearOfSampling": None, "LocationAccuracy": None,
     }
+    notes.append("SSURGO has no runoff or evaporation settings, so CN2Bare, SummerCona, SummerU and "
+                 "the rest are still the old soil's. Its hydrologic group is "
+                 f"{comp.get('hydgrp') or 'not given'}.")
     notes.append("SSURGO has no crop lower limits: every crop gets LL = LL15, KL = 0.06 and "
                  "XF = 1. Organic pools (FBiom, FInert, FOM) use generic cropped-soil values.")
     return {

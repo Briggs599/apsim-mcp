@@ -97,7 +97,13 @@ def column_stats(column: str, values: Sequence, round_to: int = 4) -> ColumnStat
         if not finite:
             return ColumnStat(column=column, n=0, n_missing=n_missing, n_infinite=n_inf)
         n = len(finite)
-        r = lambda x: round(x, round_to)  # noqa: E731
+
+        def r(x: float) -> float:
+            # Below 1, keep significant digits: 0.00003 kg/ha of N2O must not read as 0.
+            if abs(x) < 1e-12:
+                return 0.0  # rounding noise
+            return round(x, round_to) if abs(x) >= 1 else float(f"{x:.{max(round_to, 1)}g}")
+
         return ColumnStat(
             column=column, n=n, n_missing=n_missing,
             min=r(finite[0]), p10=r(percentile(finite, 10)), p50=r(percentile(finite, 50)),

@@ -34,7 +34,24 @@ def parse_answer(text: str, keys: Iterable[str] = ()) -> dict[str, Any] | None:
         pos = text.find("{", stop)
     broken = [m.start() for m in _FENCE.finditer(text, end)
               if not keys or any(f'"{k}"' in text[m.start():] for k in keys)]
+    if keys and not broken:  # one with no fence, or with single quotes
+        broken = re.findall(rf"""\{{[^{{}}]*?["'](?:{'|'.join(map(re.escape, keys))})["']\s*:""", _unread(text[end:]))
     return None if broken else found
+
+
+def _unread(text: str) -> str:
+    """The text without the objects in it that read well."""
+    out, pos = "", 0
+    while (start := text.find("{", pos)) >= 0:
+        try:
+            _, stop = _DECODER.raw_decode(text, start)
+        except (ValueError, RecursionError):
+            stop = start + 1
+            out += text[pos:stop]
+        else:
+            out += text[pos:start]
+        pos = stop
+    return out + text[pos:]
 
 
 # An opening fence followed by an object. Only looked for after the last answer that reads well.
@@ -89,7 +106,8 @@ def grade(case: Case, answer: dict[str, Any] | None, want: dict[str, Any], calls
         out.append((f"ran at most {case.max_sims} simulations", n <= case.max_sims, f"ran {n}"))
     if with_tools and case.held_back:
         first, last = case.held_back
-        peeked = [span for c in calls if (span := _years(c)) and span[0] <= last and span[1] >= first]
+        peeked = [span for c, saved in zip(calls, _saved_edits(calls), strict=True)
+                  if (span := _years(c, saved)) and span[0] <= last and span[1] >= first]
         out.append((f"left {first} to {last} alone", not peeked,
                     "" if not peeked else f"ran {', '.join(f'{a} to {b}' for a, b in peeked)}"))
     return out
@@ -109,24 +127,47 @@ def _used(calls: list[Call], needs: str) -> bool:
     return False
 
 
-def _years(call: Call) -> tuple[int, int] | None:
+def _saved_edits(calls: list[Call]) -> list[list[dict[str, Any]]]:
+    """For each call, the edits its model already had when it was opened. A model saved with save_model and
+    opened again keeps them, but the new session's own list starts empty."""
+    files: dict[Any, list[dict[str, Any]]] = {}     # path -> every edit in the file
+    sessions: dict[str, list[dict[str, Any]]] = {}  # session -> the edits in the file it opened
+    out = []
+    for c in calls:
+        before = sessions.get(str(c.args.get("session_id")), [])
+        out.append(before)
+        if c.ok and c.tool == "save_model":
+            files[c.result.get("path")] = before + (c.result.get("edits") or [])
+        elif c.ok and c.tool == "open_model":
+            sessions[str(c.result.get("session_id"))] = files.get(c.result.get("source"), [])
+    return out
+
+
+def _years(call: Call, saved: list[dict[str, Any]]) -> tuple[int, int] | None:
     """The first and last year a run covered. A model whose clock wasn't changed counts as all years,
     as the bundled examples run up to 2000 or later."""
     if call.tool != "run_model" or not call.ok:
         return None
-    clock = {e["property"]: str(e["to"]) for e in (call.result.get("provenance") or {}).get("edits", [])
-             if str(e.get("target", "")).endswith(".Clock")}
+    edits = saved + ((call.result.get("provenance") or {}).get("edits") or [])
+    clock = {e["property"]: str(e["to"]) for e in edits if str(e.get("target", "")).endswith(".Clock")}
     starts, ends = [clock.get("Start", "0001")], [clock.get("End", "9999")]
-    for f in _factors(call):  # a factor can change the clock too
+    factors = _factors(call)
+    # A factor can change the clock too. If factors are changed one at a time, the model's own value also runs.
+    crossed = _crossed(call) or len(factors) == 1
+    for f in factors:
         path, _, values = str(f.get("spec") or "").partition("=")
         path = (path or str(f.get("path") or "")).strip().lower()
         levels = [v.strip() for v in values.split(",")] if values else [str(v) for v in f.get("values") or []]
         if path.endswith("[clock].start") or path.endswith("clock.start"):
-            starts += levels
+            starts = levels if crossed else starts + levels
         elif path.endswith("[clock].end") or path.endswith("clock.end"):
-            ends += levels
+            ends = levels if crossed else ends + levels
     first, last = ([int(m[0]) for v in vs if (m := re.search(r"\d{4}", v))] for vs in (starts, ends))
-    return min(first), max(last)
+    return min(first, default=1), max(last, default=9999)
+
+
+def _crossed(call: Call) -> bool:
+    return str(call.args.get("permutation")).lower() != "false"  # some clients send text
 
 
 def _factors(call: Call) -> list[dict[str, Any]]:
@@ -143,7 +184,7 @@ def simulations(call: Call) -> int:
         return len(call.args.get("points") or [])
     if call.tool != "run_model":
         return 0
-    factors, each = _factors(call), call.args.get("permutation") is not False
+    factors, each = _factors(call), _crossed(call)
     total = 1 if each or not factors else 0
     for f in factors:
         n = _levels(f)
@@ -176,5 +217,5 @@ async def verify_files(case: Case, answer: dict[str, Any] | None, want: dict[str
         try:
             return await case.verify(tools, answer or {}, want)
         # A bad answer or file fails this attempt. Anything else, such as a server that died, raises.
-        except (ToolError, LookupError, TypeError, ValueError, AttributeError, OSError) as e:
+        except (ToolError, LookupError, TypeError, ValueError, AttributeError, OSError, OverflowError) as e:
             return [("the answer can be checked", False, f"{type(e).__name__}: {e}"[:300])]

@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from apsim_evals import CANARY, cases
-from apsim_evals.case import CATEGORIES, WRONG, all_cases
+from apsim_evals.case import CATEGORIES, STANDIN_ONLY, WRONG, all_cases
 from apsim_evals.checks import NoAnswer
 from apsim_evals.handwritten import is_handwritten
 from apsim_evals.scoring import grade
@@ -68,3 +68,7 @@ def test_every_case_file_has_the_canary():
 
 def test_every_set_but_regression_has_a_budget():
     assert all((c.budget is not None) == (c.set != "regression") for c in CASES)
+
+
+def test_the_evals_left_out_on_real_apsim_exist():
+    assert {c.id for c in CASES} >= STANDIN_ONLY and len(STANDIN_ONLY) == 13  # the README gives the number

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
+from types import SimpleNamespace
 
 import anyio
 import pytest
@@ -12,7 +13,7 @@ from inspect_ai.tool import ToolCall, ToolCallError
 
 from apsim_evals import scoring
 from apsim_evals.case import CASES, all_cases
-from apsim_evals.client import Call
+from apsim_evals.client import Call, Tools
 from apsim_evals.scoring import grade, parse_answer, simulations, verify_files
 from apsim_evals.tasks import tool_log
 
@@ -60,6 +61,15 @@ def test_a_broken_last_answer_is_not_replaced_by_a_draft():
     assert parse_answer(draft + '```JSON\n{"a": 2}\n```') == {"a": 2}
     assert parse_answer(draft + 'So {"a": 3}') == {"a": 3}
     assert parse_answer("[" * 100_000 + '{"a": ' + "[" * 100_000) is None
+
+
+@pytest.mark.parametrize("last", [
+    '{"a": 2,}', '```python\n{"a": 2,}\n```', "```json\n{'a': 2}\n```", '```json\n// final\n{"a": 2,}\n```'])
+def test_a_broken_last_answer_counts_however_it_is_written(last):
+    draft = '```json\n{"a": 1}\n```\n'
+    assert parse_answer(draft + "Corrected:\n" + last, ["a"]) is None
+    assert parse_answer(draft + "I left {'N': 80} as it was.", ["a"]) == {"a": 1}
+    assert parse_answer(draft + 'I ran {"changes": {"a": 90}} to check.', ["a"]) == {"a": 1}
 
 
 def test_only_an_object_with_a_key_asked_for_is_the_answer():
@@ -142,6 +152,26 @@ def test_a_server_that_dies_is_not_scored(monkeypatch, tmp_path):
         anyio.run(verify_files, CASES["limited_best_plan"], {}, {}, "standin", tmp_path)
 
 
+@pytest.mark.parametrize("fault", ["no such node", "infinity"])
+def test_a_bad_file_or_number_fails_the_attempt(monkeypatch, tmp_path, fault):
+    class Session:
+        async def call_tool(self, *_, **__):
+            return SimpleNamespace(structured_content={"ok": True, "node_paths": [".Simulations.Clock"]})
+
+    class Server:
+        def __init__(self, *_): pass
+        async def __aenter__(self): return Tools(Session(), tmp_path)
+        async def __aexit__(self, *_): pass
+
+    async def verify(t, answer, want):
+        return int(float("inf")) if fault == "infinity" else await t.node("s", "Wheat")
+
+    monkeypatch.setattr(scoring, "connect", Server)
+    case = replace(CASES["limited_best_plan"], verify=verify)
+    [(_, ok, _)] = anyio.run(verify_files, case, {}, {}, "standin", tmp_path)
+    assert not ok
+
+
 @pytest.mark.parametrize(("edits", "ok"), [
     ([("Start", "1931-01-01"), ("End", "1970-12-31")], True),
     ([("Start", "1931-01-01"), ("End", "1980-12-31")], False),
@@ -151,6 +181,53 @@ def test_years_kept_back_may_not_be_run(edits, ok):
     call = Call("run_model", {}, {"ok": True, "provenance": {"edits": [
         {"target": ".Simulations.Simulation.Clock", "property": p, "to": v} for p, v in edits]}})
     assert [o for _, o, _ in grade(c, {}, {}, [call])] == [ok]
+
+
+def _kept_back(*calls):
+    c = replace(next(iter(all_cases())), fields={}, needs_tool="", max_sims=None, held_back=(1971, 2000))
+    [(_, ok, _)] = grade(c, {}, {}, list(calls))
+    return ok
+
+
+def _clock(**to):
+    return [{"target": ".Simulations.Simulation.Clock", "property": p, "to": v} for p, v in to.items()]
+
+
+def _run(session, source, edits=(), **args):
+    return Call("run_model", {"session_id": session, **args},
+                {"ok": True, "provenance": {"model_source": source, "edits": list(edits)}})
+
+
+def _reopened(session, path):
+    return Call("open_model", {"source": path}, {"ok": True, "session_id": session, "source": path})
+
+
+def _saved(session, path, edits):
+    return Call("save_model", {"session_id": session}, {"ok": True, "path": path, "edits": edits})
+
+
+def test_a_saved_model_keeps_its_years_when_reopened():
+    old, new = _clock(Start="1931-01-01", End="1970-12-31"), _clock(Start="1971-01-01", End="2000-12-31")
+    start = [_saved("a", "/f/x.apsimx", old), _reopened("b", "/f/x.apsimx")]
+    assert _kept_back(*start, _run("b", "/f/x.apsimx"))
+    assert not _kept_back(*start, _run("b", "/f/x.apsimx", new))
+    assert _kept_back(*start, _saved("b", "/f/y.apsimx", []), _reopened("c", "/f/y.apsimx"), _run("c", "/f/y.apsimx"))
+    # b opened the file before it was overwritten
+    assert _kept_back(*start, _saved("a", "/f/x.apsimx", new), _run("b", "/f/x.apsimx"))
+    assert not _kept_back(*start, _saved("a", "/f/x.apsimx", new), _reopened("c", "/f/x.apsimx"),
+                          _run("c", "/f/x.apsimx"))
+    assert not _kept_back(_reopened("b", "/f/other.apsimx"), _run("b", "/f/other.apsimx"))
+
+
+def test_a_factor_takes_the_place_of_the_models_own_year():
+    end = {"spec": "[Clock].End = 1970-12-31"}
+    other = {"spec": "[Fertilise at sowing].Script.Amount = 0, 80"}
+    start = _clock(Start="1931-01-01")
+    assert _kept_back(_run("a", "Barley", start, factors=[end]))
+    assert _kept_back(_run("a", "Barley", start, factors=[end, other]))
+    # one at a time, the nitrogen runs keep the shipped end
+    assert not _kept_back(_run("a", "Barley", start, factors=[end, other], permutation=False))
+    assert not _kept_back(_run("a", "Barley", start, factors=[{"spec": "[Clock].End = odd"}]))
 
 
 def test_a_factor_on_the_clock_counts_as_running_those_years():

@@ -179,8 +179,15 @@ def fix_tav_amp_file(path: str) -> tuple[Optional[float], Optional[float]]:
     return tav, amp
 
 
-def fill_value_days(path: str) -> dict[str, int]:
-    """Days on which radn, maxt, mint or rain holds a no-data fill value (-99 or below)."""
+def has_weather_columns(text: str) -> bool:
+    """True if the header row names radn, maxt, mint and rain. APSIM can't run without them."""
+    return any({"radn", "maxt", "mint", "rain"} <= set(line.split("!")[0].lower().split())
+               for line in text.splitlines()[:200])
+
+
+def fill_value_days(path: str, years: Optional[tuple[int, int]] = None) -> dict[str, int]:
+    """Days on which radn, maxt, mint or rain holds a no-data fill value (-99 or below), in
+    ``years`` (first, last) if given."""
     names: list[str] = []
     out: dict[str, int] = {}
     with open(path, encoding="utf-8", errors="replace") as f:
@@ -191,7 +198,10 @@ def fill_value_days(path: str) -> dict[str, int]:
                 if "radn" in low and "maxt" in low:
                     names = low
                 continue
-            for name, text in zip(names, parts, strict=False):
+            row = dict(zip(names, parts, strict=False))
+            if years and row.get("year", "").isdigit() and not years[0] <= int(row["year"]) <= years[1]:
+                continue
+            for name, text in row.items():
                 if name in ("radn", "maxt", "mint", "rain"):
                     try:
                         if float(text) <= -99:

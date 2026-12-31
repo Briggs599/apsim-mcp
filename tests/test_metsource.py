@@ -168,6 +168,17 @@ def test_http_get_http_error_body(monkeypatch):
         metsource.http_get("https://example.org/", "Svc")
 
 
+def test_http_get_reply_cut_off_part_way(monkeypatch):
+    import http.client
+    import urllib.request
+
+    def cut(req, timeout):
+        raise http.client.IncompleteRead(b"half", 100)
+    monkeypatch.setattr(urllib.request, "urlopen", cut)
+    with pytest.raises(WeatherDownloadError, match="Svc.*IncompleteRead"):
+        metsource.http_get("https://example.org/", "Svc")
+
+
 def test_net_timeout_env(monkeypatch):
     monkeypatch.setenv("APSIM_MCP_NET_TIMEOUT", "7")
     assert metsource.net_timeout() == 7.0

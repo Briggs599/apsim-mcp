@@ -148,6 +148,43 @@ def test_power_error_reply_names_the_source_and_point(tmp_path):
         engine.set_weather_web(Refused(), *DALBY, out_dir=str(tmp_path))
 
 
+class GappyWeatherModel(FakeWeatherModel):
+    """Attaches the download as apsimNGpy does, and POWER has one day without radiation."""
+
+    def __init__(self):
+        super().__init__()
+        self.weather = types.SimpleNamespace(FileName="%root%/Examples/WeatherFiles/Dalby.met")
+        self.Simulations = types.SimpleNamespace(FindByPath=lambda path: self.weather)
+
+    def inspect_model(self, model_type, fullpath=True, scope=_MISSING):
+        if model_type == "Models.Climate.Weather":
+            return [".Simulations.Simulation.Weather"]
+        return super().inspect_model(model_type, fullpath)
+
+    def get_weather_from_web(self, lonlat, start, end, simulations=_MISSING, source="nasa",
+                             filename=None):
+        super().get_weather_from_web(lonlat, start, end, source=source, filename=filename)
+        with open(filename) as f:
+            text = f.read()
+        with open(filename, "w") as f:
+            f.write(text.replace(f"{end} 365 20.0", f"{end} 365 -999"))
+        self.weather.FileName = filename
+
+
+def test_refused_download_does_not_stay_attached(tmp_path):
+    m = GappyWeatherModel()
+    with pytest.raises(RuntimeError, match=r"radn on 1 day.*The model keeps the weather it had\."):
+        engine.set_weather_web(m, *DALBY, out_dir=str(tmp_path))
+    assert m.weather.FileName == "%root%/Examples/WeatherFiles/Dalby.met"
+
+
+def test_refused_download_says_so_when_the_old_weather_cannot_be_put_back(tmp_path):
+    m = GappyWeatherModel()
+    m.Simulations = None   # the nodes can't be reached
+    with pytest.raises(engine.WeatherNotRestored, match="now points at that unusable file"):
+        engine.set_weather_web(m, *DALBY, out_dir=str(tmp_path))
+
+
 def test_set_weather_tool_explains_the_1984_limit(monkeypatch, tmp_path):
     reg = SessionRegistry()
     monkeypatch.setattr(primitives, "REGISTRY", reg)
@@ -411,6 +448,14 @@ def test_point_soil_failure_is_reported(points_engine, monkeypatch):
     assert "no data" in row["soil_error"]
 
 
+def test_point_without_values_says_why(points_engine, monkeypatch):
+    empty = types.SimpleNamespace(tolist=lambda: [float("nan")])
+    frame = type("Frame", (), {"columns": ["Yield"], "__getitem__": lambda self, k: empty})()
+    monkeypatch.setattr(engine, "results_frame", lambda m, report_name=None: frame)
+    row = engine.run_points("Wheat", [{"lat": -27.18, "lon": 151.26}], "Yield")[0]
+    assert row["ok"] is False and "'Yield' has no values" in row["error"]
+
+
 def test_point_fails_when_clock_not_aligned(points_engine, monkeypatch):
     monkeypatch.setattr(engine, "set_weather_web", lambda *a, **k: {
         "start": 2015, "end": 2018, "clock_aligned": False, "clock_error": "no Clock node"})
@@ -651,4 +696,36 @@ def test_engine_dalby_weather_and_soil():
     finally:
         if sid:
             primitives.close_model(sid)
+        os.chdir(cwd)
+
+
+@pytest.mark.engine
+def test_engine_refused_download_does_not_stay_attached(tmp_path, monkeypatch):
+    """On a real Weather node: the shipped '%root%...' name comes back after a refusal."""
+    pytest.importorskip("apsimNGpy")
+    if not os.environ.get("APSIM_BIN_PATH"):
+        pytest.skip("set APSIM_BIN_PATH to run the real engine")
+    if engine.low_disk_volumes(engine.min_free_gb()):
+        pytest.skip("disk below the engine floor (APSIM_MCP_MIN_FREE_GB)")
+    cwd = os.getcwd()
+    opened = primitives.open_model("Wheat", "example")
+    assert opened.ok, opened.error
+    try:
+        model = primitives.REGISTRY.get(opened.session_id).model
+        before = engine._weather_files(model)
+        assert before and all(before.values())
+
+        def download(lonlat, start, end, source="nasa", filename=None):
+            _write_met(filename, lonlat, start, end)
+            with open(filename, "a") as f:
+                f.write(f"{end + 1} 1 -999 26.0 14.0 0.0\n")
+            model.replace_met_file(weather_file=filename)
+            assert engine._weather_files(model) != before
+
+        monkeypatch.setattr(model, "get_weather_from_web", download)
+        with pytest.raises(RuntimeError, match="keeps the weather it had"):
+            engine.set_weather_web(model, *DALBY, start=1990, end=1991, out_dir=str(tmp_path))
+        assert engine._weather_files(model) == before
+    finally:
+        primitives.close_model(opened.session_id)
         os.chdir(cwd)

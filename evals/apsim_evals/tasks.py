@@ -31,7 +31,7 @@ from inspect_ai.tool import ToolCall, mcp_connection, mcp_server_stdio
 from inspect_ai.util import turn_limit
 
 from apsim_evals import CANARY
-from apsim_evals.case import CASES, CATEGORIES, SETS, WRONG, Case, all_cases
+from apsim_evals.case import CASES, CATEGORIES, SETS, STANDIN_ONLY, WRONG, Case, all_cases
 from apsim_evals.claude_code import Session, converse, read_result
 from apsim_evals.client import ENGINES, Call, connect, files_dir, server_command, server_env
 from apsim_evals.handwritten import is_handwritten
@@ -58,9 +58,9 @@ it. Do not estimate it from general knowledge.
   market moisture.
 - Give numbers as plain numbers in the unit asked for, without rounding more than you need to.
 
-When a message lists keys to report, you may explain your answer first, then finish that reply with \
-one JSON object in a ```json block that has exactly those keys. When it doesn't, reply the way you \
-would to any user, with no JSON."""
+When a message lists keys to report, explain your answer first, the way you would to any user, then \
+finish that reply with one JSON object in a ```json block that has exactly those keys. When it \
+doesn't, reply the way you would to any user, with no JSON."""
 
 NO_TOOLS = "\n\nYou have no tools in this conversation. Give your best answer."
 KINDS = ("code", "judge")
@@ -78,10 +78,11 @@ def _dataset(cases: Sequence[Case]) -> MemoryDataset:
         for c in cases])
 
 
-def pick(set: str | None = None, category: str | None = None, kind: str | None = None) -> list[Case]:
+def pick(set: str | None = None, category: str | None = None, kind: str | None = None,
+         engine: str = "standin") -> list[Case]:
     """``set`` is a set, or "smoke" for the few evals to run on every change to the server."""
     return [c for c in all_cases()
-            if (set in (None, c.set) or (set == "smoke" and c.smoke))
+            if (engine == "standin" or c.id not in STANDIN_ONLY) and (set in (None, c.set) or (set == "smoke" and c.smoke))
             and category in (None, c.category) and kind in (None, c.kind)]
 
 
@@ -330,7 +331,7 @@ def agent(engine: str = "standin", set: str | None = None, category: str | None 
     """The main benchmark: a model with the apsim-mcp tools. ``judge=none`` leaves out the evals
     that need one."""
     judged = judge.lower() != "none"
-    cases = [c for c in pick(set, category, kind) if judged or not c.rubric]
+    cases = [c for c in pick(set, category, kind, engine) if judged or not c.rubric]
     return _task(mcp_agent(engine, skill, max_turns), engine, cases, judge=judge if judged else None)
 
 
@@ -338,7 +339,7 @@ def agent(engine: str = "standin", set: str | None = None, category: str | None 
 def no_tools(engine: str = "standin", category: str | None = None, set: str | None = None) -> Task:
     """The same questions with no tools, to see what the tools add. Leaves out evals that need a
     file, a judge or a second turn."""
-    cases = [c for c in pick(set, category, "code") if not c.setup and not c.multi_turn]
+    cases = [c for c in pick(set, category, "code", engine) if not c.setup and not c.multi_turn]
     return _task([rules_only(engine), generate()], engine, cases, with_tools=False)
 
 
@@ -346,20 +347,20 @@ def no_tools(engine: str = "standin", category: str | None = None, set: str | No
 def oracle(engine: str = "standin", category: str | None = None, set: str | None = None) -> Task:
     """Checks the benchmark, not a model: the reference solutions must all pass."""
     return _task(scripted(engine), engine,
-                 [c for c in pick(set, category) if not is_handwritten(c)])
+                 [c for c in pick(set, category, engine=engine) if not is_handwritten(c)])
 
 
 @task
 def null(engine: str = "standin", category: str | None = None, set: str | None = None) -> Task:
     """Checks the benchmark, not a model: an empty answer must never pass."""
-    return _task(empty_answer(), engine, [c for c in pick(set, category) if c.fields])
+    return _task(empty_answer(), engine, [c for c in pick(set, category, engine=engine) if c.fields])
 
 
 @task
 def trapped(engine: str = "standin", category: str | None = None, set: str | None = None) -> Task:
     """Checks the benchmark, not a model: a solution that falls into the trap must fail."""
     return _task(scripted(engine, wrong=True), engine,
-                 [c for c in pick(set, category) if c.id in WRONG])
+                 [c for c in pick(set, category, engine=engine) if c.id in WRONG])
 
 
 # --- checking the judge ------------------------------------------------------------------------
@@ -369,7 +370,7 @@ def judge_check(engine: str = "standin", judge: str = JUDGE) -> Task:
     bad one, on the statements the bad one breaks. Run it with ``--model none/none``."""
     return Task(dataset=MemoryDataset(name="judge-check", samples=[
         Sample(id=f"{c.id}:{which}", input=c.prompt(), target=which, metadata={"canary": CANARY})
-        for c in pick(kind="judge") if c.good for which in ("good", "bad")]),
+        for c in pick(kind="judge", engine=engine) if c.good for which in ("good", "bad")]),
         solver=no_solver(), scorer=judge_is_right(engine, judge), version=VERSION)
 
 

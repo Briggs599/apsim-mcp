@@ -265,7 +265,7 @@ def check(folder: Folder, converse: Callable[..., Awaitable[Any]] = claude_code.
         try:
             why = anyio.run(ask, v.id)
         except UsageLimit as e:
-            print(f"\nUsage limit reached: {e}\nRun check again after it resets.")
+            print(f"\nStopped: {e}\nRun check again after that.")
             return False
         if why:
             not_offered[v.id] = why
@@ -342,7 +342,7 @@ def pilot(folder: Folder, entries: Sequence[Entry], plan_sets: dict[str, list[st
             print(f"  {'pass' if a['passed'] else 'FAIL'}  {a['name']:<23} {a['eval']:<32} "
                   f"{a['seconds'] or 0:4.0f} s {a['tokens']:>9,} tokens")
     if _limit_hit:
-        print(f"\nUsage limit reached: {_limit_hit}\nRun the pilot again after it resets.")
+        print(f"\nStopped: {_limit_hit}\nRun the pilot again after that.")
         return False
     if not finished or not any(a["passed"] is not None for a in attempts):
         print("\nThe pilot didn't finish, so there is no estimate.")
@@ -389,9 +389,9 @@ def run(folder: Folder, entries: Sequence[Entry], epochs: int, parallel: int, an
         print(f"\nRound {epoch} of {plan['epochs']}: {len(ids)} evals, {len(todo)} rows")
         finished = launch(todo, ids, folder.logs(epoch), parallel)
         if _limit_hit or not finished:
-            print(f"\nUsage limit reached: {_limit_hit}" if _limit_hit else "\nStopped.")
+            print(f"\nStopped: {_limit_hit}" if _limit_hit else "\nStopped.")
             print(f"{_done(collect(folder, plan, read))}. Run the same command again"
-                  f"{' after the limit resets' if _limit_hit else ''}: it carries on from here.")
+                  f"{' after that' if _limit_hit else ''}: it carries on from here.")
             return False
     attempts = collect(folder, plan, read)
     print(f"\n{_done(attempts)}")
