@@ -177,6 +177,20 @@ def test_soil_descriptive_fields():
     assert s["Latitude"] == -28.127 and s["RecordNumber"] == 2
 
 
+def test_blank_descriptive_fields_clear_the_old_soils_text():
+    xml = _read("fullsoil_billa_billa_no036.xml").replace(b"Vertosol", b"")
+    s = apsoil.map_soil(apsoil.parse_full_soils(xml)[0][1])["soil"]
+    assert s["ASCOrder"] is None
+
+
+def test_missing_soil_water_and_blank_organic_layers_are_noted():
+    soil = apsoil.parse_full_soils(_read("fullsoil_billa_billa_no036.xml"))[0][1]
+    soil.remove(soil.find("SoilWater"))
+    soil.find("SoilOrganicMatter").find("OC")[-1].text = "NaN"
+    notes = " ".join(apsoil.map_soil(soil)["notes"])
+    assert "no SoilWater section" in notes and "blank layers in Carbon;" in notes
+
+
 def test_missing_organic_carbon_fails():
     xml = _read("fullsoil_billa_billa_no036.xml")
     start, end = xml.index(b"<OC>"), xml.index(b"</OC>") + len(b"</OC>")
@@ -266,6 +280,12 @@ def test_pawc_stops_at_first_zero_xf():
     faba = _no036()["crops"]["fababean"]
     # layers 6-7 have XF 0: 34.5 + 36 + 42 + 33 + 15
     assert apsoil.pawc_mm(p["Thickness"], faba["LL"], p["DUL"], faba["XF"]) == pytest.approx(160.5)
+
+
+def test_pawc_is_unknown_when_a_layer_is_blank():
+    nan = float("nan")
+    assert apsoil.pawc_mm([100, 100], [0.1, nan], [0.3, 0.3]) is None
+    assert apsoil.pawc_mm([100, 100], [0.1, nan], [0.3, 0.3], [1, 0]) == pytest.approx(20)
 
 
 def test_fraction_full_and_initial_water_round_trip():

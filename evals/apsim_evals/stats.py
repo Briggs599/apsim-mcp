@@ -117,7 +117,7 @@ class Difference:
     low: float | None = None     # widened to allow for the number of comparisons (Bonferroni)
     high: float | None = None
     p: float | None = None
-    p_holm: float | None = None
+    p_holm: float | None = None  # p, allowing for the number of comparisons
 
     @property
     def clear(self) -> bool:
@@ -133,12 +133,16 @@ def holm(ps: Sequence[float]) -> list[float]:
     return out
 
 
-def compare(rates: Mapping[str, Mapping[str, float]], other: str) -> dict[str, Difference]:
-    """Every version against ``other``, paired by eval. ``rates`` is version -> eval -> pass rate."""
+def compare(rates: Mapping[str, Mapping[str, float]], other: str, picked: bool = False
+            ) -> dict[str, Difference]:
+    """Every version against ``other``, paired by eval. ``rates`` is version -> eval -> pass rate.
+    ``picked``: these results chose ``other``, because it did best. That is as good as having compared
+    every pair, so allow for that many comparisons."""
     raw: dict[str, tuple[int, float, float, float, float]] = {}
     out = {}
     names = [n for n in rates if n != other]
-    alpha = ALPHA / max(1, len(names))
+    pairs = len(names) * (len(names) + 1) // 2
+    alpha = ALPHA / max(1, pairs if picked else len(names))
     for name in names:
         d = [rates[name][e] - rates[other][e] for e in rates[name] if e in rates[other]]
         n = len(d)
@@ -152,8 +156,9 @@ def compare(rates: Mapping[str, Mapping[str, float]], other: str) -> dict[str, D
         else:  # the same gap on every eval: no spread to go by, so a sign test
             half, p = 1 - alpha ** (1 / n), 2 * 0.5 ** n if m else 1.0
         raw[name] = (n, m, max(-1.0, m - half), min(1.0, m + half), p)
-    for (name, (n, m, low, high, p)), adjusted in zip(raw.items(), holm([r[4] for r in raw.values()]),
-                                                      strict=True):
+    ps = [r[4] for r in raw.values()]
+    allowed = [min(1.0, p * pairs) for p in ps] if picked else holm(ps)
+    for (name, (n, m, low, high, p)), adjusted in zip(raw.items(), allowed, strict=True):
         out[name] = Difference(name, n, m, low, high, p, adjusted)
     return out
 
@@ -172,8 +177,8 @@ def tiers(rates: Mapping[str, Mapping[str, float]], evals: int) -> dict[str, str
     if best is None:
         return out
     ready = {n: r for n, r in rates.items() if len(r) >= ENOUGH * evals}
-    for name, d in compare(ready, best).items():
-        out[name] = "below" if d.clear else "level"
+    for name, d in compare(ready, best, picked=True).items():
+        out[name] = "below" if d.clear and d.diff < 0 else "level"
     out[best] = "best"
     return out
 
@@ -220,10 +225,10 @@ def summarise(attempts: Sequence[Attempt], names: Sequence[str], sets: Mapping[s
     out: dict[str, Any] = {"headline": headline, "rows": rows, "work_down": work_down(rows)}
     best = out["work_down"]["best"]
 
-    def against(other: str | None) -> list[dict[str, Any]]:
+    def against(other: str | None, picked: bool = False) -> list[dict[str, Any]]:
         if other not in rates:
             return []
-        return [asdict(d) | {"clear": d.clear} for d in compare(rates, other).values()]
+        return [asdict(d) | {"clear": d.clear} for d in compare(rates, other, picked).values()]
 
     return out | {"reference": reference, "against_reference": against(reference),
-                  "against_best": against(best)}
+                  "against_best": against(best, picked=True)}

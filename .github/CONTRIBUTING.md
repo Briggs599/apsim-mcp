@@ -5,7 +5,7 @@ issue first so we can agree on the approach.
 
 ## Setup
 
-You need Python 3.11 to 3.13 and [uv](https://docs.astral.sh/uv/).
+You need Python 3.11 to 3.14 and [uv](https://docs.astral.sh/uv/).
 
 ```bash
 git clone https://github.com/Briggs599/apsim-mcp
@@ -36,8 +36,9 @@ uv run apsim-mcp-doctor          # check the install first
 APSIM_BIN_PATH=... uv run pytest -q -m engine
 ```
 
-CI runs only the pure tests. If your change touches `engine.py` or anything that talks to APSIM,
-run the engine tests on your own machine and say so in the PR.
+CI also runs the engine tests, on APSIM 2026.7 on Linux, but a failure there doesn't block a PR yet.
+If your change touches `engine.py` or anything that talks to APSIM, run them on your own machine too
+and say so in the PR.
 
 Where code goes:
 

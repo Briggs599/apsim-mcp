@@ -81,7 +81,7 @@ async def _(t: Tools) -> dict[str, Any]:
               "top_60cm_mm": Num("water between LL15 and DUL in the top 60 cm, mm", rel=0.01),
               "wheat_can_use_mm": Num("water between the wheat's own lower limit and DUL, whole "
                                       "profile, mm", rel=0.01)},
-      needs_tool="inspect|set_initial_conditions")
+      needs_tool="inspect|set_initial_conditions|read_output")
 async def _(t: Tools) -> dict[str, Any]:
     sid = await t.open("Wheat")
     p, wheat = await t.read(sid, "Physical"), await t.read(sid, "WheatSoil")

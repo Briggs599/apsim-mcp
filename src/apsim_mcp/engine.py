@@ -959,6 +959,30 @@ def check_power_years(start: int, end: int, how: str) -> None:
             f"{last} or earlier.")
 
 
+def _weather_files(model: Any) -> dict[str, str]:
+    """``{node path: file name}`` for every Weather node. {} if they can't be read."""
+    try:
+        return {p: node_at(model, p).FileName
+                for p in list_of_type(model, "Models.Climate.Weather", fullpath=True)}
+    except Exception:
+        return {}
+
+
+class WeatherNotRestored(RuntimeError):
+    """A download was refused, and the model is left pointing at the unusable file."""
+
+
+def _restore_weather_files(model: Any, files: dict[str, str]) -> bool:
+    """Put back the names ``_weather_files`` read. False if that wasn't possible. They are set
+    on the nodes because apsimNGpy's own setters can't take a shipped '%root%...' name."""
+    try:
+        for path, name in files.items():
+            node_at(model, path).FileName = name
+    except Exception:
+        return False
+    return bool(files) and _weather_files(model) == files
+
+
 @_engine_locked
 def set_weather_web(model: Any, lat: float, lon: float,
                     start: Optional[int] = None, end: Optional[int] = None,
@@ -989,6 +1013,7 @@ def set_weather_web(model: Any, lat: float, lon: float,
     os.makedirs(folder, exist_ok=True)
     name = f"{source}_{float(lat):.4f}_{float(lon):.4f}_{s}-{e}_{uuid.uuid4().hex[:8]}.met"
     path = os.path.abspath(os.path.join(folder, name))
+    before = _weather_files(model)
     try:
         model.get_weather_from_web(lonlat=(float(lon), float(lat)), start=s, end=e,
                                    source=source, filename=path)
@@ -1005,10 +1030,15 @@ def set_weather_web(model: Any, lat: float, lon: float,
     if os.path.isfile(path):
         gaps = metfile.fill_value_days(path)
         if gaps:
-            raise RuntimeError(
+            # get_weather_from_web has already attached the file, so put the old one back.
+            restored = _restore_weather_files(model, before)
+            kept = ("The model keeps the weather it had" if restored
+                    else "The model now points at that unusable file, so attach other weather "
+                         "or reopen the model before you run it")
+            raise (RuntimeError if restored else WeatherNotRestored)(
                 f"{source} returned no data for " + ", ".join(
                     f"{c} on {n} day(s)" for c, n in gaps.items())
-                + f" in {s}-{e}. The weather was not usable; try other years.")
+                + f" in {s}-{e}. The weather was not usable; try other years. {kept}.")
         tav, amp = metfile.fix_tav_amp_file(path)
     aligned: Optional[bool] = None
     why: Optional[str] = None
@@ -1475,6 +1505,8 @@ def run_points(
             row["n_rows"] = len(vals)
             row[variable] = _reduce(vals, agg)
             row["ok"] = row[variable] is not None
+            if not row["ok"]:
+                row["error"] = f"the run finished but '{variable}' has no values (no harvest?)"
         except Exception as e:
             # Shorter than a single run's error: up to 60 of these share one response.
             row["error"] = format_error(e, limit=600)

@@ -11,7 +11,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Install the client for the model you want to test, e.g. `uv sync --extra anthropic`.
+# The claude-code/ models need none of these. They are only for testing a model without Claude Code.
 anthropic = ["anthropic"]
 openai = ["openai"]
 google = ["google-genai"]

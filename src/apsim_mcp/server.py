@@ -13,6 +13,7 @@ import base64
 import json
 import os
 import re
+import sys
 from typing import Annotated, Any, Literal, Optional, Union
 
 import anyio.from_thread
@@ -300,16 +301,15 @@ def _parse_dotenv_line(line: str) -> Optional[tuple[str, str]]:
         line = line[len("export "):].lstrip()
     if not line or line.startswith("#") or "=" not in line:
         return None
-    key, val = (part.strip() for part in line.split("=", 1))
+    key, raw = line.split("=", 1)
+    key, val = key.strip(), raw.strip()
     if not key:
         return None
     if val[:1] in ("'", '"'):
         end = val.find(val[0], 1)
         val = val[1:end] if end != -1 else val[1:]
     else:
-        m = re.search(r"\s#", val)
-        if m:
-            val = val[:m.start()].rstrip()
+        val = re.split(r"\s#", raw, maxsplit=1)[0].strip()
     return key, val
 
 
@@ -324,11 +324,17 @@ def load_dotenv(path: Optional[str] = None) -> None:
         if real in seen or not os.path.isfile(p):
             continue
         seen.add(real)
-        with open(p, encoding="utf-8-sig") as fh:
-            for line in fh:
-                kv = _parse_dotenv_line(line)
-                if kv:
-                    os.environ.setdefault(*kv)
+        try:
+            with open(p, encoding="utf-8-sig") as fh:
+                lines = fh.readlines()
+        except (OSError, UnicodeError) as e:
+            print(f"apsim-mcp: skipped {p}, which could not be read ({type(e).__name__}). Save "
+                  "it as UTF-8 text.", file=sys.stderr)
+            continue
+        for line in lines:
+            kv = _parse_dotenv_line(line)
+            if kv:
+                os.environ.setdefault(*kv)
 
 
 def build_server() -> FastMCP:
@@ -565,7 +571,8 @@ def build_server() -> FastMCP:
             table: A table name from run_model's result.
             by: Columns to match rows on, e.g. ["year"] or "N". Default: the factor columns
                 both runs share, plus the year (from a year column or a date such as
-                Clock.Today).
+                Clock.Today). These are calendar years: if the change moves harvest across
+                1 January, the same year is a different season in each run.
             agg: How to reduce each group in each run before matching.
         """
         return primitives.compare_runs(
@@ -634,8 +641,9 @@ def build_server() -> FastMCP:
             mode: 'point' to download data for a place, 'met_file' to use a .met file.
             lat: Latitude for mode='point'.
             lon: Longitude for mode='point'.
-            start: First year. For NASA POWER, 1984 or later. Give start and end, or neither.
-            end: Last year.
+            start: First year, for mode='point'. For NASA POWER, 1984 or later. Give start and
+                end, or neither.
+            end: Last year, for mode='point'.
             met_path: Path to a .met file for mode='met_file'.
             source: 'nasa' (NASA POWER, worldwide), 'silo' (SILO, Australia only),
                 'daymet' (Daymet, North America, Hawaii and Puerto Rico), 'era5' (ERA5 via
@@ -880,7 +888,6 @@ def _warm_engine() -> None:
     hangs on a full disk) and pins scratch off the system drive, so a missing or low-disk
     engine just logs and lets the server start; tools then fail closed per call. Skip with
     APSIM_MCP_NO_WARMUP=1 (e.g. to serve non-engine use faster)."""
-    import sys
     import time
 
     if os.environ.get("APSIM_MCP_NO_WARMUP"):

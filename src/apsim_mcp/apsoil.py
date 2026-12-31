@@ -171,15 +171,16 @@ def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
 def pawc_mm(thickness: list[float], ll: list[float], dul: list[float],
             xf: Optional[list[float]] = None) -> Optional[float]:
     """Plant available water capacity (mm): sum of max(DUL - LL, 0) x thickness. As in
-    APSIM, layers at and below the first XF of 0 add nothing. None if lengths differ."""
+    APSIM, layers at and below the first XF of 0 add nothing. None if lengths differ or a
+    layer that counts has a blank."""
     if not thickness or not ll or not dul or not (len(thickness) == len(ll) == len(dul)):
         return None
-    total, blocked = 0.0, False
+    total = 0.0
     for i, th in enumerate(thickness):
         if xf is not None and i < len(xf) and xf[i] == 0:
-            blocked = True
-        if blocked or _isnan(ll[i]) or _isnan(dul[i]) or _isnan(th):
-            continue
+            break
+        if _isnan(ll[i]) or _isnan(dul[i]) or _isnan(th):
+            return None
         total += max(dul[i] - ll[i], 0.0) * th
     return total
 
@@ -469,6 +470,10 @@ def map_soil(soil: ET.Element, full_name: Optional[str] = None) -> dict[str, Any
     }
     if not _isnan(root_cn):
         organic["FOMCNRatio"] = root_cn
+    gaps = [k for k in ("Carbon", "FBiom", "FInert") if any(_isnan(v) for v in organic[k])]
+    if gaps:
+        notes.append(f"APSoil has blank layers in {', '.join(gaps)}; fill them on the Organic node "
+                     "before trusting nitrogen or carbon results.")
 
     ph = _doubles(analysis, "PH")
     c_th = a_th or th
@@ -504,13 +509,17 @@ def map_soil(soil: ET.Element, full_name: Optional[str] = None) -> dict[str, Any
                 water_balance[prop] = _num(raw)
         if _all_nan(water_balance["SWCON"]):
             water_balance["SWCON"] = None
+    else:
+        notes.append("APSoil has no SoilWater section for this soil; the model keeps the runoff, "
+                     "evaporation and drainage settings it had.")
 
     info: dict[str, Any] = {}
     for f in _SOIL_FIELDS:
         raw = _text(soil, f)
         if raw is None:
-            continue
-        if f in ("Latitude", "Longitude"):
+            if f not in ("Latitude", "Longitude", "RecordNumber"):  # numbers can't be cleared
+                info[f] = None  # else the old soil's text stays
+        elif f in ("Latitude", "Longitude"):
             info[f] = _num(raw)
         elif f == "RecordNumber":
             try:

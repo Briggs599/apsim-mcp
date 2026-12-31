@@ -79,6 +79,19 @@ def test_box_x_is_used_as_categories():
     assert c.group_by == ["N"] and c.x is None and len(c.groups) == 4
 
 
+@pytest.mark.parametrize("kind", ["box", "bar"])
+def test_x_with_group_by_splits_by_both(kind):
+    df = pd.DataFrame({"N": [0, 0, 80, 80], "Pop": [60, 120, 60, 120], "v": [1.0, 2.0, 3.0, 4.0]})
+    c = plotting.render(df, kind, y="v", x="Pop", group_by="N")
+    assert c.group_by == ["Pop", "N"] and len(c.groups) == 4
+
+
+def test_season_labels_are_not_read_as_numbers():
+    df = pd.DataFrame({"S": ["2020_21", "2019_20"], "v": [1.0, 2.0]})
+    c = plotting.render(df, "bar", y="v", group_by="S")
+    assert [g["group"] for g in c.groups] == ["2019_20", "2020_21"]
+
+
 def test_line_defaults_to_date_column_and_parses_timestamps():
     c = plotting.render(_daily(), "line", y="ESW", group_by="N")
     assert c.x == "Clock.Today" and c.title == "ESW over time by N"
@@ -88,6 +101,10 @@ def test_line_defaults_to_date_column_and_parses_timestamps():
 def test_line_without_group_notes_repeated_x():
     c = plotting.render(_daily(), "line", y="ESW")
     assert any("group_by" in n for n in c.notes)
+    two = pd.concat([_daily().assign(Pop=p) for p in (60, 120)])
+    assert any("within a group" in n for n in plotting.render(two, "line", y="ESW",
+                                                              group_by="N").notes)
+    assert not plotting.render(two, "line", y="ESW", group_by=["N", "Pop"]).notes
 
 
 def test_line_needs_a_date_column_or_x():
@@ -144,11 +161,14 @@ def test_cdf_exceedance_values():
     # Exceeded in 80% of cases = the 20th percentile; in 20% of cases = the 80th.
     assert g["exceeded_80pct"] < g["median"] < g["exceeded_20pct"]
     assert c.title == "Probability of exceeding a given v"
+    # The quoted values sit on the drawn curve, which uses rank / (n + 1).
+    g = plotting.render(pd.DataFrame({"v": [10.0, 20.0, 30.0, 40.0]}), "cdf", y="v").groups[0]
+    assert (g["exceeded_80pct"], g["exceeded_20pct"]) == (10.0, 40.0)
 
 
 @pytest.mark.parametrize("col,label", [
     ("yield_kg_ha", "Yield (kg/ha)"),
-    ("Yield", "Yield (kg/ha)"),
+    ("Yield", "Yield"),      # could be kg/ha or t/ha
     ("N_kg_ha", "N (kg/ha)"),
     ("grain_protein_pct", "Grain protein (%)"),
     ("Wheat.Grain.Wt", "Wheat.Grain.Wt (g/m²)"),

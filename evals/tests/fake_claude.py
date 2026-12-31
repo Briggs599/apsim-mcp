@@ -5,6 +5,7 @@ FAKE_REPLY is the text of every reply. FAKE_MODE makes it misbehave."""
 import json
 import os
 import sys
+import time
 
 args, mode = sys.argv[1:], os.environ.get("FAKE_MODE", "")
 model = args[args.index("--model") + 1]
@@ -23,8 +24,13 @@ def result(**more):
 for n, line in enumerate(sys.stdin):
     assert json.loads(line)["message"]["role"] == "user"
     say(type="system", subtype="init", claude_code_version="0.0.0", model=model,
+        apiKeySource="/login managed key" if mode == "api key" else "none",
         tools=[] if mode == "no tools" else tools + (["Bash"] if mode == "extra tool" else []),
         mcp_servers=[{"name": "apsim-mcp", "status": "failed"}] if mode == "no tools" else [])
+    if mode == "extra usage":
+        say(type="rate_limit_event", rate_limit_info={"status": "rejected", "isUsingOverage": True})
+    if mode == "stalls" and n == 1:
+        time.sleep(60)
     if mode == "limit":
         result(is_error=True, result="You've hit your session limit · resets 3pm")
         break

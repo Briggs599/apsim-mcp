@@ -27,6 +27,7 @@ import math
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field
+from datetime import date, timedelta
 from typing import Any, Optional
 
 from .summary import percentile
@@ -139,6 +140,11 @@ class CurveFit:
         if prices:
             out["eonr"] = _r(self.eonr(*prices), 1)
         return out
+
+
+def _at_top(optimum: float, lo: float, hi: float) -> bool:
+    """True when the curve is still climbing at the top tested rate."""
+    return optimum >= hi - 0.005 * (hi - lo)
 
 
 def _solve_at(model: str, xs: Sequence[float], ys: Sequence[float], join: float
@@ -273,6 +279,39 @@ def _year_of(v: Any) -> Optional[int]:
     return int(m.group(1)) if m else None
 
 
+_DAY_RE = re.compile(r"^\s*\d{4}-(\d\d)-(\d\d)")
+
+
+def _day_of(v: Any) -> Optional[int]:
+    """Day of the year (1-366, 1 March always 61) from a date-like value, or None."""
+    m = _DAY_RE.match(str(v))
+    try:
+        return date(2000, int(m[1]), int(m[2])).timetuple().tm_yday if m else None
+    except ValueError:
+        return None
+
+
+def _seasons_over_new_year(dates: list, years: list) -> tuple[list, Optional[str]]:
+    """Seasons for harvests that straddle 1 January. On calendar years, crops cut on 13 January
+    and 9 December 1978 would be averaged into one season. When the harvest days run across
+    New Year (at most 60 days between the last one of a year and the first one of the next)
+    and leave at least half the year free, start the season after that free gap instead.
+    Anything else keeps its calendar years. Returns (season per row, note or None)."""
+    of_row = [_day_of(d) for d in dates]
+    days = sorted({d for d in of_row if d is not None})
+    if len(days) < 2 or days[0] + 366 - days[-1] > 60:
+        return years, None
+    gap, last, first = max((b - a, a, b) for a, b in zip(days, days[1:], strict=False))
+    if gap < 183:
+        return years, None
+    seasons = [y - 1 if y is not None and d is not None and d < first else y
+               for y, d in zip(years, of_row, strict=True)]
+    start, end = (f"{x.day} {x:%B}" for x in (date(2000, 1, 1) + timedelta(n - 1)
+                                              for n in (first, last)))
+    return seasons, (f"Harvests run across 1 January ({start} to {end}), so a harvest after New "
+                     "Year is counted in the season of the year before.")
+
+
 def _plausible_years(vals: list) -> Optional[list[Optional[int]]]:
     ys = [_year_of(v) for v in vals]
     present = [y for y in ys if y is not None]
@@ -290,7 +329,8 @@ def find_season(columns: list[str], get: Callable[[str], list],
     pool = [c for c in columns if c not in skip]
     year_cols = sorted((c for c in pool if "year" in c.lower()),
                        key=lambda c: (c.lower() != "year", len(c)))
-    date_cols = [c for c in pool if c.lower().endswith("today") or "date" in c.lower()]
+    date_cols = sorted((c for c in pool if c.lower().endswith("today") or "date" in c.lower()),
+                       key=lambda c: not c.lower().endswith("today"))
     for c in year_cols + date_cols:
         ys = _plausible_years(get(c))
         if ys is not None:
@@ -423,7 +463,9 @@ def _analyse_group(cells: dict[tuple[Any, float], list[float]],
                 if not f.responds:
                     entry["response"] = "no response"
                 else:
-                    entry["response"] = "plateau" if f.reached else "still rising at top rate"
+                    entry["response"] = (
+                        "plateau" if f.reached else "still rising at top rate" if _at_top(f.join, f.lo, f.hi)
+                        else "fit levels off between the top two rates")
                 entry["method"] = preferred
                 entry["agronomic_optimum"] = _r(f.agronomic_optimum(), 1)
                 if prices:
@@ -469,6 +511,10 @@ def _group_text(g: dict[str, Any], prices: Optional[tuple[float, float]]) -> str
         if p["plateau_reached"]:
             s = (f"Pooled over {_seasons(g['n_seasons'])}, yield levels off at about "
                  f"{_kg(opt)} kg N/ha ({name} fit).")
+        elif not _at_top(opt, g["rates"][0], g["rates"][-1]):
+            s = (f"Pooled over {_seasons(g['n_seasons'])}, the {name} fit levels off at about "
+                 f"{_kg(opt)} kg N/ha. That is between the top two rates tested, so the optimum may "
+                 "be higher: test a higher rate.")
         else:
             s = (f"Pooled over {_seasons(g['n_seasons'])}, yield was still rising at the top "
                  f"rate ({_kg(g['rates'][-1])} kg N/ha, {name} fit), so the optimum may be higher "
@@ -573,6 +619,15 @@ def analyse_frame(
     res.season_column = season_col
     if season_col is None:
         notes.append("No year or date column found, so all rows are treated as one season.")
+    else:
+        # A year column can be the calendar year of the harvest too, as [Clock].Today.Year is.
+        dates = season_col if "year" not in season_col.lower() else next(
+            (c for c in columns if c.lower().endswith("today")
+             and [_year_of(v) for v in get(c)] == season_vals), None)
+        if dates is not None:
+            season_vals, note = _seasons_over_new_year(get(dates), season_vals)
+            if note:
+                notes.append(note)
     by_vals = [get(b) for b in by_cols]
 
     bad_rates: list[Any] = []
@@ -623,8 +678,8 @@ def analyse_frame(
                      "Use a report that writes one row per harvest (or set `table` to one).")
         return res
     if biggest > 1:
-        notes.append(f"Up to {biggest} rows per season and rate were averaged (other factors or "
-                     "simulations). Use `by` to keep a factor separate.")
+        notes.append(f"Up to {biggest} rows per season and rate were averaged (other factors, "
+                     "simulations, or two crops in one year). Use `by` to keep a factor separate.")
 
     out_groups = []
     for key in sorted(groups, key=lambda k: tuple(str(x) for x in k)):
@@ -651,6 +706,9 @@ def analyse_frame(
     if 0 < top < 30:
         notes.append("Yields are all under 30, so they may be in t/ha. This tool assumes kg/ha; "
                      "point yield_column at a kg/ha column or the margins and EONR will be wrong.")
+    if yc.lower().endswith(".wt"):
+        notes.append(f"'{yc}' looks like an APSIM weight, which is in g/m2. This tool assumes "
+                     "kg/ha: report the weight times 10, or the margins and EONR will be wrong.")
     if any(g.get("pooled") is None for g in out_groups):
         notes.append("A response curve needs at least 3 N rates; groups with fewer show the "
                       "rate table only.")

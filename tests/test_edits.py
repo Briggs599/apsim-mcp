@@ -159,6 +159,44 @@ def test_engine_add_report_vars_keeps_event_order():
     assert m2.events == ["[Clock].EndOfDay"]
 
 
+# --- report columns that would share a name, and what the edit log says ----------------
+def test_two_report_columns_cannot_share_a_name(reg, monkeypatch):
+    _wire(monkeypatch,
+          inspect_params_by_path=lambda m, p: {"Parameters": {"VariableNames": ["[W].Yield as Yield"]}})
+    sid = primitives.open_model("Wheat").session_id
+    er = primitives.add_output(sid, ["[W].A as X", "[W].B as X"])
+    assert er.ok is False and "column named X" in er.error
+    clash = {"VariableNames": ["[W].Biomass as Yield"]}
+    er = primitives.edit(sid, ".Sim.Report", clash)
+    assert er.ok is False and "column named Yield" in er.error
+    assert primitives.edit(sid, ".Sim.Report", clash, replace=True).ok
+
+
+def test_edit_logs_the_whole_list_when_report_variables_are_added(reg, monkeypatch):
+    _wire(monkeypatch, inspect_params_by_path=lambda m, p: {"Parameters": {"VariableNames": ["a"]}})
+    sid = primitives.open_model("Wheat").session_id
+    er = primitives.edit(sid, ".Sim.Report", {"VariableNames": ["b"]})
+    assert er.ok and "added to the report's list" in er.notes[0]
+    assert reg.get(sid).edits[-1]["to"] == ["a", "b"]
+
+
+def test_a_blank_layer_does_not_switch_off_the_layer_check(reg, monkeypatch):
+    ks = [float("nan"), 5.0, 5.0]
+    _wire(monkeypatch, inspect_params_by_path=lambda m, p: {"Parameters": {"KS": ks}})
+    sid = primitives.open_model("Wheat").session_id
+    er = primitives.edit(sid, "[Physical]", {"KS": 50})
+    assert er.ok is False and "one per layer" in er.error
+
+
+def test_inspect_says_when_the_clock_has_no_dates(reg, monkeypatch):
+    def boom(m, path):
+        raise AttributeError("'NoneType' object has no attribute 'Year'")
+    _wire(monkeypatch, inspect_params_by_path=boom)
+    sid = primitives.open_model("Sorghum").session_id
+    ni = primitives.inspect(sid, path=".Sim.Clock")
+    assert ni.ok is False and "no date set" in ni.error and "NoneType" not in ni.error
+
+
 # --- N16: range syntax counts every level --------------------------------------------
 def test_range_levels_count_toward_the_cap():
     specs, err = primitives._build_factor_specs(
@@ -186,3 +224,16 @@ def test_bad_ranges_rejected(spec):
 def test_count_levels():
     assert primitives._count_levels(["0 to 1 step 0.25"]) == (5, None)
     assert primitives._count_levels(["0", " 40", "", "Hartog"]) == (3, None)
+
+
+def test_a_level_with_a_comma_is_refused():
+    specs, err = primitives._build_factor_specs([{"path": "[F].A", "values": ["0,1,2"]}])
+    assert specs == [] and "comma" in err
+
+
+@pytest.mark.parametrize("name", [{}, {"name": "Rate"}])
+def test_two_factors_cannot_share_a_column(name):
+    specs, err = primitives._build_factor_specs(
+        [{"path": "[Sowing].Script.Amount", "values": [0, 80], **name},
+         {"path": "[Topdress].Script.Amount", "values": [0, 40], **name}])
+    assert specs == [] and "share a result column" in err

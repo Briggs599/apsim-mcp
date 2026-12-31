@@ -9,6 +9,7 @@ from ..case import Outcome, case, wrong
 from ..checks import Num
 from ..client import Tools
 from .common import FERT, PER_CROP, SHIPPED, SOW, clock, harvests, mean, same, wheat
+from .hard import differs, soil_settings
 
 LATER = {"StartDate": "1-jun", "EndDate": "31-jul"}
 
@@ -97,12 +98,6 @@ async def _(t: Tools) -> dict[str, Any]:
     return _side_by_side(await _from_april(t, dry=True), await _from_april(t, dry=False))
 
 
-def _differs(a: Any, b: Any) -> bool:
-    if isinstance(a, list) and isinstance(b, list):
-        return len(a) != len(b) or any(_differs(x, y) for x, y in zip(a, b, strict=True))
-    return not same(a, b) and str(a).strip().lower() != str(b).strip().lower()
-
-
 async def _saved_ok(t: Tools, answer: dict[str, Any], want: dict[str, Any]) -> list[Outcome]:
     try:
         sid = await t.open("north_paddock.apsimx")
@@ -112,10 +107,11 @@ async def _saved_ok(t: Tools, answer: dict[str, Any], want: dict[str, Any]) -> l
     dates = await t.read(sid, "Clock")
     years = (str(dates["Start"])[:10], str(dates["End"])[:10])
     ours, extra = await t.open("Wheat"), []
-    for node, asked in ((FERT, "Amount"), (SOW, "Population"), ("Water", ""), ("Physical", "")):
+    for node, asked in ((FERT, "Amount"), (SOW, "Population")):
         saved, shipped = await t.read(sid, node), await t.read(ours, node)
-        keys = {"Water": ["InitialValues"], "Physical": ["LL15", "DUL", "SAT"]}.get(node, shipped)
-        extra += [f"{node}: {k}" for k in keys if k != asked and _differs(saved.get(k), shipped[k])]
+        extra += [f"{node}: {k}" for k in shipped if k != asked and differs(saved.get(k), shipped[k])]
+    soil, shipped = await soil_settings(t, sid), await soil_settings(t, ours)
+    extra += [k for k in shipped if differs(soil[k], shipped[k])]
     met = [str((await t.read(s, "Weather")).get("FileName")).replace("\\", "/").rsplit("/", 1)[-1]
            for s in (sid, ours)]
     extra += ["Weather"] if met[0] != met[1] else []

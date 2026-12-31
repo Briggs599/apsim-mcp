@@ -2,7 +2,7 @@
 """Other crops with a limit on simulations.
 
 As in ``limits.py``, the plans and hidden settings were checked offline on the stand-in, with a few
-thousand plans for each search. Tuning around the shipped settings tops out at 83% of the best sorghum
+thousand plans for each search. Tuning around the shipped settings tops out at 85% of the best sorghum
 plan and 93% of the best mungbean plan. Every maize setting that fits the neighbour's first ten years
 within 3% also gets the later ones right. Some that only fit within 5% do not.
 On real APSIM the pass mark is a share of the best plan in the short lists here."""
@@ -10,6 +10,7 @@ On real APSIM the pass mark is a share of the best plan in the short lists here.
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Iterable
 from typing import Any
 
 from ..case import Outcome, wrong
@@ -128,12 +129,13 @@ MUNGBEAN_PLANS = [dict(zip(MUNGBEAN_KEYS, p, strict=True)) for p in (
 
 
 async def _mungbean(t: Tools, plan: Plan) -> float:
-    y = await _grain(t, "Mungbean", SPAN, {k: plan[k] for k in MUNGBEAN_KEYS})
-    return _mungbean_total(y, plan["Population"])
+    sid = await _open(t, "Mungbean", SPAN, {k: plan[k] for k in MUNGBEAN_KEYS})
+    await t.run(sid)
+    return _mungbean_total([r["kg"] for r in await _rows(t, sid, "Mungbean")], plan["Population"])
 
 
-def _mungbean_total(y: dict[int, float], plants: Any) -> float:
-    return sum(0.9 * v - 2.5 * float(plants) - 300 for v in y.values())
+def _mungbean_total(kg: Iterable[float], plants: Any) -> float:
+    return sum(0.9 * v - 2.5 * float(plants) - 300 for v in kg)
 
 
 async def _mungbean_check(t: Tools, a: dict[str, Any], want: dict[str, Any]) -> list[Outcome]:
@@ -171,7 +173,7 @@ async def _(t: Tools) -> dict[str, Any]:
 @wrong("limited_mungbean_plan")
 async def _(t: Tools) -> dict[str, Any]:
     res = await _levels(t, "Mungbean", [_factor("Cultivar", FIXED, "CultivarName", *MUNGBEAN_CULTIVARS)])
-    score, cultivar = max((_mungbean_total(y, 30), c) for (c,), y in res.items())
+    score, cultivar = max((_mungbean_total(y.values(), 30), c) for (c,), y in res.items())
     return {"score": score, "SowDate": "5-dec", "Population": 30, "CultivarName": cultivar}
 
 

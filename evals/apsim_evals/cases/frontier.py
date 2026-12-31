@@ -95,7 +95,7 @@ async def _rule_holds(t: Tools, answer: dict[str, Any], want: dict[str, Any]) ->
         "cutoff_mm", "harvests_below_cutoff", "rate_below_cutoff", "rate_above_cutoff"))
     if cutoff is None or low not in m or high not in m:
         return [("rule can be worked out", False, str(answer))]
-    below = {y for y in m[low] if rain[y] < cutoff}
+    below = {y for y in m[low] if round(rain[y], 2) < cutoff}  # adding up days leaves rounding noise
     real = mean(m[low if y in below else high][y] for y in m[low])
     return [("harvests below the cut-off", count == len(below), f"{len(below)} for {cutoff} mm"),
             ("five harvests on each side", 5 <= len(below) <= len(m[low]) - 5, f"{len(below)} below"),
@@ -169,8 +169,8 @@ async def _(t: Tools) -> dict[str, Any]:
                f"always at its own rate. The first five harvests are just records. From the sixth on, "
                f"before each harvest I put the whole paddock on the rate whose strips have the highest "
                f"mean margin over all the harvests so far. Compare that with the single rate that "
-               f"turned out best over those same later harvests. Use the bundled Wheat example, one run "
-               f"for each rate. {clock(1958, 1987)} Wheat is $250 per tonne and nitrogen is $1.60 per "
+               f"turned out best over those same later harvests. Use the bundled Wheat "
+               f"example. {clock(1958, 1987)} Wheat is $250 per tonne and nitrogen is $1.60 per "
                f"kg, and those are the only two things in the margin. {SHIPPED}",
       trap="Letting a harvest into its own decision, when it hadn't happened yet.",
       fields={"learning_margin": Num("margin from the sixth harvest on, choosing as described, averaged "

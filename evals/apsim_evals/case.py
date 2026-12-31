@@ -111,6 +111,14 @@ def fill(text: str, values: dict[str, Any]) -> str:
     return re.sub(r"\{(\w+)(?::([^{}]+))?\}", put, text)
 
 
+# Tuned to the stand-in. On real APSIM (2026.7) either the trap gives a right answer or the reference
+# solution fails, so ``engine=apsim`` leaves them out. Found by running all of them in CI.
+STANDIN_ONLY = frozenset({
+    "chat_runs_to_last", "limited_advisers_price", "limited_last_sowing_day", "limited_malting_barley",
+    "limited_mungbean_plan", "limited_sorghum_plan", "limited_sowing_chart", "limited_two_paddocks",
+    "limited_water_licence", "notice_lease", "notice_margin_column", "notice_notebook",
+    "risk_backtest_no_peeking"})
+
 CASES: dict[str, Case] = {}
 WRONG: dict[str, Solve] = {}  # one solution per eval that falls into its trap
 

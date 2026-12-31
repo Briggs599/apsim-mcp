@@ -9,7 +9,7 @@ You ask a question like "what N rate pays for wheat at Dalby?". The assistant op
 apsim-mcp is an MCP server. [MCP](https://modelcontextprotocol.io) (Model Context Protocol) is the open standard AI apps use to connect to outside tools, so apsim-mcp works with any MCP app and any model behind it: Claude, ChatGPT, Gemini, Copilot, or a local model. The examples here use Claude, which is what it has been tested with most.
 
 > [!WARNING]
-> AI models, Claude and GPT included, aren't natively good drivers of APSIM. They can pick the wrong node, set an unrealistic value or misread a table, and smaller models may struggle more. Treat answers with some scepticism: check the edit log that comes with every result, and review outputs carefully before you rely on them.
+> AI models, Claude and GPT included, aren't natively good drivers of APSIM. They can pick the wrong node, set an unrealistic value or misread a table, and smaller models may struggle more. Treat answers with some scepticism: check the edit log that comes with every run, and review outputs carefully before you rely on them.
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/Briggs599/apsim-mcp/blob/main/LICENSE)
 ![Python 3.11–3.14](https://img.shields.io/badge/python-3.11%E2%80%933.14-blue.svg)
@@ -29,7 +29,7 @@ These prompts follow on from each other in one chat. The assistant picks the too
 | "Open the Wheat example and use SILO weather for Dalby, QLD (station 41023), 1990 to 2023." | Downloads that station's daily record from SILO and sets the clock to match. |
 | "Use the APSoil soil nearest Dalby. How much water can wheat use from it?" | Lists nearby APSoil soils with plant available water per crop, then puts the closest one in the model. |
 | "Start the season with the profile 60% full and 80 kg/ha of nitrate N in the top 90 cm." | Turns those numbers into per-layer water and N for the first day of the run. |
-| "Run 0 to 200 kg N/ha in steps of 40. Wheat is $350/t and N costs $1.70/kg. What N rate pays best?" | Runs a 6-rate factorial over the 34 seasons, fits response curves, and gives the economic optimum N rate with P10, P50 and P90 margins per rate. |
+| "Run 0 to 200 kg N/ha in steps of 40. Wheat is $350/t and N costs $1.70/kg. What N rate pays best?" | Runs a 6-rate factorial over the 34 years, fits response curves, and gives the economic optimum N rate with P10, P50 and P90 margins per rate. |
 | "Chart yield by N rate." | Draws a box plot and shows it in the chat. |
 | "Move the sowing window two weeks later, rerun, and compare yield with the previous run year by year." | Edits the sowing rule, runs again, and lines up the two runs by year and N rate. |
 | "Run the Wheat example at Dalby, Goondiwindi, Emerald and Moree with SILO weather and give me mean yield per town." | Runs the model once per town with that town's weather and soil, ready to map. |
@@ -136,7 +136,7 @@ The server is listed in the [MCP Registry](https://registry.modelcontextprotocol
 
 Your AI app turns your request into tool calls. apsim-mcp runs each call against APSIM on your computer, through the [apsimNGpy](https://github.com/MAGALA-RICHARD/apsimNGpy) Python library.
 
-- Each model you open is a session with its own scratch copy, so your file is not changed unless you save over it. The session logs every edit, and every result says which edits it came from.
+- Each model you open is a session with its own scratch copy, so your file is not changed unless you save over it. The session logs every edit, and every run and every table you read says which edits it came from.
 - `run_model` returns only the names and sizes of the result tables. The model then reads what it needs, starting with summary statistics, so large outputs don't flood the chat.
 - Each run is kept (the last 20 per session), so the assistant can go back to an earlier run or compare two.
 - Weather comes from your `.met` file, NASA POWER (worldwide), ERA5 via Open-Meteo (worldwide, finer grid, from 1940), SILO (Australia), Daymet (United States, Canada, Mexico) or CHIRPS rain with NASA POWER temperature and radiation (Africa and the tropics). Soil comes from the model, APSoil (mostly Australia), the US soil survey (SSURGO) or ISRIC SoilGrids (worldwide).
@@ -221,12 +221,12 @@ All settings are optional environment variables. Put them in the `"env"` block o
 
 ## Limits
 
-- **Any model can drive APSIM badly** (see the warning at the top). Check the edit log that comes back with each result, and open saved models in the APSIM GUI when it matters. Larger models with strong tool use do best; a small local model may not cope with 21 tools.
+- **Any model can drive APSIM badly** (see the warning at the top). Check the edit log that comes back with each run, and open saved models in the APSIM GUI when it matters. Larger models with strong tool use do best; a small local model may not cope with 21 tools.
 - **Results are model estimates, not measurements.** Check them against local trial data before you act on them.
 - **Downloaded inputs are coarse.** NASA POWER is a grid of about 50 km and starts in 1984. SoilGrids is a 250 m global grid built from maps and models, stops at 1 m, and uses generic crop values. In Australia, prefer SILO and APSoil; in North America, Daymet weather and SSURGO soils; in Africa and the tropics, CHIRPS (`source="chirps"`) gives much better point rain; elsewhere ERA5 (`source="era5"`) is finer than NASA POWER. Use your own files where you have them.
 - **No adding or removing nodes.** You can edit any existing node, but not add a new report or manager. Build the structure in the APSIM GUI, then open the file.
 - **Size limits.** Up to 4 factors and 64 treatments per factorial, 60 sites per `run_points` call, 1,000 rows per `read_output` page. A session closes after 30 minutes without use, and at most 8 are open at once.
-- **Licences.** APSIM is free for non-commercial use only; commercial use needs a licence from the [APSIM Initiative](https://www.apsim.info). SILO data is CC BY 4.0, and results that use it say so. Daymet is free to use with a citation, which results that use it carry. ERA5 data is CC BY 4.0 (Copernicus); Open-Meteo's free API is for non-commercial use only, so commercial users need an Open-Meteo key (`OPEN_METEO_API_KEY`). CHIRPS is public domain and NASA POWER asks for a credit line; results that use them carry both.
+- **Licences.** APSIM is free for non-commercial use only; commercial use needs a licence from the [APSIM Initiative](https://www.apsim.info). SILO data is CC BY 4.0, and results that use it say so. Daymet is free to use with a citation, which results that use it carry. ERA5 data is CC BY 4.0 (Copernicus); Open-Meteo's free API is for non-commercial use only, so commercial users need an Open-Meteo key (`OPEN_METEO_API_KEY`). CHIRPS is public domain, and results that use it carry its credit and NASA POWER's. NASA POWER on its own also asks for a credit line, which results don't include, so add it when you publish.
 
 ## Development
 

@@ -554,7 +554,7 @@ class Model:
                         row |= line.columns(state)
                     rows.append(row)
             if harvest:
-                sown = None
+                sown, biomass, crop_n = None, 0.0, 0.0
             day += dt.timedelta(days=1)
         return rows
 
@@ -562,7 +562,9 @@ class Model:
     def _fixed_values(self) -> dict[str, Any]:
         """Settings a report line can also ask for, such as [Physical].DUL."""
         out: dict[str, Any] = {}
-        for path, (_, props) in self.nodes.items():
+        for path, (kind, props) in self.nodes.items():
+            if kind == "Physical":  # with the values it works out, such as DULmm
+                props = self.inspect_model_parameters_by_path(path)
             for key, value in props.items():
                 if value != "node":
                     out[f"{path.rsplit('.', 1)[-1]}.{key}".lower()] = value

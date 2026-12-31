@@ -39,3 +39,11 @@ def test_column_stats_non_numeric_column():
 def test_column_stats_round_to():
     cs = column_stats("frac", [1 / 3, 2 / 3], round_to=2)
     assert cs.mean == 0.5 and cs.min == 0.33
+
+
+def test_small_values_are_not_rounded_to_zero():
+    cs = column_stats("n2o", [0.000012344, 0.00003])
+    assert cs.min == 0.00001234
+    assert cs.max == 0.00003 and cs.mean > 0
+    assert column_stats("yield", [1234.56789]).mean == 1234.5679
+    assert column_stats("balance", [0.1 + 0.2 - 0.3] * 3).mean == 0

@@ -2,13 +2,16 @@
 # an empty answer or a solution that falls into the eval's trap must never pass. Once on the
 # stand-in engine, once on real APSIM.
 #
+# For the evals that only the judge grades, this checks just that the reference solution runs. Their
+# good and bad sample replies are checked by the judge_check task, on your own account.
+#
 # No model runs here. Models are scored on your own computer, through Claude Code: see evals/README.md.
 
 name: Evals
 
 on:
   pull_request:
-    paths: ["evals/**", "src/**", "packaging/claude-code/skills/**", ".github/workflows/evals.yml"]
+    paths: ["evals/**", "src/**", "packaging/claude-code/skills/**", "pyproject.toml", ".github/workflows/evals.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -57,8 +60,15 @@ jobs:
       - run: uv run --no-sync pytest -q
 
   apsim:
+    name: apsim (${{ matrix.part }})
     runs-on: ubuntu-24.04
     timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        # Real runs are slow, so each set of evals has its own job. Splitting by task instead would
+        # work out every right answer three times.
+        part: [agreement, regression, hillclimb, frontier]
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -91,21 +101,37 @@ jobs:
       - name: Install APSIM
         run: sudo dpkg -x ~/.cache/apsim/apsim.deb /
       - run: uv sync --locked --extra dev
+      - name: Find APSIM
+        run: |
+          bin=$(uv run --no-sync python -c "from apsim_mcp.engine import find_apsim_bin; print(find_apsim_bin() or '')")
+          if [ -z "$bin" ]; then
+            echo "::error::apsim-mcp did not find the APSIM install"
+            exit 1
+          fi
+          echo "APSIM_BIN_PATH=$bin" >> "$GITHUB_ENV"
       - run: uv run --no-sync apsim-mcp-doctor
       - name: The stand-in accepts and refuses what APSIM does
-        run: uv run --no-sync pytest -q -m apsim
+        if: matrix.part == 'agreement'
+        run: |
+          uv run --no-sync pytest -q -m apsim --junitxml=agreement.xml
+          # These tests skip without APSIM, and pytest calls that a pass.
+          if grep -q "<skipped" agreement.xml; then
+            echo "::error::tests that compare with real APSIM were skipped"
+            exit 1
+          fi
       - name: Right answers pass, wrong and empty answers fail
+        if: matrix.part != 'agreement'
         run: |
           # An eval that crashes is counted as incomplete, which fails the check below. The rest still run,
           # so one run of this slow job shows every problem.
-          uv run --no-sync inspect eval apsim_evals/tasks.py@oracle apsim_evals/tasks.py@trapped apsim_evals/tasks.py@null -T engine=apsim --model mockllm/model --max-samples 4 --no-fail-on-error --display plain --log-dir logs
+          uv run --no-sync inspect eval apsim_evals/tasks.py@oracle apsim_evals/tasks.py@trapped apsim_evals/tasks.py@null -T engine=apsim -T set=${{ matrix.part }} --model mockllm/model --max-samples 4 --no-fail-on-error --display plain --log-dir logs
           status=0
           uv run --no-sync python -m apsim_evals.show logs --task oracle --require 1 || status=1
           uv run --no-sync python -m apsim_evals.show logs --task trapped --require 0 || status=1
           uv run --no-sync python -m apsim_evals.show logs --task null --require 0 || status=1
           exit $status
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: always() && matrix.part != 'agreement'
         with:
-          name: evals-apsim-logs
+          name: evals-apsim-logs-${{ matrix.part }}
           path: evals/logs
