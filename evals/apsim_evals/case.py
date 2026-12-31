@@ -50,6 +50,7 @@ class Case:
     set: str = "regression"       # "regression" must stay green; the other two are for improving
     budget: int | None = None     # tool calls a good toolset should need (not for the regression set)
     max_sims: int | None = None   # simulations an attempt may run; more than this fails it
+    held_back: tuple[int, int] | None = None  # years the user keeps to test on; a run may not cover any
     facts: Solve | None = None    # works out values the question quotes, such as {yields}
     smoke: bool = False           # also in the small set to run on every change to the server
     author: str = CLAUDE          # who drafted it
@@ -118,7 +119,7 @@ def case(id: str, category: str, *, question: str, trap: str,
          fields: dict[str, Field] | None = None, needs_tool: str = "run_model", setup: Setup | None = None,
          verify: Verify | None = None, set: str = "regression",
          budget: int | None = None, max_sims: int | None = None,
-         facts: Solve | None = None, smoke: bool = False, author: str = CLAUDE,
+         held_back: tuple[int, int] | None = None, facts: Solve | None = None, smoke: bool = False, author: str = CLAUDE,
          followups: Sequence[str] = (), rubric: Sequence[str] = (), truth: str = "",
          good: str | Sequence[str] = (), bad: str | Sequence[str] = (),
          bad_breaks: Sequence[int] = ()) -> Callable[[Solve], Solve]:
@@ -135,7 +136,7 @@ def case(id: str, category: str, *, question: str, trap: str,
         if id in CASES:
             raise ValueError(f"two evals share the id {id!r}")
         CASES[id] = Case(id, category, question, trap, fields or {}, solve, needs_tool, setup, verify,
-                         set, budget, max_sims, facts, smoke, author, tuple(followups), tuple(rubric),
+                         set, budget, max_sims, held_back, facts, smoke, author, tuple(followups), tuple(rubric),
                          truth, good, bad, tuple(bad_breaks))
         return solve
 

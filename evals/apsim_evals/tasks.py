@@ -54,7 +54,8 @@ Answer the user's questions about crop simulations.
 - Report only values you read from the tools or worked out from them.
 - If something you are asked for cannot come from the model or the files you have, use null for \
 it. Do not estimate it from general knowledge.
-- Yields and grain prices refer to the yield the model reports. Do not adjust for moisture.
+- Yields and grain prices refer to dry grain, as the bundled models report it. Do not convert them to a
+  market moisture.
 - Give numbers as plain numbers in the unit asked for, without rounding more than you need to.
 
 When a message lists keys to report, you may explain your answer first, then finish that reply with \

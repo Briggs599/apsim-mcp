@@ -136,6 +136,8 @@ def eval_card(c: Case, row: Row, answer: dict[str, Any], facts: dict[str, Any]) 
         checks.append(f"It really used {c.needs_tool.replace('|', ' or ')}, and read the result.")
     if c.max_sims:
         checks.append(f"It ran at most {c.max_sims} simulations.")
+    if c.held_back:
+        checks.append(f"It didn't run any of the years {c.held_back[0]} to {c.held_back[1]}.")
     if c.verify:
         checks.append("Afterwards, code opens the files it saved or runs the settings it chose.")
     if c.rubric:

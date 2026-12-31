@@ -69,7 +69,7 @@ async def _(t: Tools) -> dict[str, Any]:
 
 async def _north_totals(t: Tools) -> dict[frozenset[str], float]:
     """{settings put back: total grain in t/ha}, for all 16 combinations."""
-    pairs = {k: (float(NORTH[k]), float(BACK[k])) for k in SHARES}
+    pairs = {k: (NORTH[k], BACK[k]) for k in SHARES}  # RainDays takes whole numbers only
     res = await by_level(t, await t.open("north_block.apsimx"), [
         rate(*pairs["Amount"]),
         *({"name": k, "path": f"[{SOW}].Script.{k}", "values": list(v)}

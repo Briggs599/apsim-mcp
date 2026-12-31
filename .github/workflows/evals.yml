@@ -58,7 +58,7 @@ jobs:
 
   apsim:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -96,10 +96,14 @@ jobs:
         run: uv run --no-sync pytest -q -m apsim
       - name: Right answers pass, wrong and empty answers fail
         run: |
-          uv run --no-sync inspect eval apsim_evals/tasks.py@oracle apsim_evals/tasks.py@trapped apsim_evals/tasks.py@null -T engine=apsim --model mockllm/model --max-samples 4 --display plain --log-dir logs
-          uv run --no-sync python -m apsim_evals.show logs --task oracle --require 1
-          uv run --no-sync python -m apsim_evals.show logs --task trapped --require 0
-          uv run --no-sync python -m apsim_evals.show logs --task null --require 0
+          # An eval that crashes is counted as incomplete, which fails the check below. The rest still run,
+          # so one run of this slow job shows every problem.
+          uv run --no-sync inspect eval apsim_evals/tasks.py@oracle apsim_evals/tasks.py@trapped apsim_evals/tasks.py@null -T engine=apsim --model mockllm/model --max-samples 4 --no-fail-on-error --display plain --log-dir logs
+          status=0
+          uv run --no-sync python -m apsim_evals.show logs --task oracle --require 1 || status=1
+          uv run --no-sync python -m apsim_evals.show logs --task trapped --require 0 || status=1
+          uv run --no-sync python -m apsim_evals.show logs --task null --require 0 || status=1
+          exit $status
       - uses: actions/upload-artifact@v7
         if: always()
         with:

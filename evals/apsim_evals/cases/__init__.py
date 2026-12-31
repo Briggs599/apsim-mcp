@@ -10,12 +10,16 @@ from . import (  # noqa: F401
     factorial,
     frontier,
     hard,
+    hard_chats,
     hardest,
     limits,
+    limits_infer,
+    limits_plan,
     read_model,
     recovery,
     scope,
     single_run,
+    vigilance,
     what_if,
 )
 

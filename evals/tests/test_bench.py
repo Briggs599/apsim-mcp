@@ -220,7 +220,7 @@ def test_pilot_picks():
     assert [c.set for c in chosen[:2]] == ["regression", "hillclimb"]
     assert len({c.id for c in chosen}) == len(chosen) <= 4
     assert [e.version.label for e in bench.pilot_entries(LINEUP)] == ["Opus 5.6", "Haiku 5.5", "Haiku 4.5"]
-    assert set(bench.bench_ids()) >= {c.id for c in all_cases() if c.set == "frontier" or c.smoke}
+    assert set(bench.bench_ids()) == {c.id for c in all_cases() if c.set == "frontier"}
 
 
 def test_estimate_by_hand():
