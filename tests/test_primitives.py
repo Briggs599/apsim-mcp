@@ -191,7 +191,7 @@ def test_open_path_inside_jail_passes(reg, monkeypatch, tmp_path):
     jail.mkdir()
     monkeypatch.setenv("APSIM_MCP_UPLOAD_DIR", str(jail))
     inside = jail / "m.apsimx"
-    inside.write_text("x")
+    inside.write_text("{}")
     ms = primitives.open_model(str(inside), "path")
     assert ms.ok and ms.session_id is not None
 
@@ -569,12 +569,12 @@ def test_read_output_timeseries_resample(reg, monkeypatch):
 
 def test_read_output_row_cap_clamped(reg, monkeypatch):
     pd = pytest.importorskip("pandas")
-    df = pd.DataFrame({"a": range(5)})
+    df = pd.DataFrame({"a": range(1005)})
     _wire_df(monkeypatch, df)
     sid = primitives.open_model("Maize").session_id
     primitives.run_model(sid)
     page = primitives.read_output(sid, mode="rows", limit=5000)  # clamped to _ROW_CAP
-    assert page.ok and page.n_returned == 5  # only 5 rows exist; no error
+    assert page.ok and page.n_returned == 1000 and page.has_more
 
 
 def test_read_output_to_file_writes_csv(reg, monkeypatch, tmp_path):
@@ -598,6 +598,41 @@ def test_read_output_to_file_bad_extension(reg, monkeypatch, tmp_path):
     primitives.run_model(sid)
     page = primitives.read_output(sid, to_file=str(tmp_path / "out.txt"))
     assert page.ok is False and ".csv" in page.error
+
+
+def test_a_select_with_no_real_column_is_refused_and_writes_nothing(reg, monkeypatch, tmp_path):
+    pd = pytest.importorskip("pandas")
+    _wire_df(monkeypatch, pd.DataFrame({"Yield": [1.0, 2.0]}))
+    sid = primitives.open_model("Maize").session_id
+    primitives.run_model(sid)
+    out = tmp_path / "out.csv"
+    assert primitives.export_output(sid, str(out)).ok
+    good = out.read_text()
+    page = primitives.export_output(sid, str(out), select=["Yeild"], overwrite=True)
+    assert page.ok is False and "Yeild" in page.error and out.read_text() == good
+    twice = primitives.read_output(sid, mode="rows", select=["Yield", "Yield"])
+    assert twice.ok and twice.rows == [{"Yield": 1.0}, {"Yield": 2.0}]
+
+
+# --- plot_output notes (drawing itself is tested in test_plotting.py) --------
+def test_plot_output_notes_pooled_treatments_and_later_edits(reg, monkeypatch):
+    pd = pytest.importorskip("pandas")
+    from apsim_mcp import plotting
+
+    def draw(frame, kind, y, x, group_by, title, formats):
+        return plotting.Chart({"png": b"x"}, kind, "t", x, y, group_by, len(frame), 0)
+
+    monkeypatch.setattr(plotting, "render", draw)
+    _wire_df(monkeypatch, pd.DataFrame({"N": ["0", "80"] * 2, "Yield": [1.0, 2.0, 3.0, 4.0]}))
+    sid = primitives.open_model("Maize").session_id
+    primitives.run_model(sid, factors=[{"name": "N", "path": "[F].Script.Amount",
+                                        "values": [0, 80]}])
+    assert "pools every N" in primitives.plot_output(sid, "bar", "Yield").notes[0]
+    assert primitives.plot_output(sid, "bar", "Yield", group_by="N").notes == []
+    assert primitives.plot_output(sid, "scatter", "Yield", x="N").notes == []
+    primitives.edit(sid, "[F]", {"Amount": 40})
+    notes = primitives.plot_output(sid, "bar", "Yield", group_by="N").notes
+    assert len(notes) == 1 and "edit(s) were made after this run" in notes[0]
 
 
 # --- close_model -----------------------------------------------------------
@@ -631,6 +666,26 @@ def test_set_weather_met_missing_file(reg, monkeypatch, tmp_path):
     sid = _open(monkeypatch)
     er = primitives.set_weather(sid, mode="met_file", met_path=str(tmp_path / "no.met"))
     assert er.ok is False and "no such .met" in er.error
+
+
+def test_set_weather_met_file_refuses_no_data_values_and_years(reg, monkeypatch, tmp_path):
+    attached = []
+    sid = _open(monkeypatch, set_weather_met=lambda m, p: attached.append(p))
+    met = tmp_path / "x.met"
+    met.write_text("year day radn maxt mint rain\n() () () () () ()\n"
+                   "2001 1 -999 30 15 0\n2001 2 20 30 15 0\n")
+    er = primitives.set_weather(sid, mode="met_file", met_path=str(met))
+    assert er.ok is False and "radn on 1 day(s)" in er.error
+    er = primitives.set_weather(sid, mode="met_file", met_path=str(met), start=2001, end=2001)
+    assert er.ok is False and "mode='point'" in er.error and attached == []
+    # gaps outside the Clock's years don't reach the run
+    monkeypatch.setattr(primitives.engine, "clock_years", lambda m: (2002, 2002))
+    met.write_text(met.read_text() + "2002 1 20 30 15 0\n")
+    er = primitives.set_weather(sid, mode="met_file", met_path=str(met))
+    assert er.ok and any("outside the Clock's years: radn on 1 day(s)" in n for n in er.notes)
+    met.write_text(met.read_text().replace(" rain", " wind"))
+    er = primitives.set_weather(sid, mode="met_file", met_path=str(met))
+    assert er.ok is False and "not a readable .met file" in er.error
 
 
 def test_set_weather_failcloses(reg, monkeypatch):
@@ -790,6 +845,13 @@ def test_run_points_happy(monkeypatch):
     assert r.ok is True and len(r.points) == 2 and r.points[0]["Yield"] == 7000.0
     assert r.provenance["weather_source"] == "NASA POWER"
     assert any("1/2 points ran" in n for n in r.notes)
+
+
+def test_run_points_says_how_many_points_got_a_soilgrids_soil(monkeypatch):
+    monkeypatch.setattr(primitives.engine, "run_points", lambda *a, **k: [
+        {"label": "A", "lat": 0, "lon": 0, "Yield": 1.0, "ok": True, "soil_ok": False}])
+    r = primitives.run_points("Maize", [{"lat": 0, "lon": 0}])
+    assert "at 0/1 points" in r.provenance["soil_source"]
 
 
 def test_run_points_all_failed_is_not_ok(monkeypatch):

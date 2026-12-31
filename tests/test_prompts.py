@@ -94,6 +94,7 @@ def test_yield_at_locations_parses_text_and_json():
     ("Dalby -127 151", "between -90 and 90"),
     ("[{\"lat\": 1}]", "needs 'lat' and 'lon'"),
     ("[not json", "does not parse"),
+    ("Dalby -27.18 151.26, Emerald -23.52 148.16", "more than one site"),
     ("; ".join(f"s{i} -27 151" for i in range(61)), "at most 60"),
 ])
 def test_yield_at_locations_rejects_bad_locations(locations, msg):
@@ -116,6 +117,7 @@ def test_soil_water_balance_variants():
     site = prompts.soil_water_balance("Wheat", "-27.18", "151.26", "1990", "2000")
     assert 'set_weather(session_id, mode="point", lat=-27.18, lon=151.26' in site
     assert '"[Clock].EndOfDay"' in site and 'group_by=["year"]' in site
+    assert "averages unless you pass `agg`" in site
     own = prompts.soil_water_balance("Maize")
     assert "own weather and clock" in own and "set_weather(" not in own
     years = prompts.soil_water_balance("Maize", start_year="1990", end_year="1995")
@@ -228,3 +230,8 @@ def test_skill_uses_real_wheat_manager_names():
     assert "[Fertilise at sowing].Script.Amount" in text
     assert "Sow using a variable rule" in text
     assert "SowingFertiliser" not in text and "SowingRule1" not in text
+
+
+@pytest.mark.parametrize("text", ["Plot 1 rep 2 -27.18 151.26", "Farm 12, paddock 4, -27.18, 151.26"])
+def test_numbers_in_a_label_are_not_another_site(text):
+    assert [(p["lat"], p["lon"]) for p in prompts._parse_locations(text)] == [(-27.18, 151.26)]

@@ -217,9 +217,64 @@ def _jail_error(real_path: str) -> Optional[str]:
     return f"path is outside the allowed uploads dir ({os.environ.get('APSIM_MCP_UPLOAD_DIR')})"
 
 
+def _is_apsim_file(name: str) -> bool:
+    """True for a name under %root%, APSIM's own folder, that doesn't climb out of it."""
+    return name.strip().lower().startswith("%root%") and ".." not in re.split(r"[\\/]", name)
+
+
+def _model_weather_error(path: str) -> Optional[str]:
+    """The upload limit for the weather files a model names, in its Weather nodes or as factor
+    levels. Weather this server downloaded, and APSIM's own files, may sit outside the folder.
+    So may a Windows path on another system, where it can't be read: opening such a model is
+    how its weather gets replaced."""
+    import json
+    import os
+
+    if _upload_root() is None:
+        return None
+    try:
+        with open(path, encoding="utf-8-sig") as fh:
+            tree = json.load(fh)
+    except (OSError, ValueError):
+        return ("this .apsimx is not valid JSON, so the weather files it names can't be checked "
+                "against APSIM_MCP_UPLOAD_DIR. Open it in APSIM and save it again.")
+    names: list[Any] = []
+
+    def walk(node: Any) -> None:
+        if not isinstance(node, dict):
+            return
+        kind = str(node.get("$type", "")).split(",")[0].strip().rsplit(".", 1)[-1]
+        if kind == "Weather":
+            names.extend(node.get(p) for p in engine._WEATHER_FILE_PROPS)
+        elif kind in ("Factor", "CompositeFactor"):
+            for spec in [node.get("Specification"), *(node.get("Specifications") or [])]:
+                target, _, levels = str(spec or "").partition("=")
+                if target.strip().split(".")[-1].lower() in _WEATHER_FILE_KEYS:
+                    names.extend(levels.split(","))
+        for child in node.get("Children") or []:
+            walk(child)
+
+    walk(tree)
+    for name in names:
+        name = name.strip().strip("\"'") if isinstance(name, str) else ""
+        if not name or _is_apsim_file(name):
+            continue
+        if os.name != "nt" and re.match(r"[A-Za-z]:|\\\\", name) and ".." not in name:
+            continue
+        real = os.path.realpath(engine.absolutise_file_name(name.replace("\\", os.sep),
+                                                            os.path.dirname(path)))
+        err = _jail_error(real)
+        if err:
+            own = (engine._sessions_root(), engine.examples_beside_bin(engine.find_apsim_bin()))
+            if not any(d and _is_within(real, os.path.realpath(d)) for d in own):
+                return f"the model's weather file {name!r}: {err}"
+    return None
+
+
 def _validate_upload_path(path: str) -> tuple[bool, str]:
     """Sandbox a user-supplied .apsimx path: must exist, be a .apsimx file, and — if
-    APSIM_MCP_UPLOAD_DIR is set — resolve INSIDE that directory (no path traversal)."""
+    APSIM_MCP_UPLOAD_DIR is set — resolve INSIDE that directory (no path traversal), as
+    must the weather files it names."""
     import os
 
     p = os.path.realpath(_resolve_user_path(path))
@@ -230,6 +285,9 @@ def _validate_upload_path(path: str) -> tuple[bool, str]:
         return False, jail_err
     if not os.path.isfile(p):
         return False, f"no such .apsimx file: {p}"
+    met_err = _model_weather_error(p)
+    if met_err:
+        return False, met_err
     return True, p
 
 
@@ -330,7 +388,10 @@ def _check_layers(current: Any, changes: dict[str, Any]) -> Optional[str]:
         return None
     for k, v in changes.items():
         now = current.get(k)
-        if not isinstance(now, (list, tuple)) or len(now) < 2 or not all(map(_is_number, now)):
+        if not isinstance(now, (list, tuple)) or len(now) < 2:
+            continue
+        filled = [x for x in now if not summary.is_missing(x)]
+        if not filled or not all(map(_is_number, filled)):
             continue
         n = len(v) if isinstance(v, (list, tuple)) else 1
         if n != len(now):
@@ -444,6 +505,10 @@ def inspect(session_id: str, path: Optional[str] = None, node_type: Optional[str
         try:
             params = engine.inspect_params_by_path(sess.model, path)
         except Exception as e:
+            if "'NoneType' object has no attribute 'Year'" in str(e):
+                return NodeInfo(ok=False, session_id=session_id, node_path=path, error=(
+                    "this node has no date set yet, so it can't be read. If it is the Clock, set "
+                    "its Start and End with edit first."))
             return NodeInfo(
                 ok=False, session_id=session_id, node_path=path,
                 error=f"could not inspect '{path}' ({type(e).__name__}: {e})"[:400]
@@ -481,7 +546,7 @@ def _absolutise_file_changes(sess: Any, changes: dict[str, Any]) -> tuple[dict[s
     out = dict(changes)
     for k in _FILE_KEYS:
         v = out.get(k)
-        if not isinstance(v, str) or not v.strip() or v.strip().startswith("%"):
+        if not isinstance(v, str) or not v.strip() or _is_apsim_file(v):
             continue
         real = os.path.realpath(engine.absolutise_file_name(os.path.expanduser(v), base))
         err = _jail_error(real)
@@ -520,6 +585,14 @@ def edit(session_id: str, node_path: str, changes: dict[str, Any],
     if type_err:
         return EditResult(ok=False, session_id=session_id, error=type_err,
                           notes=["No change was applied."])
+    old_vars = bparams.get("VariableNames") if isinstance(bparams, dict) else None
+    old_vars = list(old_vars) if isinstance(old_vars, (list, tuple)) else []
+    new_vars = [x for k in ("VariableNames", "variable_spec")
+                if isinstance(v := _as_list(changes.get(k)), list) for x in v]
+    clash = _taken_names([] if replace else old_vars, new_vars)
+    if clash:
+        return EditResult(ok=False, session_id=session_id, error=_taken_error(node_path, clash),
+                          notes=["No change was applied."])
 
     # Send one property per engine call, so if property 3 of 4 fails we know (and log)
     # that 1 and 2 were applied. Cultivar and report edits are the exception: their
@@ -533,6 +606,8 @@ def edit(session_id: str, node_path: str, changes: dict[str, Any],
         except Exception as e:
             return _edit_failure(session_id, node_path, changes, batch, applied, together, e)
         for k, v in batch.items():
+            if k == "VariableNames" and not replace:  # the engine adds these to the list
+                v = old_vars + [x for x in new_vars if x not in old_vars]
             entry: dict[str, Any] = {"target": node_path, "property": k, "to": _json_safe_deep(v)}
             if isinstance(bparams, dict) and k in bparams:
                 entry["from"] = _json_safe_deep(bparams[k])
@@ -545,28 +620,42 @@ def edit(session_id: str, node_path: str, changes: dict[str, Any],
     notes = ["Edit recorded. APSIM checks physical consistency at run time, not now — "
              "run_model will fail-closed with the engine's reason if it's inconsistent."]
     if replace:
-        notes.insert(0, "replace=True: a report's VariableNames or EventNames are reset, not "
-                        "appended to. It changes nothing for other properties.")
+        notes.insert(0, "replace=True: a report's VariableNames are reset, not appended to. It "
+                        "changes nothing for other properties.")
+    elif old_vars and "VariableNames" in changes:
+        notes.insert(0, "The variables were added to the report's list. Use replace=True to reset "
+                        "the list instead.")
     return EditResult(ok=True, session_id=session_id, applied=applied, notes=notes)
 
 
-def _taken_names(model: Any, variables: list[Any], report_name: str) -> list[str]:
-    """Aliases in ``variables`` that the report already uses for something else. APSIM would
-    write two columns with one name, and the table could not be read."""
+def _taken_names(now: list[Any], variables: list[Any]) -> list[str]:
+    """Aliases in ``variables`` already used for something else, in the report's list ``now``
+    or earlier in ``variables``. APSIM would write two columns with one name, and the table
+    could not be read."""
     def alias(v: Any) -> Optional[str]:
         m = re.search(r"\s+as\s+(\S+)\s*$", str(v), re.IGNORECASE)
         return m.group(1) if m else None
 
+    have = {alias(v): str(v).strip() for v in now if alias(v)}
+    return [a for v in variables
+            if (a := alias(v)) and have.setdefault(a, str(v).strip()) != str(v).strip()]
+
+
+def _taken_error(report: str, clash: list[str]) -> str:
+    return (f"{report} already has a column named {', '.join(clash)}, or this call names it twice. "
+            "Use another name, or set the whole list with "
+            "edit(<report path>, {'VariableNames': [...]}, replace=True).")
+
+
+def _report_variables(model: Any, report_name: str) -> list[Any]:
+    """The report's current VariableNames, or [] if they can't be read."""
     try:
         path = next(p for p in engine.list_of_type(model, "Models.Report", fullpath=True)
                     if p.rsplit(".", 1)[-1] == report_name)
         info = engine.inspect_params_by_path(model, path)
-        now = info.get("Parameters", info).get("VariableNames") or []
+        return list(info.get("Parameters", info).get("VariableNames") or [])
     except Exception:
         return []
-    have = {alias(v): str(v).strip() for v in now if alias(v)}
-    return [a for v in variables
-            if (a := alias(v)) and a in have and have[a] != str(v).strip()]
 
 
 @_session_locked
@@ -600,11 +689,9 @@ def add_output(
         return EditResult(ok=False, session_id=session_id,
                           error=f"no report named '{report_name}'. Reports in this model: "
                           f"{', '.join(reports)}.")
-    clash = _taken_names(sess.model, variables, report_name)
+    clash = _taken_names(_report_variables(sess.model, report_name), variables)
     if clash:
-        return EditResult(ok=False, session_id=session_id, error=(
-            f"{report_name} already has a column named {', '.join(clash)}. Use another name, or set "
-            "the whole list with edit(<report path>, {'VariableNames': [...]}, replace=True)."))
+        return EditResult(ok=False, session_id=session_id, error=_taken_error(report_name, clash))
     try:
         engine.add_report_vars(sess.model, variables, report_name=report_name, events=events)
     except Exception as e:
@@ -720,6 +807,9 @@ def _build_factor_specs(factors: Any, permutation: bool = True) -> tuple[list[di
             if not path or not isinstance(values, list) or not values:
                 return [], (f"factor {i} needs either 'spec' or both 'path' and a "
                             "non-empty 'values' list.")
+            if any("," in str(v) for v in values):
+                return [], (f"factor {i}: a level can't contain a comma, because APSIM would split "
+                            "it into several levels. Give each level as its own list item.")
             spec = f"{str(path).strip()} = " + ", ".join(str(v) for v in values)
             n_levels, lerr = _count_levels([str(v) for v in values])
             if lerr:
@@ -735,6 +825,10 @@ def _build_factor_specs(factors: Any, permutation: bool = True) -> tuple[list[di
     if treatments > _MAX_TREATMENTS:
         return [], (f"factorial too large: {treatments} treatments across {len(factors)} "
                     f"factor(s) (max {_MAX_TREATMENTS}); reduce factors or levels.")
+    cols = _factor_columns(specs)
+    if len({c.lower() for c in cols}) < len(cols):
+        return [], (f"two factors would share a result column ({', '.join(cols)}). Give each a "
+                    "different 'name'.")
     return specs, None
 
 
@@ -904,7 +998,7 @@ def _grouped_summary_page(
     n_total = int(len(frame))
     page_notes = [f"Stats per {', '.join(keys)}: {n_groups} group(s)."]
     if auto:
-        page_notes[0] += (" The table holds several simulations or treatments, so pooling "
+        page_notes[0] += (" The table holds several simulations, zones or treatments, so pooling "
                           "would mix them. Pass group_by=[] to pool every row.")
     if skipped:
         page_notes.append(f"ID columns left out of the per-group stats: {skipped}.")
@@ -987,8 +1081,12 @@ def read_output(
 
     all_cols = [str(c) for c in frame.columns]
     if select:
-        sel = [c for c in select if c in all_cols]
+        sel = [c for c in dict.fromkeys(select) if c in all_cols]
         missing = [c for c in select if c not in all_cols]
+        if not sel and mode != "aggregate":  # aggregate reads group_by and agg instead
+            return OutputPage(ok=False, table=table, mode="file" if to_file else mode, error=(
+                f"none of the selected columns are in the table: {missing}. Columns: "
+                f"{all_cols[:60]}"))
     else:
         sel, missing = all_cols, []
     omitted_cols = [c for c in all_cols if c not in sel]
@@ -1112,7 +1210,7 @@ def read_output(
         ts_notes = [f"resampled to {resample} {what} on {date_col}"]
         if keys:
             ts_notes.append(f"one series per {', '.join(keys)}"
-                            + (" (the table holds several simulations or treatments; pass "
+                            + (" (the table holds several simulations, zones or treatments; pass "
                                "group_by=[] to pool them)" if group_by is None else ""))
         return _page_from_frame(res, "timeseries", off, lim, sess, notes + ts_notes,
                                 omitted_cols, table=table)
@@ -1158,7 +1256,9 @@ def export_output(
     replace an existing file unless ``overwrite`` is True. Uses read_output's to_file path."""
     import os
 
-    target = os.path.realpath(_resolve_user_path(path))
+    ok, target = _validate_write_path(path, ext=".csv")
+    if not ok:
+        return OutputPage(ok=False, table=table, mode="file", error=target)
     if not overwrite and os.path.exists(target):
         return OutputPage(ok=False, table=table, mode="file",
                           error=f"{target} already exists; pass overwrite=True to replace it.")
@@ -1256,7 +1356,15 @@ def plot_output(
         return fail(f"plot failed ({type(e).__name__}: {e}).")
 
     notes = list(chart.notes)
-    if old_run is not None:
+    if group_by is None and not chart.group_by and kind != "line":  # line has its own note
+        view = sess if old_run is None else history.RunView(sess, old_run)
+        keys = [k for k in frames.group_keys(frame, view.run_factor_columns) if k != chart.x]
+        if keys:
+            notes.append(f"No group_by was given, so this chart pools every {', '.join(keys)}. "
+                         f"Pass group_by={keys} to keep them apart.")
+    if old_run is None:
+        notes.extend(_edits_since_run_note(sess))
+    else:
         notes.append(f"plotted stored run {old_run.run_id}, not the latest ({sess.last_run_id}).")
     if resolved:
         try:
@@ -1306,8 +1414,9 @@ def compare_runs(
     matched. Each row gives a, b, diff (b - a) and pct_change; ``stats`` gives the mean
     difference and how many groups went up or down. With ``by`` omitted, rows are matched
     on the factor columns both runs share plus a year (from a year column or a date such as
-    Clock.Today). Run ids can be full ('S1-run2'), short ('run2' or '2'), 'latest' or
-    'previous'."""
+    Clock.Today). Years are calendar years, so if the change moves harvest across 1 January
+    the same year is a different season. Run ids can be full ('S1-run2'), short ('run2' or
+    '2'), 'latest' or 'previous'."""
     sess, err = _get_session(session_id)
     if err:
         return history.Comparison(ok=False, session_id=session_id, run_a=run_a, run_b=run_b,
@@ -1379,9 +1488,15 @@ def set_weather(
         if mode == "met_file":
             import os
 
+            from . import metfile
+
             if not met_path:
                 return EditResult(ok=False, session_id=session_id,
                                   error="mode='met_file' needs met_path (a .met file).")
+            if start is not None or end is not None:
+                return EditResult(ok=False, session_id=session_id, error=(
+                    "start and end only work with mode='point'. To run fewer years of a .met "
+                    "file, attach it without them, then set the Clock's Start and End with edit."))
             met_path = os.path.realpath(_resolve_user_path(met_path))
             jail_err = _jail_error(met_path)
             if jail_err:
@@ -1395,10 +1510,22 @@ def set_weather(
                     f"{os.path.basename(met_path)} is not a readable .met file, so it was not "
                     "attached. It needs a header row naming year, day, radn, maxt, mint and "
                     "rain, a units row, then one row per day."))
+            clock = engine.clock_years(sess.model)
+            gaps = metfile.fill_value_days(met_path, clock)
+            if gaps:
+                return EditResult(ok=False, session_id=session_id, error=(
+                    f"{os.path.basename(met_path)} was not attached: it has no-data values (-99 or "
+                    "below) in " + ", ".join(f"{c} on {n} day(s)" for c, n in gaps.items())
+                    + (f" in the Clock's years, {clock[0]}-{clock[1]}" if clock else "")
+                    + ", which would be read as real weather. Fill those days in, or run other years."))
             engine.set_weather_met(sess.model, met_path)
             src = f".met file {os.path.basename(met_path)}"
             notes.append(f"Weather attached: {src}, {years}.")
-            clock = engine.clock_years(sess.model)
+            other = metfile.fill_value_days(met_path)
+            if other:
+                notes.append("The file has no-data values (-99 or below) outside the Clock's years: "
+                             + ", ".join(f"{c} on {n} day(s)" for c, n in other.items())
+                             + ". Don't move the Clock onto them.")
             first, last = (int(y) for y in years.split("-"))
             if clock and (clock[0] < first or clock[1] > last):
                 notes.append(f"The Clock runs {clock[0]}-{clock[1]}, outside the file's years. Set "
@@ -1427,6 +1554,8 @@ def set_weather(
             return EditResult(ok=False, session_id=session_id,
                               error="mode must be 'point' or 'met_file'.")
     except Exception as e:
+        if isinstance(e, engine.WeatherNotRestored):  # the model no longer has the old weather
+            sess.weather_source = sess.weather_years = None
         return EditResult(ok=False, session_id=session_id,
                           error=f"set_weather failed: {format_error(e, limit=800)}")
     sess.weather_source, sess.weather_years = src, years
@@ -1442,7 +1571,8 @@ def _met_years(met_path: str) -> Optional[str]:
 
     try:
         with open(met_path, encoding="utf-8", errors="replace") as f:
-            yr = metfile.year_range(f.read())
+            text = f.read()
+        yr = metfile.year_range(text) if metfile.has_weather_columns(text) else None
     except Exception:
         return None
     return f"{yr[0]}-{yr[1]}" if yr else None
@@ -1820,13 +1950,17 @@ def run_points(
     soil_note = (f"a SoilGrids soil for its own lat/lon at {n_soil}/{len(rows)} points (0-100 "
                  "cm; the rest ran on the base model's soil, see soil_error)"
                  if with_soil else "the base model's soil")
+    soil_src = None
+    if with_soil:
+        soil_src = "ISRIC SoilGrids 2.0 at " + (
+            "each point, 0-100 cm" if n_soil == len(rows) else
+            f"{n_soil}/{len(rows)} points, 0-100 cm; the rest used the base model's soil or failed")
     return PointsResult(
         ok=n_ok > 0, variable=variable, agg=agg, points=rows,
         provenance={"model_source": source, "engine": _engine_label(),
                     "weather_source": wx,
                     "weather_years": ", ".join(spans) or None,
-                    "soil_source": "ISRIC SoilGrids 2.0 at each point, 0-100 cm"
-                    if with_soil else None},
+                    "soil_source": soil_src},
         notes=[
             f"{n_ok}/{len(rows)} points ran. Each = {wx} climate + {soil_note}; APSIM "
             "model estimates, not measurements — map RELATIVE differences, not absolute values.",

@@ -316,6 +316,62 @@ def test_compare_whole_run_when_nothing_to_align_on(two):
     assert any("whole-run" in n for n in out.notes)
 
 
+@pytest.mark.parametrize(("agg", "want"), [("first", (1.0, 4.0)), ("last", (3.0, 5.0))])
+def test_compare_whole_run_first_and_last(two, agg, want):
+    sid = two(pd.DataFrame({"Yield": [1.0, 3.0]}), pd.DataFrame({"Yield": [4.0, 5.0]}))
+    out = primitives.compare_runs(sid, "run1", "run2", "Yield", agg=agg)
+    assert out.ok, out.error
+    assert (out.rows[0]["a"], out.rows[0]["b"]) == want
+
+
+def _dated(days, yields):
+    return pd.DataFrame({"Clock.Today": [f"{d} 00:00:00" for d in days], "Yield": yields})
+
+
+def test_compare_warns_when_harvest_crosses_new_year(two):
+    dec = _dated(["1995-12-09", "1996-12-09"], [5000.0, 7000.0])
+    mar = _dated(["1996-03-29", "1997-03-20"], [3000.0, 9000.0])
+    sid = two(dec, mar)
+    out = primitives.compare_runs(sid, "run1", "run2", "Yield")
+    assert out.ok and [r["year"] for r in out.rows] == [1996]
+    assert any("in 1 of 1 rows" in n and "different seasons" in n for n in out.notes)
+    for df in (dec, mar):  # the same when the report has [Clock].Today.Year as well
+        df["year"] = [int(d[:4]) for d in df["Clock.Today"]]
+    out = primitives.compare_runs(two(dec, mar), "run1", "run2", "Yield")
+    assert out.ok and any("in 1 of 1 rows" in n for n in out.notes)
+    # a later harvest in the same calendar year is the same season
+    out = primitives.compare_runs(two(dec, _dated(["1995-11-01", "1996-11-01"], [1.0, 2.0])),
+                                  "run1", "run2", "Yield")
+    assert out.ok and not any("1 January" in n for n in out.notes)
+
+
+@pytest.mark.parametrize("column,values", [
+    ("StartDate", ["1-may", "1-may"]), ("StartDate", ["1950-05-01", "1950-05-01"]),
+    ("RainToDate", [310.0, 280.0])])
+def test_compare_takes_years_from_today_not_another_date_column(two, column, values):
+    def frame(yields):
+        df = _dated(["1990-11-17", "1991-11-20"], yields)
+        df.insert(0, column, values)
+        return df
+    out = primitives.compare_runs(two(frame([1.0, 2.0]), frame([3.0, 5.0])),
+                                  "run1", "run2", "Yield")
+    assert out.ok, out.error
+    assert [(r["year"], r["diff"]) for r in out.rows] == [(1990, 2.0), (1991, 3.0)]
+
+
+@pytest.mark.parametrize("column", ["SimulationName", "Zone"])
+def test_compare_keeps_simulations_and_zones_apart(two, column):
+    kw = {"years": (1990, 1990), column: ["Clay", "Sand"]}
+    sid = two(_harvests([1000.0, 5000.0], **kw), _harvests([3000.0, 3000.0], **kw))
+    out = primitives.compare_runs(sid, "run1", "run2", "Yield")
+    assert out.ok and [(r[column], r["diff"]) for r in out.rows] == [
+        ("Clay", 2000.0), ("Sand", -2000.0)]
+    one = primitives.compare_runs(two(_harvests([1.0, 2.0], **kw), _harvests([4.0], years=(1990,))),
+                                  "run1", "run2", "Yield")
+    assert one.ok and any(f"several {column} values" in n and "pooled" in n for n in one.notes)
+
+
+
 def test_compare_variable_missing_in_one_run(two):
     a = _harvests([1, 2, 3])
     b = _harvests([1, 2, 3]).rename(columns={"Yield": "GrainYield"})
@@ -406,6 +462,16 @@ def test_stored_table_outside_scratch_is_not_loaded(two, tmp_path):
     rec.tables[0]["file"] = str(planted)
     page = primitives.read_output(sid, run_id="run1")
     assert page.ok is False and "outside the scratch dir" in page.error
+
+
+def test_table_name_in_another_case_still_reads_the_snapshot(eng):
+    sid = _open()
+    eng.tables = {"Report": _harvests([5000.0] * 3)}
+    primitives.run_model(sid)
+    eng.tables = {"Report": _harvests([0.0] * 3), "report": _harvests([0.0] * 3)}
+    df = history.load_latest(primitives.REGISTRY.get(sid), "report")
+    assert df["Yield"].tolist() == [5000.0] * 3
+
 
 
 # --- other tools that read a stored run ----------------------------------------

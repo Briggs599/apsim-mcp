@@ -85,6 +85,11 @@ def test_pick_component_unknown_or_empty_names_fail_clearly():
         ssurgo.pick_component([c for c in comps if c["compname"] == "Water"], None)
 
 
+def test_pick_component_skips_a_namesake_without_data():
+    comps = [{"compname": "Miami", "usable": False}, {"compname": "Miami", "usable": True}]
+    assert ssurgo.pick_component(comps, "miami") is comps[1]
+
+
 def _hz(name, top, bottom, **kw):
     h = {k: math.nan for k in ssurgo._COLUMNS[11:]}
     h.update(hzname=name, hzdept_r=float(top), hzdepb_r=float(bottom))
@@ -148,7 +153,8 @@ def test_map_component_fills_a_blank_horizon_with_saxton_rawls():
     est = ssurgo.saxton_rawls(45, 22, 0.5)
     assert ph["DUL"][3] == pytest.approx(est["DUL"], abs=0.001)
     assert ph["LL15"][3] == pytest.approx(est["LL15"], abs=0.001)
-    assert ph["DULMetadata"][4] == "SSURGO"                    # C horizon is measured
+    assert ph["DULMetadata"][4] == f"SSURGO and {ssurgo.PTF_TAG}"  # Bw2 ends inside 900-1200 mm
+    assert ph["DULMetadata"][5] == "SSURGO"                    # C horizon is measured
     assert any("Saxton & Rawls" in n for n in p["notes"])
 
 
@@ -187,6 +193,63 @@ def test_sat_is_capped_by_bulk_density_and_order_kept():
     assert any("Adjusted to pass APSIM's soil checks" in n for n in p["notes"])
     ssurgo.add_crops(p, ["wheat"])
     assert apsoil.check_profile(p, crops=["wheat"]) == []
+
+
+def _map(*horizons, **comp):
+    base = {"compname": "Test", "comppct_r": 100.0, "mukey": "1", "muname": "m",
+            "areasymbol": "KS001", "cokey": "2", "areaname": "a", "horizons": list(horizons)}
+    return ssurgo.map_component({**base, **comp}, 38.0, -98.0)
+
+
+LOAM = {"dbthirdbar_r": 1.3, "wthirdbar_r": 34.0, "wfifteenbar_r": 18.0, "wsatiated_r": 48.0,
+        "ksat_r": 9.0, "om_r": 3.0, "sandtotal_r": 40.0, "claytotal_r": 20.0, "ph1to1h2o_r": 6.5}
+
+
+def test_blank_horizon_is_estimated_not_copied_from_the_one_above():
+    # Layer 3 (300-600 mm) is 20 mm of the loam and 280 mm of sand with no water values.
+    p = _map(_hz("A", 0, 32, **LOAM),
+             _hz("C", 32, 90, om_r=0.5, sandtotal_r=90.0, claytotal_r=4.0))
+    ph = p["physical"]
+    sand = ssurgo.saxton_rawls(90, 4, 0.5)
+    assert ph["DUL"][2] == pytest.approx((0.34 * 20 + sand["DUL"] * 280) / 300, abs=0.001)
+    assert ph["LL15"][2] == pytest.approx((0.18 * 20 + sand["LL15"] * 280) / 300, abs=0.001)
+    assert ph["BD"][2] == pytest.approx((1.3 * 20 + sand["BD"] * 280) / 300, abs=0.001)
+    assert ph["KS"][2] == pytest.approx((9 * 86.4 * 20 + sand["KS"] * 280) / 300, abs=0.01)
+    assert ph["DULMetadata"] == ["SSURGO", "SSURGO", f"SSURGO and {ssurgo.PTF_TAG}",
+                                 ssurgo.PTF_TAG]
+
+
+def test_a_blank_horizon_without_texture_is_named_in_the_notes():
+    bare = {"om_r": 1.0, "wthirdbar_r": 30.0, "wfifteenbar_r": 15.0}
+    p = _map(_hz("A", 0, 32, **LOAM), _hz("B", 32, 58, **bare), _hz("C", 58, 90, **LOAM))
+    assert any("layer 3 BD, layer 3 SAT, layer 3 KS" in n and "stands in" in n for n in p["notes"])
+
+
+def test_nearly_pure_sand_maps():
+    p = _map(_hz("C", 0, 60, om_r=0.1, sandtotal_r=98.0, claytotal_r=1.0))
+    assert p["physical"]["LL15"][0] == ssurgo.MIN_LL15 < p["physical"]["DUL"][0]
+    ssurgo.add_crops(p, ["wheat"])
+    assert apsoil.check_profile(p, crops=["wheat"]) == []
+
+
+def test_peat_keeps_its_bulk_density():
+    peat = {**LOAM, "dbthirdbar_r": 0.25, "wsatiated_r": 85.0, "wthirdbar_r": 60.0}
+    p = _map(_hz("Oap", 0, 60, **peat))
+    assert set(p["physical"]["BD"]) == {0.25} and set(p["physical"]["SAT"]) == {0.85}
+    assert not any("Adjusted" in n for n in p["notes"])
+    ssurgo.add_crops(p, ["wheat"])
+    assert apsoil.check_profile(p, crops=["wheat"]) == []
+
+
+def test_changed_bulk_density_is_noted():
+    p = _map(_hz("O", 0, 15, **{**LOAM, "dbthirdbar_r": 0.05}))
+    assert p["physical"]["BD"] == [0.1]
+    assert any("layer 1 BD changed from 0.05 to 0.10" in n for n in p["notes"])
+
+
+def test_notes_say_runoff_settings_are_the_old_soils():
+    p = _map(_hz("A", 0, 60, **LOAM), hydgrp="D")
+    assert any("CN2Bare" in n and "hydrologic group is D" in n for n in p["notes"])
 
 
 # ---------------------------------------------------------------------------

@@ -108,6 +108,7 @@ def http_get(url: str, service: str, *, data: Optional[bytes] = None,
 
     Raises WeatherDownloadError naming ``service``. Each secret is removed from the
     message, so a key in the URL never reaches the user."""
+    import http.client
     import urllib.error
     import urllib.request
 
@@ -133,7 +134,7 @@ def http_get(url: str, service: str, *, data: Optional[bytes] = None,
     except urllib.error.URLError as e:
         raise WeatherDownloadError(scrub(f"could not reach {service} ({e.reason}).",
                                          secrets)) from None
-    except OSError as e:
+    except (OSError, http.client.HTTPException) as e:  # the second: a reply cut off part way
         raise WeatherDownloadError(scrub(f"could not reach {service} ({type(e).__name__}: {e}).",
                                          secrets)) from None
 

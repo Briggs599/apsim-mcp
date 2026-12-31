@@ -20,12 +20,13 @@ GitHub release notes.
 
 ### Added
 
-- Agent evals in `evals/`: 93 questions on Inspect AI, split into a regression set (45), a
-  hill-climb set (32) and a frontier set (16) that limits how many treatments the model may
-  simulate. Most use wheat; fifteen use sorghum, canola, soybean, mungbean, maize or
-  barley. They run on a
-  stand-in engine or on real APSIM, and CI checks that every reference answer passes and every known
-  mistake fails.
+- Agent evals in `evals/`: 114 on Inspect AI, split into a regression set (34), a hill-climb set (48) and
+  a frontier set (32). Code grades 94, a second model helps to grade the 20 where code can't tell a
+  good reply from a bad one, and 15 are conversations of several turns. They run through Claude Code
+  on an ordinary Claude account, on a stand-in engine or on real APSIM. A benchmark compares versions
+  of Claude on score, cost and time, and a review page lets people check the evals and the judge.
+  Where code does the grading, CI checks that the reference answer passes and a known mistake fails.
+  For the judge, `judge_check` does the same on your own account.
 - `apsim-mcp --http` serves MCP over streamable HTTP (default `http://127.0.0.1:8000/mcp`), for
   apps that connect to a URL, such as ChatGPT custom MCP servers and web front ends.
 - Set-up instructions for apps beyond Claude: Cursor, LM Studio, Gemini CLI, VS Code with
@@ -45,7 +46,7 @@ GitHub release notes.
   so new weather sources plug into `set_weather` and `run_points` the same way.
 - CI on every push and pull request: the pure tests on Ubuntu and Windows with Python 3.11 to
   3.13, and a ruff lint job. CI installs from `uv.lock` and fails if the lock is out of date.
-- ruff config, a `uv.lock`, Dependabot (uv, GitHub Actions, pre-commit) and a pre-commit config.
+- ruff config, a `uv.lock` and Dependabot (uv, GitHub Actions).
 - `CONTRIBUTING.md`, bug report and feature request forms, and a pull request template.
 - Engine tests in CI (`.github/workflows/engine.yml`). On every pull request and push to `main`
   they install APSIM Next Gen 2026.7.8065.0 from the official Linux .deb and run
@@ -58,10 +59,9 @@ GitHub release notes.
   builds the sdist and wheel, publishes to PyPI with Trusted Publishing, creates a GitHub release
   with these notes and the Claude Desktop bundle, and publishes `server.json` to the MCP Registry.
 - `server.json` for the MCP Registry as `io.github.Briggs599/apsim-mcp`, with the PyPI package and
-  its environment variables.
-- `manifest.json` and `.mcpbignore` for a Claude Desktop extension (MCPB, `uv` server type). It
-  asks for the APSIM bin folder, a working folder and a models folder in Claude Desktop's settings.
-- `glama.json` so the Glama directory knows who maintains the server.
+  its main environment variables.
+- `manifest.json` for a Claude Desktop extension (MCPB, `uv` server type). It asks for the
+  APSIM bin folder, a working folder, a models folder and a SILO email in Claude Desktop's settings.
 - A test that keeps the version in `server.json`, `manifest.json` and the plugin manifest in step
   with the package version.
 - `export_output` writes a whole result table to a `.csv` file. It will not replace an existing
@@ -72,7 +72,7 @@ GitHub release notes.
 - `plot_output` draws a chart of a results table (line, box, scatter, bar or exceedance curve)
   and returns it as an image in the chat, with a short text summary of the numbers. `to_file`
   also saves a `.png` or `.svg`, and will not replace an existing file unless
-  `overwrite=True`. Needs matplotlib: `pip install "apsim-mcp[plot]"`.
+  `overwrite=True`.
 - Run history. Every successful `run_model` is kept with its factors, edit log and result
   tables (the last 20 per session; `APSIM_MCP_MAX_RUNS` to change). `list_runs` lists them,
   and `read_output` and `plot_output` take `run_id` to read an older run.
@@ -113,14 +113,13 @@ GitHub release notes.
   packaging moved into `packaging/`: the Claude Desktop bundle manifest, `server.json` for
   the MCP Registry, the Dockerfile, and the Claude Code plugin with its skill
   (`packaging/claude-code`). The plugin now starts the server with `uvx`. CONTRIBUTING.md moved
-  to `.github/`. `glama.json`, `.mcpbignore` and the pre-commit config were removed (CI runs
-  ruff on every pull request).
+  to `.github/`.
 
 - The README and docs are model-provider agnostic: apsim-mcp works with any MCP app and model,
   with Claude used for the examples. The warning that AI models aren't natively good APSIM
   drivers is back at the top of the README.
 
-- The `dev` extra now includes ruff, pytest-cov and pandas, so the DataFrame tests run.
+- The `dev` extra now includes ruff and pytest-cov.
 - Finding APSIM: a folder counts only if it holds `Models.dll`, the newest install wins by
   version number (2026.10 beats 2026.7), and the Linux .deb, macOS app, Docker image and
   Windows per-user layouts are found. The Examples folder beside `bin` is checked first, which
@@ -136,8 +135,7 @@ GitHub release notes.
   it reached end of life in October 2026, and fastmcp 4 and pythonnet 3.2 need 3.11.
 - Package metadata: SPDX licence expression, author, classifiers, keywords, and Homepage, Issues
   and Changelog links.
-- The Claude Code plugin's `.mcp.json` now passes `--extra engine` as well as `--extra serve`.
-  Plugin and marketplace manifests updated to the current schema.
+- Plugin and marketplace manifests updated to the current schema.
 - Dockerfile: multi-stage build with uv on `python:3.13-slim`, runs as a non-root user, adds OCI
   labels. It has the Python package but not APSIM or .NET, for MCP directories that start the
   server to list its tools.
@@ -150,7 +148,7 @@ GitHub release notes.
   worked out once per bin folder, not with a new `Models --version` process on every call.
 - `apsim-mcp-doctor` and the startup warm-up now start .NET, so "Engine ready" means a run can
   really start. The engine row alone decides it and shows the APSIM version.
-- `set_weather` refuses NASA POWER years before 1981 (where its daily record starts) or an end
+- `set_weather` refuses NASA POWER years before 1984 (where its solar radiation starts) or an end
   year that is not complete yet, and says which years to pass. It never changes the run period
   on its own.
 - SoilGrids soils have six layers to 1 m, the depth SoilGrids covers, and record Latitude,
@@ -161,18 +159,34 @@ GitHub release notes.
   Claude Code plugin and the Claude Desktop bundle. The `plot` extra stays as an empty alias.
 - The Claude Desktop bundle lists all 21 tools, asks for an optional SILO email, and names the
   Queensland Government privacy policy for SILO.
-- `.env.example` is rewritten in plain language and lists every setting the server reads.
+- `.env.example` is rewritten in plain language.
 
 ### Fixed
 
+- `APSIM_MCP_UPLOAD_DIR` now also covers weather files named inside a model. `open_model` refuses a
+  model whose weather lies outside the folder.
+- A NASA POWER download refused for missing days no longer stays attached to the model.
+- `compare_runs` warns when harvest moved across 1 January, so that one year holds two different
+  seasons. It reads years from `Clock.Today`, not from a sowing-date factor, and keeps simulations
+  and zones apart.
+- `n_response` counts harvests on either side of New Year as one season.
+- `read_output` splits a table by zone, and no longer shows very small values as 0.
+- `set_soil` with SSURGO estimates a blank value from that horizon's own texture, not from the layer
+  next to it. Very sandy soils load, and peat keeps its bulk density.
+- APSoil search leaves plant available water blank when a layer has no data, instead of too low.
+- `export_output` with only misspelt columns is refused. It used to write a blank file.
+- `set_weather` refuses your own `.met` file if it lacks a radn, maxt, mint or rain column, or holds
+  missing-data codes (-999) in the Clock's years.
+- Factor levels can't contain commas, and two factors or two report columns can't share a name.
+- Charts no longer label a "Yield" column kg/ha, which was a guess. They say when they pool several
+  treatments, and when the model was edited after the run.
+- A weather download that is cut off, or a `.env` that can't be read, gives a plain message.
 - `read_output(mode="timeseries")` ignored `agg` and always returned means, so a yearly "sum" of rain
   came back as the daily average. It now uses `agg`, as one function or per column.
 - `read_output` after a failed `run_model` returned the earlier run's rows without saying so. It now
   says first that the latest run failed.
 - `set_weather(mode="met_file")` accepted any file and only failed at run time. It now refuses a file
   it can't read, and says when the Clock runs outside the file's years.
-- The Evals workflow, started with a model name but no API key, failed after a few minutes with
-  nothing useful to see. It now stops at once and says which secret is missing.
 - After a run fails, results still come from the last good run. They could come from the failed
   run's half-written file.
 - `edit` refuses a single value or a short list for a per-layer soil property. It used to change

@@ -18,7 +18,10 @@ class _Rng:
     the numbers fixed whatever the Python version."""
 
     def __init__(self, seed: int) -> None:
-        self.x = (seed * 2654435761 + 12345) % 2**32
+        x = (seed * 2654435761 + 12345) % 2**32
+        for _ in range(2):  # without this, one year's weather follows from the last's
+            x = ((x ^ (x >> 16)) * 0x45D9F3B) % 2**32
+        self.x = x ^ (x >> 16)
 
     def next(self) -> float:
         self.x = (1664525 * self.x + 1013904223) % 2**32
@@ -40,6 +43,7 @@ def _year(year: int, seed: int) -> list[dict[str, float]]:
         rain = -(9.5 + 3.5 * season) * math.log(1 - 0.999 * rng.next()) if wet else 0.0
         maxt = 26.4 + 6.6 * season + 5.0 * (rng.next() - 0.5) - (2.5 if wet else 0.0)
         mint = maxt - 13.5 - 3.0 * (rng.next() - 0.5) + (3.0 if wet else 0.0)
+        mint -= max(0.0, -3.5 * season)            # colder, clearer winter nights
         radn = (19.0 + 6.5 * season) * (0.55 if wet else 1.0) * (0.9 + 0.2 * rng.next())
         days.append({"rain": round(rain, 1), "maxt": round(maxt, 1), "mint": round(mint, 1),
                      "radn": round(radn, 1)})
@@ -62,7 +66,7 @@ def generated(first: int = FIRST_YEAR, last: int = LAST_YEAR,
 def wagga() -> dict[dt.date, dict[str, float]]:
     """For the canola example, whose real weather file is just as short. 1994 has a dry autumn and
     winter, so nothing is sown, as happens with the real file."""
-    out = {d: dict(r) for d, r in generated(1991, 1996, seed=35).items()
+    out = {d: dict(r) for d, r in generated(1991, 1996, seed=13).items()
            if dt.date(1991, 7, 1) <= d <= dt.date(1996, 6, 30)}
     for d, r in out.items():
         r["rain"] = round(r["rain"] * (1.5 if 4 <= d.month <= 10 else 0.8), 1)  # wetter winters
