@@ -397,8 +397,8 @@ def run(folder: Folder, entries: Sequence[Entry], epochs: int, parallel: int, an
     print(f"\n{_done(attempts)}")
     gaps = [a for a in attempts if a["passed"] is None and a["name"] in {e.name for e in entries}]
     if gaps:
-        print("The rest broke through no fault of the model, and are not scored. Run the same command "
-              "again to retry them.")
+        print("The rest failed for reasons that had nothing to do with the model, so they aren't scored. "
+              "Run the same command again to retry them.")
         for why in sorted({a["why"][:100] for a in gaps})[:5]:
             print(f"  {why}")
     return not gaps

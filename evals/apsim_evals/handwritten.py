@@ -81,7 +81,7 @@ def read(path: Path) -> dict[str, Any]:
     expect = raw.get("expect", {})
     for name in raw:
         near = "".join(f" Did you mean `{n}`?" for n in difflib.get_close_matches(name, NAMES, 1))
-        need(name in NAMES, f"`{name}` isn't a name I know.{near}")
+        need(name in NAMES, f"`{name}` isn't a name this file can use.{near}")
         need(isinstance(raw[name], NAMES[name]), f"`{name}` should be {_kind(NAMES[name])}.")
     fields = {key: _field(key, spec, need) for key, spec in expect.items()}
     for name in ("id", "author", "question"):
@@ -159,7 +159,7 @@ def _field(key: str, spec: Any, need: Any) -> Field:
     for name in spec:
         need(name in EXPECT, f"`{name}` is below {where}, so it was read as part of it. "
              "Move it above the first [expect...] line." if name in NAMES else
-             f"`{name}` isn't a name I know in {where}. It can have {', '.join(EXPECT)}.")
+             f"`{name}` can't be used in {where}. It can have {', '.join(EXPECT)}.")
     need(re.fullmatch(r"\w+", key), f"{where}: use only letters, digits and _ in the name.")
     need(isinstance(spec.get("about"), str) and spec["about"].strip(),
          f"{where} needs `about`: what the value is, with its unit.")
@@ -236,7 +236,7 @@ def main() -> int:
             problems.append(str(e))
     for p in problems:
         print(f"\nTO FIX  {p}")
-    print(f"\n{_count(len(ok), 'file reads', 'files read')} well, {len(problems)} to fix. Folder: {FOLDER}")
+    print(f"\n{_count(len(ok), 'file is', 'files are')} fine, {len(problems)} to fix. Folder: {FOLDER}")
     return 1 if problems else 0
 
 

@@ -50,7 +50,7 @@ APSIM runs on .NET, and .NET hangs on startup when the disk is full. It does not
 - the system temp folder
 - on Windows, the system drive (usually `C:`), even if TEMP points elsewhere
 
-To fix it, free some space, or point `APSIM_MCP_WORKDIR` at a drive with room. On startup the server also moves .NET's extraction folder (`DOTNET_BUNDLE_EXTRACT_BASE_DIR`), and TMP/TEMP if they are unset or on the system drive, into the work folder. If you have moved all scratch off a full drive and still get refused, lower the floor with `APSIM_MCP_MIN_FREE_GB`, for example `1`.
+To fix it, free some space, or point `APSIM_MCP_WORKDIR` at a drive with room. On startup the server also moves .NET's extraction folder (`DOTNET_BUNDLE_EXTRACT_BASE_DIR`), and TMP/TEMP if they are unset or on the system drive, into the work folder. If the work and temp folders are already on another drive and the server still refuses, lower the limit with `APSIM_MCP_MIN_FREE_GB`, for example `1`.
 
 The setup check reads disk space before it loads apsimNGpy, so it still answers on a full disk.
 
@@ -65,7 +65,7 @@ Set `APSIM_MCP_WORKDIR` to a plain local folder such as `C:\apsim\runs` or `~/ap
 Two things make the first start slow:
 
 1. **Installing.** The first `uvx` or plugin start downloads the Python packages. Run the setup check once before you connect the client, so they are already cached.
-2. **Loading APSIM.** The server loads the .NET runtime and APSIM when it starts, before it answers the client. This takes from a few seconds to over a minute on a cold machine. It happens at startup on purpose: loading APSIM inside the first tool call can block the server until the client gives up.
+2. **Loading APSIM.** The server loads the .NET runtime and APSIM when it starts, before it answers the client. This takes from a few seconds to over a minute on a cold machine. It loads at startup because loading APSIM inside the first tool call can block the server until the client gives up.
 
 If your app reports that the server failed to start, raise its startup timeout: in Claude Code, `MCP_TIMEOUT=120000 claude` (milliseconds); in Codex CLI, `startup_timeout_sec`; in Gemini CLI, the server's `timeout` (milliseconds). Don't set `APSIM_MCP_NO_WARMUP` to work around a slow start: it moves the slow load into the first tool call, which is worse.
 
@@ -73,11 +73,11 @@ If your app reports that the server failed to start, raise its startup timeout: 
 
 Clients stop waiting for a tool after a fixed time. The limit varies by client and is often around a minute. APSIM keeps running on the server, but the result is lost.
 
-- **Long runs.** Shorten the clock, use fewer factor levels, or split a factorial into smaller ones. Up to 64 treatments over 30 years is a lot of simulation.
+- **Long runs.** Shorten the clock, use fewer factor levels, or split a factorial into smaller ones. A factorial with 64 treatments over 30 years takes a long time.
 - **`run_points`.** Each site downloads weather (and soil) and runs, about 10 to 30 seconds per site. Send fewer sites per call.
 - **Raise the app's tool limit** if it has one: `MCP_TOOL_TIMEOUT` (milliseconds) in Claude Code, `tool_timeout_sec` in Codex CLI (default 60 s), the server's `timeout` in Gemini CLI.
 - **Stuck downloads.** A weather or soil download that stops sending data fails after `APSIM_MCP_NET_TIMEOUT` seconds (45 by default) and returns an error instead of hanging.
-- **Runaway runs.** `APSIM_MCP_RUN_TIMEOUT` stops a single run, a factorial, or one `run_points` site after that many seconds (1800 by default; `0` turns it off).
+- **Runs that never finish.** `APSIM_MCP_RUN_TIMEOUT` stops a single run, a factorial, or one `run_points` site after that many seconds (1800 by default; `0` turns it off).
 
 ## Windows paths
 
@@ -148,6 +148,6 @@ matplotlib installs with apsim-mcp, so this means the install is incomplete or o
 
 `apsim-mcp --http` serves MCP at `http://127.0.0.1:8000/mcp` for apps that connect to a URL instead of starting the server themselves. Change the port with `--port` and the path with `--path`.
 
-- **The app can't connect.** The server listens on this computer only. An app on another machine, or a web service such as ChatGPT, can't reach `127.0.0.1`. Use a tunnel or reverse proxy that adds authentication, and start the server with `--allowed-host your-tunnel.example.com`; requests for other host names are refused. Don't run `--host 0.0.0.0` on a network you don't trust: the server has no login, and anyone who reaches it can run models, and can open and overwrite model files anywhere your account can unless you set `APSIM_MCP_UPLOAD_DIR`.
+- **The app can't connect.** The server listens on this computer only. An app on another machine, or a web service such as ChatGPT, can't reach `127.0.0.1`. Use a tunnel or reverse proxy that adds authentication, and start the server with `--allowed-host your-tunnel.example.com`; requests for other host names are refused. Don't run `--host 0.0.0.0` on a network you don't trust: the server has no login. Anyone who reaches it can run models. They can also open and overwrite model files anywhere your account can, unless you set `APSIM_MCP_UPLOAD_DIR`.
 - **Settings.** With `--http` there is no client `env` block. Set variables such as `SILO_EMAIL` in the terminal before you start the server, or in a `.env` file in the folder you start it from.
 - **Sessions survive reconnects.** Sessions are named by the `session_id` each tool returns, not by the connection, so a dropped connection doesn't lose your model while the server keeps running.

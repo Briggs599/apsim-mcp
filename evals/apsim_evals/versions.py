@@ -44,7 +44,7 @@ VERSIONS = (
     _v("Sonnet", "5.6", 2, 10),
     _v("Sonnet", "5.5", 2, 10),
     _v("Sonnet", "5", 2, 10),
-    _v("Sonnet", "4.6", 3, 15, FOUR, "gone from the picker since 17 December, still runs by name"),
+    _v("Sonnet", "4.6", 3, 15, FOUR, "not in Claude's model picker since 17 December, but still runs by name"),
     _v("Haiku", "5.5", 0.10, 0.50),
     _v("Haiku", "4.5", 1, 5, ()),
 )

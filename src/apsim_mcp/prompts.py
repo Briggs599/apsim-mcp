@@ -168,9 +168,9 @@ def _reporting(crop_yield: bool = True) -> str:
     else:
         lines += ["- Show the spread between years, not only the long-run average."]
     lines += [
-        "- These are model estimates, not measurements. Do not turn them into a recommendation. "
-        "Say\n  what would make them decision-grade: checking against local measurements, a "
-        "measured soil,\n  and measured soil water and N at the start.",
+        "- Say that these are model estimates, and do not turn them into a recommendation. Say what "
+        "is\n  still needed before using them for a decision: checking against local measurements, a "
+        "measured\n  soil, and measured soil water and N at the start.",
         "- If a tool returns ok=false, show the error and fix the cause. Do not fill gaps with "
         "numbers\n  from memory.",
         "- Close the session with `close_model` when you are done.",
@@ -364,10 +364,10 @@ Sites: {pts_json}
 7. Answer with a table: site, lat, lon, mean yield and seasons. Rank the sites. If I want a
    map, draw it from this table. `run_points` returns one number per site, so there is no
    spread per site. Say so. If I want the spread at one site, run that site with `run_model`.
-8. Add these caveats: each site is a separate point run on gridded weather (name the source;
-   NASA POWER, the default, is coarse and weakest on rainfall), so compare sites with each other rather than reading the numbers as
-   expected paddock yields. Soils from SoilGrids are a coarse global grid, not a paddock
-   survey. Every site uses the example's management (sowing window, cultivar), which may not
+8. Add these caveats. Each site is its own run on gridded weather, so name the source. NASA POWER,
+   the default, has a coarse grid and rainfall is its weakest part. Compare sites with each other,
+   and do not read the numbers as expected paddock yields. SoilGrids soils come from a coarse
+   global map. Every site uses the example's management (sowing window, cultivar), which may not
    suit all of them.
 
 {_reporting()}"""

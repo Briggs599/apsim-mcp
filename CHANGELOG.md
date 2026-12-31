@@ -29,6 +29,9 @@ These matter only if you installed from GitHub before this release. Most of them
 - `set_soil` and `run_points` with SoilGrids used the same soil from central Iowa for every site.
 - `read_output(mode="timeseries")` ignored `agg` and always returned means, so a yearly "sum" of rain was the daily average.
 - After a failed run, `read_output` returned the earlier run's rows without saying so.
+- In `summary` and `timeseries` modes, `read_output` pooled every treatment of a factorial together.
+- `edit` changed only the top layers when you gave one value or a short list for a per-layer soil property.
+- Two sites or sessions could share one downloaded weather file.
 - `compare_runs` and `n_response` could mix two seasons when harvest moved across 1 January.
 - NASA POWER years before 1984, which have no solar radiation, were accepted, and a refused download could stay attached to the model.
 - SSURGO soils with blank values took them from the wrong layer.

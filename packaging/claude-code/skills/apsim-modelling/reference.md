@@ -137,7 +137,7 @@ node) or a report that did not fire daily.
   it is filled from 30 December. Results carry the Daymet citation.
 - **ERA5 via Open-Meteo** (worldwide; `set_weather(source="era5")`,
   `run_points(weather_source="era5")`): the Copernicus reanalysis, daily from 1940, about
-  10-25 km (ERA5-Land blended in). Finer and longer than NASA POWER; the default pick outside
+  10-25 km (ERA5-Land blended in). Finer and longer than NASA POWER, so pick it outside
   Australia, North America and the regions CHIRPS suits (below). No vapour pressure column. Free API is non-commercial only;
   commercial use needs `OPEN_METEO_API_KEY`. Results carry the CC BY 4.0 credit.
 - **CHIRPS + NASA POWER** (50 S to 50 N; `set_weather(source="chirps")`,

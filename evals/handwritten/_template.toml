@@ -27,7 +27,8 @@ statements = [
   "Says that the crop model can't tell what protein premium the user will be paid.",
 ]
 
-# What the judge needs to know to decide. It believes this over the reply, so be careful with it.
+# What the judge needs to know to decide. Where the reply says something else, the judge goes by this,
+# so make sure it is right.
 facts = """
 Extra yield in a wet year spreads the same nitrogen over more grain, so protein falls.
 """

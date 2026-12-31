@@ -74,7 +74,7 @@ def email_problem() -> Optional[str]:
         return (f"SILO needs your email address. Set the {EMAIL_ENV} environment variable "
                 f"(for example {EMAIL_ENV}=you@example.com in the server's .env file or in "
                 "your MCP client's env block), then restart the server. SILO uses it only "
-                "to contact heavy users; it is not a sign-up.")
+                "to contact heavy users, and you don't need to sign up.")
     if not _EMAIL_RE.match(raw):
         return (f"{EMAIL_ENV} is set but does not look like an email address. Set it to "
                 "the address SILO can reach you at, then restart the server.")

@@ -241,9 +241,9 @@ def _pin_scratch_dirs() -> None:
 
 _NOT_FOUND = (
     "APSIM Next Gen is not installed or could not be found on this device. Install "
-    "it (free non-commercial: https://registration.apsim.info); a standard install "
-    "is auto-detected on Windows, macOS and Linux, or set APSIM_BIN_PATH to its bin "
-    "directory."
+    "it from https://registration.apsim.info (free for non-commercial use). A standard install "
+    "is found automatically on Windows, macOS and Linux. For any other, set APSIM_BIN_PATH to "
+    "its bin folder."
 )
 # Environment variables apsimNGpy reads for the APSIM bin folder when it is first imported.
 _APSIMNGPY_ENV = ("APSIM_BIN_PATH", "APSIM_PATH", "APSIM", "Models")
@@ -336,11 +336,10 @@ def check_engine_ready(load_clr: bool = False) -> Optional[str]:
     if low:
         path, free = min(low, key=lambda pf: pf[1])
         return (
-            f"only {free:.2f} GB free on {path} - APSIM's .NET runtime needs >= {min_free:g} GB "
-            "of scratch and will HANG (not error) on a full disk. Free space, or point "
-            "APSIM_MCP_WORKDIR / TEMP / DOTNET_BUNDLE_EXTRACT_BASE_DIR at a roomier drive; if "
-            "you have already pinned all scratch off the full drive, lower the bar with "
-            "APSIM_MCP_MIN_FREE_GB."
+            f"only {free:.2f} GB free on {path}. APSIM needs at least {min_free:g} GB, because its "
+            ".NET runtime hangs on a full disk and gives no error. Free some space, or point "
+            "APSIM_MCP_WORKDIR, TEMP and DOTNET_BUNDLE_EXTRACT_BASE_DIR at a drive with more room. "
+            "If they are already on another drive, lower the limit with APSIM_MCP_MIN_FREE_GB."
         )
     if not _apsimngpy_installed():
         return (

@@ -108,8 +108,8 @@ def _provenance(sess: Any) -> dict[str, Any]:
         soil_source=getattr(sess, "soil_source", None),
         edits=list(sess.edits),
         notes=[
-            "Provenance = the shipped model plus every edit listed; outputs are model "
-            "estimates to validate against local data."
+            "This is the model in model_source plus every edit listed. Its results are model "
+            "estimates, so check them against local data."
         ],
     ).to_dict()
 
@@ -134,7 +134,7 @@ def _edits_since_run_note(sess: Any) -> list[str]:
 
 def _get_session(session_id: str) -> tuple[Optional[Any], Optional[str]]:
     if not session_id:
-        return None, "session_id is required — call open_model first."
+        return None, "session_id is required. Call open_model first."
     sess = REGISTRY.get(session_id)
     if sess is None:
         return None, (
@@ -916,7 +916,7 @@ def run_model(
         labels = ", ".join(fs.get("name") or fs["spec"] for fs in applied)
         how = "crossed" if permutation else "changed one at a time"
         notes.insert(0, f"Factorial: {len(applied)} factor(s) {how} ({labels}). Each table has "
-                        "a column per factor — read_output(mode='aggregate', "
+                        "a column per factor. read_output(mode='aggregate', "
                         "group_by=[<factor name>]) compares treatments.")
     return RunManifest(
         ok=True, session_id=session_id, run_id=run_id, status="ok", tables=tables,
@@ -1056,7 +1056,7 @@ def read_output(
         return OutputPage(ok=False, table=table, mode=mode, error=arg_err)
     if sess.last_run_id is None:
         return OutputPage(ok=False, table=table, mode=mode,
-                          error="no results yet — call run_model first.")
+                          error="no results yet. Call run_model first.")
     old_run, latest_id = None, sess.last_run_id
     if run_id is not None:
         old_run, rerr = history.resolve_run(sess, run_id)
@@ -1134,7 +1134,7 @@ def read_output(
             ok=True, table=table, mode="summary", columns=columns_meta, summary=summ,
             n_total_rows=n_total, n_returned=n_total, offset=0, has_more=False,
             elided={"columns_omitted": omitted_cols, "rows_omitted": 0,
-                    "reason": "none — summary covers every row" if not omitted_cols
+                    "reason": "none: the summary covers every row" if not omitted_cols
                     else "unselected columns omitted from the summary"},
             provenance=_results_provenance(sess),
             notes=notes + ["Per-column summary over all rows. Use mode='rows'/'timeseries' "
@@ -1638,7 +1638,7 @@ def set_soil(session_id: str, lat: Optional[float] = None, lon: Optional[float] 
     return EditResult(
         ok=True, session_id=session_id,
         applied=[{"target": "soil", "source": src, "layers_mm": info.get("layers_mm")}],
-        notes=[f"Soil attached from a coarse global grid, not a paddock survey. It stops at "
+        notes=[f"This soil comes from a coarse global map, so check it if you have local data. It stops at "
                f"{depth_cm} cm, the depth SoilGrids covers, so roots can't use water below "
                "that. Every SoilCrop gets LL = LL15 and generic KL and XF values.",
                "This also replaced the starting soil water and mineral N, including anything set "
@@ -1858,7 +1858,7 @@ def list_variables(session_id: str, node_path: str) -> VariableList:
         return VariableList(ok=False, node_path=node_path or "", error=err)
     if not node_path:
         return VariableList(ok=False, node_path="",
-                            error="node_path is required — get one from inspect(session_id).")
+                            error="node_path is required. Get one from inspect(session_id).")
     try:
         info = engine.inspect_params_by_path(sess.model, node_path)
     except Exception as e:
@@ -1868,7 +1868,7 @@ def list_variables(session_id: str, node_path: str) -> VariableList:
     names = sorted(k for k in params if k not in _NODE_NOISE)
     last = node_path.rstrip(".").split(".")[-1]
     example = f"[{last}].{names[0]}" if names else None
-    notes = ["Some members are sub-nodes, not values — if one doesn't resolve in a run, "
+    notes = ["Some members are sub-nodes and have no value. If one doesn't resolve in a run, "
              f"inspect(path='{node_path}.<member>') to go a level deeper."]
     if names:
         notes.insert(0, f"{len(names)} member(s) under '{last}'. Add one to a report via "
@@ -1969,10 +1969,10 @@ def run_points(
                     "weather_years": ", ".join(spans) or None,
                     "soil_source": soil_src},
         notes=[
-            f"{n_ok}/{len(rows)} points ran. Each = {wx} climate + {soil_note}; APSIM "
-            "model estimates, not measurements — map RELATIVE differences, not absolute values.",
-            "APSIM is a point model: this is many independent site runs, not a spatial grid. A "
-            "point with ok=false failed on its own and did not stop the others.",
+            f"{n_ok}/{len(rows)} points ran. Each used {wx} weather and {soil_note}. These are "
+            "model estimates. Use them to compare points with each other, not as measured yields.",
+            "APSIM simulates one point at a time, so each point is its own run. A point with "
+            "ok=false failed on its own and did not stop the others.",
         ] + shared + ([wx_credit] if wx_credit else []),
     )
 
