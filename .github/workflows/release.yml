@@ -1,4 +1,6 @@
 # Release apsim-mcp when a version tag is pushed, e.g. `git tag v0.1.0 && git push origin v0.1.0`.
+# First replace "Unreleased" in CHANGELOG.md with the date (YYYY-MM-DD). That section becomes the
+# release notes.
 #
 # One-time setup on GitHub and PyPI:
 # 1. On PyPI, add a trusted publisher for project "apsim-mcp": owner Briggs599, repository

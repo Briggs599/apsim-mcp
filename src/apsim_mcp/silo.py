@@ -28,6 +28,8 @@ from datetime import UTC, date, datetime, timedelta, timezone
 from typing import Any, Optional
 from urllib.parse import urlencode
 
+from .engine import net_timeout
+
 BASE_URL = "https://www.longpaddock.qld.gov.au/cgi-bin/silo/"
 DATADRILL = BASE_URL + "DataDrillDataset.php"
 PATCHED_POINT = BASE_URL + "PatchedPointDataset.php"
@@ -72,7 +74,7 @@ def email_problem() -> Optional[str]:
         return (f"SILO needs your email address. Set the {EMAIL_ENV} environment variable "
                 f"(for example {EMAIL_ENV}=you@example.com in the server's .env file or in "
                 "your MCP client's env block), then restart the server. SILO uses it only "
-                "to contact heavy users; it is not a sign-up.")
+                "to contact heavy users, and you don't need to sign up.")
     if not _EMAIL_RE.match(raw):
         return (f"{EMAIL_ENV} is set but does not look like an email address. Set it to "
                 "the address SILO can reach you at, then restart the server.")
@@ -198,14 +200,6 @@ def all_stations_url() -> str:
 # ---------------------------------------------------------------------------
 # HTTP
 # ---------------------------------------------------------------------------
-def net_timeout() -> float:
-    """Seconds to wait on SILO, from APSIM_MCP_NET_TIMEOUT (default 45)."""
-    try:
-        return float(os.environ.get("APSIM_MCP_NET_TIMEOUT", "45"))
-    except (TypeError, ValueError):
-        return 45.0
-
-
 def _snippet(body: str, n: int = 300) -> str:
     text = re.sub(r"<[^>]+>", " ", body)        # SILO and CloudFront errors can be HTML
     return " ".join(text.split())[:n]
@@ -359,8 +353,8 @@ def fetch_met(dest_dir: str, *, lat: Optional[float] = None, lon: Optional[float
         lat, lon = float(lat), float(lon)
         if not in_grid(lat, lon):
             raise SiloError(f"({lat}, {lon}) is outside SILO's Australian grid (lat {LAT_MIN:g} "
-                            f"to {LAT_MAX:g}, lon {LON_MIN:g} to {LON_MAX:g}). Use source='nasa' "
-                            "for sites outside Australia.")
+                            f"to {LAT_MAX:g}, lon {LON_MIN:g} to {LON_MAX:g}). Use source='era5' "
+                            "or 'nasa' for sites outside Australia.")
         url = datadrill_url(lat, lon, start, finish, _email())
         dataset, stem = "DataDrill", f"silo_{lat:.2f}_{lon:.2f}".replace("-", "m")
     body = _get(url)

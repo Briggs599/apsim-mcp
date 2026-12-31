@@ -546,8 +546,8 @@ def _caveats(groups: list[dict[str, Any]], prices: Optional[tuple[float, float]]
                    if e.get("response") in ("crop failed", "yield fell at higher N"))
                for g in groups), default=0)
     if n <= 1:
-        s = ("Based on one season only, so there is no spread across seasons; run several years "
-             "for a risk view.")
+        s = ("Based on one season only, so there is no spread across seasons. Run several years "
+             "to see how much the result changes between them.")
     else:
         span = (f" ({seasons[0]}-{seasons[-1]})"
                 if seasons and all(isinstance(x, int) for x in seasons) else "")

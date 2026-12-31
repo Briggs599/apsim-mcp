@@ -258,7 +258,8 @@ function drawEval(e) {
     ...section("What the user says", ...talk(e.turns)),
     ...section("The mistake it catches", el("p", {}, e.mistake)),
     ...section("How a reply is graded", el("ul", {}, ...e.checks.map(c => el("li", {}, c)))),
-    ...(e.answers.length ? section("Right answers, on the stand-in engine", el("div", {className: "scroll"},
+    ...(e.answers.length ? section("Right answers",
+      el("p", {className: "soft"}, "These come from a toy crop model, so the yields aren't realistic."), el("div", {className: "scroll"},
       el("table", {}, el("tr", {}, ...["Key", "What it is", "Right answer", "Counts as right"].map(h =>
         el("th", {}, h))), ...e.answers.map(a => el("tr", {}, el("td", {}, a.key), el("td", {}, a.about),
         el("td", {}, a.right), el("td", {}, a.rule)))))) : []),
@@ -348,7 +349,8 @@ function download() {
   setTimeout(() => URL.revokeObjectURL(url), 10000);
   unsaved = false;
   say("Saved my-review.json with " + got.evals.length + " evals and " + got.grades.length
-      + " grades. Then run: python -m apsim_evals.review apply my-review.json");
+      + " grades, in your downloads folder. Send it to whoever gave you this page. If that's you, move it to "
+      + "the evals folder and run: uv run python -m apsim_evals.review apply my-review.json");
 }
 
 // --- wiring

@@ -108,8 +108,8 @@ def _provenance(sess: Any) -> dict[str, Any]:
         soil_source=getattr(sess, "soil_source", None),
         edits=list(sess.edits),
         notes=[
-            "Provenance = the shipped model plus every edit listed; outputs are model "
-            "estimates to validate against local data."
+            "This is the model in model_source plus every edit listed. Its results are model "
+            "estimates, so check them against local data."
         ],
     ).to_dict()
 
@@ -134,7 +134,7 @@ def _edits_since_run_note(sess: Any) -> list[str]:
 
 def _get_session(session_id: str) -> tuple[Optional[Any], Optional[str]]:
     if not session_id:
-        return None, "session_id is required — call open_model first."
+        return None, "session_id is required. Call open_model first."
     sess = REGISTRY.get(session_id)
     if sess is None:
         return None, (
@@ -617,8 +617,8 @@ def edit(session_id: str, node_path: str, changes: dict[str, Any],
 
                 sess.weather_source, sess.weather_years = f".met file {os.path.basename(v)}", None
             sess.log_edit(node_path, {"property": k, "from": entry.get("from"), "to": entry["to"]})
-    notes = ["Edit recorded. APSIM checks physical consistency at run time, not now — "
-             "run_model will fail-closed with the engine's reason if it's inconsistent."]
+    notes = ["Edit recorded. APSIM checks that values make sense together only when it runs, so "
+             "a bad one shows up as a run_model error."]
     if replace:
         notes.insert(0, "replace=True: a report's VariableNames are reset, not appended to. It "
                         "changes nothing for other properties.")
@@ -889,9 +889,8 @@ def run_model(
             sess.run_factor_columns = _factor_columns(applied)
         except Exception as e:
             sess.last_attempt_failed = True
-            notes = ["No results were produced; nothing is fabricated. If you just edited "
-                     "a soil/clock/manager value — or a factor targets a node that does not "
-                     "exist — the engine may have rejected it; see the error."]
+            notes = ["No results were produced. Read the error, then check your last edits (soil, "
+                     "clock, manager values) and that every factor path names a node that exists."]
             if is_timeout(e):
                 limit = engine.run_timeout()
                 notes.insert(0, f"The run hit the time limit ({limit:g} s) and was stopped. "
@@ -917,7 +916,7 @@ def run_model(
         labels = ", ".join(fs.get("name") or fs["spec"] for fs in applied)
         how = "crossed" if permutation else "changed one at a time"
         notes.insert(0, f"Factorial: {len(applied)} factor(s) {how} ({labels}). Each table has "
-                        "a column per factor — read_output(mode='aggregate', "
+                        "a column per factor. read_output(mode='aggregate', "
                         "group_by=[<factor name>]) compares treatments.")
     return RunManifest(
         ok=True, session_id=session_id, run_id=run_id, status="ok", tables=tables,
@@ -1057,7 +1056,7 @@ def read_output(
         return OutputPage(ok=False, table=table, mode=mode, error=arg_err)
     if sess.last_run_id is None:
         return OutputPage(ok=False, table=table, mode=mode,
-                          error="no results yet — call run_model first.")
+                          error="no results yet. Call run_model first.")
     old_run, latest_id = None, sess.last_run_id
     if run_id is not None:
         old_run, rerr = history.resolve_run(sess, run_id)
@@ -1135,7 +1134,7 @@ def read_output(
             ok=True, table=table, mode="summary", columns=columns_meta, summary=summ,
             n_total_rows=n_total, n_returned=n_total, offset=0, has_more=False,
             elided={"columns_omitted": omitted_cols, "rows_omitted": 0,
-                    "reason": "none — summary covers every row" if not omitted_cols
+                    "reason": "none: the summary covers every row" if not omitted_cols
                     else "unselected columns omitted from the summary"},
             provenance=_results_provenance(sess),
             notes=notes + ["Per-column summary over all rows. Use mode='rows'/'timeseries' "
@@ -1625,7 +1624,7 @@ def set_soil(session_id: str, lat: Optional[float] = None, lon: Optional[float] 
         return EditResult(ok=False, session_id=session_id, error=f"lat/lon out of range: {lat}, {lon}")
     if soil_name or fraction_full is not None:
         return EditResult(ok=False, session_id=session_id, error=(
-            "soil_name and fraction_full only work with source='apsoil'. For SoilGrids, call "
+            "soil_name and fraction_full only work with source='apsoil' or 'ssurgo'. For SoilGrids, call "
             "set_soil and then set_initial_conditions."))
     try:
         info = engine.set_soil_web(sess.model, lat, lon) or {}
@@ -1639,7 +1638,7 @@ def set_soil(session_id: str, lat: Optional[float] = None, lon: Optional[float] 
     return EditResult(
         ok=True, session_id=session_id,
         applied=[{"target": "soil", "source": src, "layers_mm": info.get("layers_mm")}],
-        notes=[f"Soil attached from a coarse global grid, not a paddock survey. It stops at "
+        notes=[f"This soil comes from a coarse global map, so check it if you have local data. It stops at "
                f"{depth_cm} cm, the depth SoilGrids covers, so roots can't use water below "
                "that. Every SoilCrop gets LL = LL15 and generic KL and XF values.",
                "This also replaced the starting soil water and mineral N, including anything set "
@@ -1859,7 +1858,7 @@ def list_variables(session_id: str, node_path: str) -> VariableList:
         return VariableList(ok=False, node_path=node_path or "", error=err)
     if not node_path:
         return VariableList(ok=False, node_path="",
-                            error="node_path is required — get one from inspect(session_id).")
+                            error="node_path is required. Get one from inspect(session_id).")
     try:
         info = engine.inspect_params_by_path(sess.model, node_path)
     except Exception as e:
@@ -1869,7 +1868,7 @@ def list_variables(session_id: str, node_path: str) -> VariableList:
     names = sorted(k for k in params if k not in _NODE_NOISE)
     last = node_path.rstrip(".").split(".")[-1]
     example = f"[{last}].{names[0]}" if names else None
-    notes = ["Some members are sub-nodes, not values — if one doesn't resolve in a run, "
+    notes = ["Some members are sub-nodes and have no value. If one doesn't resolve in a run, "
              f"inspect(path='{node_path}.<member>') to go a level deeper."]
     if names:
         notes.insert(0, f"{len(names)} member(s) under '{last}'. Add one to a report via "
@@ -1934,8 +1933,9 @@ def run_points(
         source = resolved
     if (start is None) != (end is None):
         return PointsResult(ok=False, variable=variable, agg=agg,
-                            error="give both start and end years, or neither (then the base "
-                                  "model's Clock years are used).")
+                            error="give both start and end years, or neither (then NASA POWER "
+                                  "uses the base model's Clock years, and the other sources the "
+                                  "last 30 full years).")
     try:
         rows = engine.run_points(source, points, variable, agg=agg, source_type=source_type,
                                  start=start, end=end, with_soil=with_soil, report_name=report_name,
@@ -1944,6 +1944,13 @@ def run_points(
     except Exception as e:
         return PointsResult(ok=False, variable=variable, agg=agg,
                             error=f"run_points could not start: {format_error(e, limit=800)}")
+    # A download note that every site shares is said once, below the table.
+    told = [r.get("weather_notes") or [] for r in rows if r.get("weather_years")]
+    shared = [n for n in told[0] if all(n in t for t in told)] if len(told) > 1 else []
+    for r in rows:
+        left = [n for n in r.pop("weather_notes", []) if n not in shared]
+        if left:
+            r["weather_notes"] = left
     n_ok = sum(1 for r in rows if r.get("ok"))
     n_soil = sum(1 for r in rows if r.get("soil_ok"))
     spans = sorted({r["weather_years"] for r in rows if r.get("weather_years")})
@@ -1962,11 +1969,11 @@ def run_points(
                     "weather_years": ", ".join(spans) or None,
                     "soil_source": soil_src},
         notes=[
-            f"{n_ok}/{len(rows)} points ran. Each = {wx} climate + {soil_note}; APSIM "
-            "model estimates, not measurements — map RELATIVE differences, not absolute values.",
-            "APSIM is a point model: this is many independent site runs, not a spatial grid. A "
-            "point with ok=false failed on its own and did not stop the others.",
-        ] + ([wx_credit] if wx_credit else []),
+            f"{n_ok}/{len(rows)} points ran. Each used {wx} weather and {soil_note}. These are "
+            "model estimates. Use them to compare points with each other, not as measured yields.",
+            "APSIM simulates one point at a time, so each point is its own run. A point with "
+            "ok=false failed on its own and did not stop the others.",
+        ] + shared + ([wx_credit] if wx_credit else []),
     )
 
 
@@ -2267,7 +2274,7 @@ def _silo_point_weather(start: Optional[int], end: Optional[int]) -> Any:
         if not engine.align_clock(model, dl.start.isoformat(), dl.finish.isoformat()):
             raise RuntimeError("SILO weather attached but no Clock could be set to "
                                f"{dl.start.isoformat()} .. {dl.finish.isoformat()}")
-        return {"years": dl.years, "label": dl.label}
+        return {"years": dl.years, "label": dl.label, "notes": dl.notes}
     return attach
 
 
@@ -2355,7 +2362,8 @@ def _download_point_weather(source: str, start: Optional[int], end: Optional[int
         if not engine.align_clock(model, dl.start.isoformat(), dl.finish.isoformat()):
             raise RuntimeError(f"{mod.LABEL} weather attached but no Clock could be set to "
                                f"{dl.start.isoformat()} .. {dl.finish.isoformat()}")
-        return {"years": dl.years, "label": mod.redact(dl.label)}
+        return {"years": dl.years, "label": mod.redact(dl.label),
+                "notes": [mod.redact(n) for n in dl.notes]}
     return attach
 
 

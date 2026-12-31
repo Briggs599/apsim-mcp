@@ -32,10 +32,10 @@ from __future__ import annotations
 
 import json
 import math
-import os
 from typing import Any, Optional
 
 from . import apsoil
+from .engine import net_timeout
 
 SDA_URL = "https://SDMDataAccess.sc.egov.usda.gov/Tabular/post.rest"
 ATTRIBUTION = ("Soil data: Soil Survey Staff, Natural Resources Conservation Service, USDA. "
@@ -69,13 +69,6 @@ class SsurgoError(Exception):
 # ---------------------------------------------------------------------------
 # network
 # ---------------------------------------------------------------------------
-def net_timeout() -> float:
-    try:
-        return float(os.environ.get("APSIM_MCP_NET_TIMEOUT", "45"))
-    except (TypeError, ValueError):
-        return 45.0
-
-
 def point_query(lat: float, lon: float) -> str:
     """SQL for every component and horizon of the map unit under (lat, lon)."""
     cols = ", ".join(

@@ -3,7 +3,7 @@ name: apsim-modelling
 description: How to drive the APSIM Next Gen crop simulator through the apsim-mcp tools without the usual mistakes. Use when the user asks to simulate a crop, estimate yield, compare nitrogen rates, sowing dates or cultivars, run a factorial, find the economic N rate, look at soil water or drainage, run a model at several locations, chart results, or explain an .apsimx model.
 ---
 
-# Driving APSIM with apsim-mcp
+# Using APSIM with apsim-mcp
 
 APSIM is a daily, point-scale farming-systems model. The apsim-mcp tools give you a stateful
 session over one model. Most bad answers come from a few avoidable mistakes: a clock outside the
@@ -28,7 +28,8 @@ For tool argument shapes, node paths, variables, units and error fixes, see
    Latin America and South and Southeast Asia, `source="era5"` elsewhere for a finer grid and
    years from 1940). Skip it if
    the user's own file already has the weather they want. Change the soil only if asked (see
-   Soil below). `set_initial_conditions` sets starting soil water and N from grower numbers.
+   Soil below). `set_initial_conditions` sets starting soil water and N from numbers
+   a grower would know, such as "60% full".
 5. `list_variables(session_id, node_path)` to find real output names. Do not guess them.
 6. `add_output(session_id, variables, report_name, events)` for anything the shipped report lacks.
 7. `run_model(session_id)` or `run_model(session_id, factors=[...])`. It returns a table
@@ -108,7 +109,9 @@ crop failure and belongs in the statistics; a missing year is a season that was 
   has them, Saxton & Rawls estimates where it doesn't, generic crop values. `soil_name` picks
   another component of the same map unit; the result's notes list them.
 - `set_soil(session_id, lat=..., lon=...)`: ISRIC SoilGrids, a coarse 250 m global grid. Six
-  layers to 1 m and generic crop values. Fine for a regional look, not a paddock decision.
+  layers to 1 m and generic crop values. Use it to compare regions. It is too
+  coarse for decisions about one paddock.
+
 `run_points` fetches a SoilGrids soil per site by default (`with_soil=true`); `soil_ok` and
 `soil_error` show where a site fell back to the base soil. Always say which soil the numbers
 come from.
@@ -125,8 +128,8 @@ Every answer that uses model output should say:
 
 Do not present model output as a recommendation. "The model suggests yield stops responding above
 about 80 kg N/ha at this site" is fine. "Apply 80 kg N/ha" is not, unless the model has been
-checked against local trial data and the user has the economics. Say what would be needed to make
-it decision-grade.
+checked against local trial data and the user has the economics. Say what is still needed
+before anyone uses it for a decision.
 
 If a tool returns `ok: false`, quote the error, fix the cause, and retry. Do not fill the gap
 with numbers from memory.
