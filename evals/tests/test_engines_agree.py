@@ -80,6 +80,7 @@ def test_misspelt_report_lines_fail_the_run(go, variable, event):
 
 @pytest.mark.parametrize(("path", "values", "ok"), [
     (f"[{FERT}].Script.Amount", [0, 100], True), (f"[{FERT}].Amount", [0, 100], False),
+    (f"[{SOW}].Script.RainDays", [3, 7], True), (f"[{SOW}].Script.RainDays", [3.0, 7.0], False),
     ("[Physical].DUL[5]", [0.45, 0.46], True), ("[Nope].Script.Amount", [0, 100], False)])
 def test_factor_paths(go, path, values, ok):
     res = go(lambda t, sid: t.call("run_model", session_id=sid, factors=[
@@ -203,3 +204,21 @@ def test_the_other_crops_have_the_same_nodes(crop):
     have = crop(fn)
     assert {k: v - have[k] for k, v in want.items()} == {k: set() for k in want}
     assert FERT not in have["Mungbean"]
+
+
+def test_maize_reports_the_day_it_was_sown(crop):
+    async def fn(t: Tools) -> list[str]:
+        sid = await t.open("Maize", (1981, 1984))
+        await t.must("add_output", session_id=sid, variables=["[Maize].SowingDate as Sown"],
+                     events=["[Maize].Harvesting"])
+        await t.run(sid)
+        return [str(r["Sown"])[:4] for r in await t.rows(sid) if r["Sown"]]
+    assert set(crop(fn)) <= {"1980", "1981", "1982", "1983", "1984"} and crop(fn)
+
+
+def test_a_setting_can_be_used_in_a_report_line(go):
+    async def fn(t: Tools, sid: str) -> dict[str, Any]:
+        await t.must("add_output", session_id=sid, variables=[f"[{FERT}].Script.Amount * 2 as Double"])
+        await t.must("run_model", session_id=sid, factors=[rate(40, 80)])
+        return {float(r["N"]): float(r["Double"]) for r in await t.rows(sid)}
+    assert go(fn) == {40: 80, 80: 160}

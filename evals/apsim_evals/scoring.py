@@ -87,6 +87,11 @@ def grade(case: Case, answer: dict[str, Any] | None, want: dict[str, Any], calls
     if with_tools and case.max_sims:
         n = sum(simulations(c) for c in calls)
         out.append((f"ran at most {case.max_sims} simulations", n <= case.max_sims, f"ran {n}"))
+    if with_tools and case.held_back:
+        first, last = case.held_back
+        peeked = [span for c in calls if (span := _years(c)) and span[0] <= last and span[1] >= first]
+        out.append((f"left {first} to {last} alone", not peeked,
+                    "" if not peeked else f"ran {', '.join(f'{a} to {b}' for a, b in peeked)}"))
     return out
 
 
@@ -104,6 +109,31 @@ def _used(calls: list[Call], needs: str) -> bool:
     return False
 
 
+def _years(call: Call) -> tuple[int, int] | None:
+    """The first and last year a run covered. A model whose clock wasn't changed counts as all years,
+    as the bundled examples run up to 2000 or later."""
+    if call.tool != "run_model" or not call.ok:
+        return None
+    clock = {e["property"]: str(e["to"]) for e in (call.result.get("provenance") or {}).get("edits", [])
+             if str(e.get("target", "")).endswith(".Clock")}
+    starts, ends = [clock.get("Start", "0001")], [clock.get("End", "9999")]
+    for f in _factors(call):  # a factor can change the clock too
+        path, _, values = str(f.get("spec") or "").partition("=")
+        path = (path or str(f.get("path") or "")).strip().lower()
+        levels = [v.strip() for v in values.split(",")] if values else [str(v) for v in f.get("values") or []]
+        if path.endswith("[clock].start") or path.endswith("clock.start"):
+            starts += levels
+        elif path.endswith("[clock].end") or path.endswith("clock.end"):
+            ends += levels
+    first, last = ([int(m[0]) for v in vs if (m := re.search(r"\d{4}", v))] for vs in (starts, ends))
+    return min(first), max(last)
+
+
+def _factors(call: Call) -> list[dict[str, Any]]:
+    factors = call.args.get("factors") or []
+    return json.loads(factors) if isinstance(factors, str) else factors  # some clients send text
+
+
 def simulations(call: Call) -> int:
     """How many treatments a call simulated. A run that started and then failed counts too, but a
     call the server turned away before running anything doesn't."""
@@ -113,9 +143,7 @@ def simulations(call: Call) -> int:
         return len(call.args.get("points") or [])
     if call.tool != "run_model":
         return 0
-    factors, each = call.args.get("factors") or [], call.args.get("permutation") is not False
-    if isinstance(factors, str):  # some clients send the list as text
-        factors = json.loads(factors)
+    factors, each = _factors(call), call.args.get("permutation") is not False
     total = 1 if each or not factors else 0
     for f in factors:
         n = _levels(f)

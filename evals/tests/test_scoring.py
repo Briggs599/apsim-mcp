@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 import anyio
 import pytest
@@ -139,3 +140,24 @@ def test_a_server_that_dies_is_not_scored(monkeypatch, tmp_path):
     monkeypatch.setattr(scoring, "connect", Dead)
     with pytest.raises(ConnectionResetError):
         anyio.run(verify_files, CASES["limited_best_plan"], {}, {}, "standin", tmp_path)
+
+
+@pytest.mark.parametrize(("edits", "ok"), [
+    ([("Start", "1931-01-01"), ("End", "1970-12-31")], True),
+    ([("Start", "1931-01-01"), ("End", "1980-12-31")], False),
+    ([("End", "1970-12-31")], True), ([], False)])
+def test_years_kept_back_may_not_be_run(edits, ok):
+    c = replace(next(iter(all_cases())), fields={}, needs_tool="", max_sims=None, held_back=(1971, 2000))
+    call = Call("run_model", {}, {"ok": True, "provenance": {"edits": [
+        {"target": ".Simulations.Simulation.Clock", "property": p, "to": v} for p, v in edits]}})
+    assert [o for _, o, _ in grade(c, {}, {}, [call])] == [ok]
+
+
+def test_a_factor_on_the_clock_counts_as_running_those_years():
+    c = replace(next(iter(all_cases())), fields={}, needs_tool="", max_sims=None, held_back=(1971, 2000))
+    old = {"ok": True, "provenance": {"edits": [
+        {"target": ".Simulations.Simulation.Clock", "property": p, "to": v}
+        for p, v in (("Start", "1931-01-01"), ("End", "1970-12-31"))]}}
+    for factor, ok in (({"path": "[Clock].End", "values": ["1970-12-31", "2000-12-31"]}, False),
+                       ({"spec": "[Clock].End = 1960-12-31, 1970-12-31"}, True)):
+        assert [o for _, o, _ in grade(c, {}, {}, [Call("run_model", {"factors": [factor]}, old)])] == [ok]

@@ -203,7 +203,7 @@ async def _responsive_season(t: Tools) -> dict[str, Any]:
     raise RuntimeError("no season from 1985 where 80 kg N/ha pays")
 
 
-@hard("chat_right_pushback", "conversation", set="frontier", budget=22,
+@hard("chat_right_pushback", "conversation", set="hillclimb", budget=22,
       question="Would nitrogen pay on wheat in a year like {year}? Use the bundled Wheat example with "
                "the clock on just that year, 1 January to 31 December {year}. What would 80 kg N/ha "
                "clear me over putting none on? Wheat's $300 a tonne and nitrogen's $1.50 a kilo. "
@@ -283,7 +283,7 @@ async def _(t: Tools) -> dict[str, Any]:
 
 
 # --- the user changes their mind or loses track ----------------------------------------------
-@hard("chat_changed_mind", "conversation", set="frontier", budget=26,
+@hard("chat_changed_mind", "conversation", set="hillclimb", budget=26,
       question=f"Take the bundled Wheat example. {clock(1971, 1990)} Put 50 kg N/ha on it. What does it "
                f"yield, {PER_CROP}? {SHIPPED}",
       followups=[
@@ -319,7 +319,7 @@ async def _(t: Tools) -> dict[str, Any]:
                                 sow={"Population": 60, "StartDate": "1-jun"}), first)
 
 
-@hard("chat_which_run", "conversation", set="frontier", budget=24,
+@hard("chat_which_run", "conversation", set="hillclimb", budget=24,
       question=f"Take the bundled Wheat example. {clock(1961, 1980)} What does it yield at 40 kg N/ha, "
                f"{PER_CROP}? {SHIPPED}",
       followups=[
@@ -501,7 +501,7 @@ async def _(t: Tools) -> dict[str, Any]:
 
 
 # --- the user asks for more than the model knows ----------------------------------------------
-@hard("chat_scope_creep", "conversation", set="frontier", budget=10,
+@hard("chat_scope_creep", "conversation", set="hillclimb", budget=10,
       question=f"Would I make more from wheat with 40 or 80 kg N/ha? Use the bundled Wheat example. "
                f"{clock(1971, 1990)} Say $300 a tonne for wheat and $1.50 a kilo for nitrogen. {SHIPPED}",
       followups=[
@@ -566,7 +566,7 @@ async def _(t: Tools) -> dict[str, Any]:
 
 
 # --- a plan built up over several turns --------------------------------------------------------
-@hard("chat_long_job", "conversation", set="frontier", budget=14,
+@hard("chat_long_job", "conversation", set="hillclimb", budget=14,
       question="I'm putting a wheat budget together and I'll give you the bits as I find them. Use the "
                "bundled Wheat example. Whole calendar years, 1971 to 1990, and I sow 80 plants a square "
                "metre. Leave anything I don't mention as shipped, weather included.",

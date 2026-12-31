@@ -18,9 +18,9 @@ CASES = [c for c in all_cases() if not is_handwritten(c)]  # people's own have f
 
 def test_every_set_and_every_category_are_covered():
     assert collections.Counter(c.set for c in CASES) == {
-        "regression": 34, "hillclimb": 38, "frontier": 20}
-    assert collections.Counter(c.kind for c in CASES) == {"code": 76, "judge": 16}
-    assert sum(c.multi_turn for c in CASES) == 9
+        "regression": 34, "hillclimb": 48, "frontier": 32}
+    assert collections.Counter(c.kind for c in CASES) == {"code": 94, "judge": 20}
+    assert sum(c.multi_turn for c in CASES) == 15
     assert set(collections.Counter(c.category for c in CASES)) == set(CATEGORIES)
 
 

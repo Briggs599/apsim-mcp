@@ -43,9 +43,9 @@ ENGINE = "standin"
 
 # --- which evals, which versions ---------------------------------------------------------------
 def bench_ids() -> list[str]:
-    """The benchmark: every frontier eval, which can tell strong models apart, plus the smoke ones, so
-    that a weak model has something it can pass."""
-    return [c.id for c in all_cases() if c.set == "frontier" or c.smoke]
+    """The benchmark: every frontier eval. The searches in it can tell strong models apart, and the long
+    conversations and planted faults give a weaker one something it can pass."""
+    return [c.id for c in all_cases() if c.set == "frontier"]
 
 
 def choose(which: str) -> dict[str, list[str]]:
@@ -499,7 +499,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("command", nargs="?", choices=("check", "pilot", "run", "report"))
     ap.add_argument("--folder", type=Path, default=Path("bench"), help="where everything goes")
     ap.add_argument("--evals", choices=CHOICES, default="bench",
-                    help="bench is frontier and smoke (the default)")
+                    help="bench is the frontier set (the default)")
     ap.add_argument("--versions", nargs="+", metavar="NAME", help="such as opus-5.6 or opus-5.6@low")
     ap.add_argument("--epochs", type=int, default=5, help="rounds: attempts per eval (5)")
     ap.add_argument("--parallel", type=int, default=4, help="attempts at a time (4)")

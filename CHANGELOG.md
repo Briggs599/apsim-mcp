@@ -20,8 +20,8 @@ GitHub release notes.
 
 ### Added
 
-- Agent evals in `evals/`: 92 on Inspect AI, split into a regression set (34), a hill-climb set (38) and
-  a frontier set (20). Code grades most of them, a stronger model grades advice, and nine are
+- Agent evals in `evals/`: 114 on Inspect AI, split into a regression set (34), a hill-climb set (48) and
+  a frontier set (32). Code grades most of them, a stronger model grades advice, and 15 are
   conversations of several turns. They run through Claude Code on an ordinary Claude account, on a
   stand-in engine or on real APSIM. A benchmark compares versions of Claude on score, cost and time,
   and a review page lets people check the evals and the judge. CI checks that every reference answer
