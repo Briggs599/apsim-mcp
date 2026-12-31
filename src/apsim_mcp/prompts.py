@@ -138,13 +138,12 @@ def _weather_notes(start: int, end: int, this_year: Optional[int] = None) -> str
     """Checks on a NASA POWER year range, as text for the prompt."""
     this_year = this_year or _dt.date.today().year
     notes = []
+    other = ("Tell me, and keep my years by using SILO in Australia (`silo`, from 1889) or ERA5 "
+             "elsewhere (`era5`, from 1940) as the weather source instead.")
     if start < _POWER_MET_START:
-        notes.append(f"NASA POWER has no daily data before {_POWER_MET_START}. Tell me, and move "
-                     f"the start to {_POWER_SOLAR_START} unless I give you a .met file. For an "
-                     "Australian site, `set_weather(..., source=\"silo\")` covers years from 1889.")
+        notes.append(f"NASA POWER has no daily data before {_POWER_MET_START}. {other}")
     elif start < _POWER_SOLAR_START:
-        notes.append(f"NASA POWER solar radiation starts in {_POWER_SOLAR_START}. Tell me, and move "
-                     f"the start to {_POWER_SOLAR_START} unless I give you a .met file.")
+        notes.append(f"NASA POWER solar radiation starts in {_POWER_SOLAR_START}. {other}")
     if end >= this_year:
         notes.append(f"{end} is not a complete year in NASA POWER yet. End at {this_year - 1} "
                      "and tell me.")
@@ -365,8 +364,8 @@ Sites: {pts_json}
 7. Answer with a table: site, lat, lon, mean yield and seasons. Rank the sites. If I want a
    map, draw it from this table. `run_points` returns one number per site, so there is no
    spread per site. Say so. If I want the spread at one site, run that site with `run_model`.
-8. Add these caveats: each site is a separate point run on NASA POWER weather (a coarse grid,
-   weakest on rainfall), so compare sites with each other rather than reading the numbers as
+8. Add these caveats: each site is a separate point run on gridded weather (name the source;
+   NASA POWER, the default, is coarse and weakest on rainfall), so compare sites with each other rather than reading the numbers as
    expected paddock yields. Soils from SoilGrids are a coarse global grid, not a paddock
    survey. Every site uses the example's management (sowing window, cultivar), which may not
    suit all of them.
@@ -401,8 +400,8 @@ it unless I ask.
    density, depth, row spacing), fertiliser (amount, timing), irrigation, tillage and harvest.
 5. For each report, note its variables and the events that trigger it (harvest only, or daily).
    Note the yield expression and its unit.
-6. Look at the soil: `inspect(session_id, path=<Soil path>)` and its Physical and InitialWater
-   children if present. Note depth, number of layers, plant available water if shown, and
+6. Look at the soil: `inspect(session_id, path=<Soil path>)` and its Physical, Water, NO3 and
+   NH4 children if present. Note depth, number of layers, plant available water if shown, and
    starting water and N.
 7. Explain it to me in plain words, in this order: what crop(s) and where, which years, how the
    crop is managed, what the soil is, what the model reports and when, and what questions it

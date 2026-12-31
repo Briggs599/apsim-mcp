@@ -94,7 +94,7 @@ jobs:
       - name: Install apsim-mcp
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[engine,serve,dev]"
+          python -m pip install -e ".[dev]"
 
       # Uses our own auto-detection (no APSIM_BIN_PATH set yet), so this step also
       # checks that a standard Linux install is found. The engine tests skip unless

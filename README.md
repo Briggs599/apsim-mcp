@@ -4,12 +4,12 @@
 
 Ask an AI assistant to run the [APSIM Next Gen](https://www.apsim.info) crop simulator for you, in plain language.
 
-You ask a question like "what N rate pays for wheat at Dalby?". The assistant opens an APSIM model, attaches weather and soil, runs the trial on your computer and reports the numbers. It works with the example models that come with APSIM and with your own `.apsimx` files.
+You ask a question like "what nitrogen (N) rate pays best for wheat at Dalby?". The assistant opens an APSIM model, attaches weather and soil, runs the trial on your computer and reports the numbers. It works with the example models that come with APSIM and with your own `.apsimx` files.
 
 apsim-mcp is an MCP server. [MCP](https://modelcontextprotocol.io) (Model Context Protocol) is the open standard AI apps use to connect to outside tools, so apsim-mcp works with any MCP app and any model behind it: Claude, ChatGPT, Gemini, Copilot, or a local model. The examples here use Claude, which is what it has been tested with most.
 
 > [!WARNING]
-> AI models, Claude and GPT included, aren't natively good drivers of APSIM. They can pick the wrong node, set an unrealistic value or misread a table, and smaller models may struggle more. Treat answers with some scepticism: check the edit log that comes with every run, and review outputs carefully before you rely on them.
+> AI models, Claude and GPT included, aren't natively good drivers of APSIM. They can pick the wrong node, set an unrealistic value or misread a table, and smaller models may struggle more. Treat answers with some scepticism: ask to see the edit log that comes with every run, and review outputs carefully before you rely on them.
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/Briggs599/apsim-mcp/blob/main/LICENSE)
 ![Python 3.11–3.14](https://img.shields.io/badge/python-3.11%E2%80%933.14-blue.svg)
@@ -46,13 +46,13 @@ More worked examples, with the tool calls each one makes: [docs/recipes.md](http
 
 ### 1. Install the prerequisites
 
-- **APSIM Next Gen** from [registration.apsim.info](https://registration.apsim.info). It is free for non-commercial use. A standard install is found automatically on Windows, macOS and Linux. apsim-mcp is tested on APSIM 2026.7.
+- **APSIM Next Gen** from [registration.apsim.info](https://registration.apsim.info). It is free for non-commercial use. A standard install is found automatically on Windows, macOS and Linux. apsim-mcp is tested on APSIM 2026.7. Newer releases may work but haven't been tested, and 2026.12 needs .NET 10.
 - **uv** from [docs.astral.sh/uv](https://docs.astral.sh/uv/getting-started/installation/). It installs apsim-mcp, and Python 3.11 to 3.14 if you don't have it.
 - **git**, until apsim-mcp 0.1.0 is on PyPI. uv uses it to download this repository.
 
 ### 2. Check the setup
 
-Run this in a terminal (Command Prompt or PowerShell on Windows):
+Open a new terminal (Command Prompt or PowerShell on Windows), so that it can find `uvx`, and run:
 
 ```bash
 uvx --from "apsim-mcp @ git+https://github.com/Briggs599/apsim-mcp" apsim-mcp-doctor
@@ -79,10 +79,10 @@ A row marked `--` says what to fix. [docs/troubleshooting.md](https://github.com
 
 Every app below starts the same command, `uvx --from "apsim-mcp @ git+https://github.com/Briggs599/apsim-mcp" apsim-mcp`. Once 0.1.0 is on PyPI it shortens to `uvx apsim-mcp`. Only Claude Desktop and Claude Code have been tested end to end; the other set-ups follow each app's documented MCP config.
 
-**Claude Desktop.** From release 0.1.0 on, download `apsim-mcp-<version>.mcpb` from the [releases page](https://github.com/Briggs599/apsim-mcp/releases) and open it. Claude Desktop installs it and asks for the APSIM folder, a work folder, a models folder and an optional SILO email; leave them empty to use the defaults. Or edit the config yourself:
+**Claude Desktop.** Add the server to the config file:
 
 1. Find the full path to `uvx`: `where uvx` in Command Prompt, `where.exe uvx` in PowerShell, `which uvx` on macOS. Desktop apps often can't see your terminal's PATH.
-2. In Claude Desktop, open Settings > Developer > Edit Config, and add this with your own `uvx` path. In JSON, write each backslash twice.
+2. In Claude Desktop, open Settings > Developer > Edit Config, and add this with your own `uvx` path and email address. In JSON, write each backslash twice.
 
    ```json
    {
@@ -99,6 +99,8 @@ Every app below starts the same command, `uvx --from "apsim-mcp @ git+https://gi
 3. Quit Claude Desktop fully (on Windows, also from the system tray) and start it again.
 4. Ask: "List the APSIM example models."
 
+From release 0.1.0 on there is a shorter way: download `apsim-mcp-<version>.mcpb` from the [releases page](https://github.com/Briggs599/apsim-mcp/releases) and open it. Claude Desktop asks for the APSIM folder, a work folder, a models folder and a SILO email. Leave any of them empty to use the default.
+
 **Claude Code.** Install the plugin. It adds the server, five study prompts and the `apsim-modelling` skill (`uvx` must be on your PATH):
 
 ```text
@@ -106,11 +108,13 @@ Every app below starts the same command, `uvx --from "apsim-mcp @ git+https://gi
 /plugin install apsim-mcp@apsim-mcp
 ```
 
+For SILO weather, which the first example above uses, add your email address to `~/.claude/settings.json` as `"env": { "SILO_EMAIL": "you@example.com" }`, then restart Claude Code.
+
 Or add just the server: `claude mcp add --env SILO_EMAIL=you@example.com --transport stdio apsim-mcp -- uvx --from "apsim-mcp @ git+https://github.com/Briggs599/apsim-mcp" apsim-mcp`
 
 **Apps with an `mcpServers` JSON file.** Cursor (`~/.cursor/mcp.json`), LM Studio (Program tab > Install > Edit mcp.json), Gemini CLI (`~/.gemini/settings.json`) and many others use the same shape as the Claude Desktop example above. Paste the `apsim-mcp` entry into their `mcpServers` section. On Windows, use the full `uvx` path as above.
 
-**VS Code with GitHub Copilot.** Add the server to `~/.copilot/mcp-config.json` (or `.mcp.json` in a workspace) with `"type": "stdio"` and the same `command`, `args` and `env`.
+**VS Code with GitHub Copilot.** Add the server under `mcpServers` in `~/.copilot/mcp-config.json`, with `"type": "stdio"` and the same `command`, `args` and `env`.
 
 **OpenAI Codex CLI.**
 
@@ -139,7 +143,7 @@ Your AI app turns your request into tool calls. apsim-mcp runs each call against
 - Each model you open is a session with its own scratch copy, so your file is not changed unless you save over it. The session logs every edit, and every run and every table you read says which edits it came from.
 - `run_model` returns only the names and sizes of the result tables. The model then reads what it needs, starting with summary statistics, so large outputs don't flood the chat.
 - Each run is kept (the last 20 per session), so the assistant can go back to an earlier run or compare two.
-- Weather comes from your `.met` file, NASA POWER (worldwide), ERA5 via Open-Meteo (worldwide, finer grid, from 1940), SILO (Australia), Daymet (United States, Canada, Mexico) or CHIRPS rain with NASA POWER temperature and radiation (Africa and the tropics). Soil comes from the model, APSoil (mostly Australia), the US soil survey (SSURGO) or ISRIC SoilGrids (worldwide).
+- Weather and soil come from your own files or from public data sets, downloaded when you ask. [Tools](#tools) lists the sources, and [Limits](#limits) says which one suits your region.
 
 ```mermaid
 flowchart LR
@@ -221,7 +225,7 @@ All settings are optional environment variables. Put them in the `"env"` block o
 
 ## Limits
 
-- **Any model can drive APSIM badly** (see the warning at the top). Check the edit log that comes back with each run, and open saved models in the APSIM GUI when it matters. Larger models with strong tool use do best; a small local model may not cope with 21 tools.
+- **The model matters.** Larger models with strong tool use do best; a small local model may not cope with 21 tools. When an answer matters, save the model and check it in the APSIM GUI.
 - **Results are model estimates, not measurements.** Check them against local trial data before you act on them.
 - **Downloaded inputs are coarse.** NASA POWER is a grid of about 50 km and starts in 1984. SoilGrids is a 250 m global grid built from maps and models, stops at 1 m, and uses generic crop values. In Australia, prefer SILO and APSoil; in North America, Daymet weather and SSURGO soils; in Africa and the tropics, CHIRPS (`source="chirps"`) gives much better point rain; elsewhere ERA5 (`source="era5"`) is finer than NASA POWER. Use your own files where you have them.
 - **No adding or removing nodes.** You can edit any existing node, but not add a new report or manager. Build the structure in the APSIM GUI, then open the file.
@@ -243,7 +247,7 @@ Engine tests need APSIM installed and are marked `engine`: `APSIM_BIN_PATH=/path
 
 `server.py` only registers the tools. The tool logic is in `primitives.py`, sessions in `session.py`, and the setup check in `doctor.py`. Release packaging (the Claude Desktop bundle, the MCP Registry entry, the Claude Code plugin and a Dockerfile) lives in `packaging/`. See [CONTRIBUTING.md](https://github.com/Briggs599/apsim-mcp/blob/main/.github/CONTRIBUTING.md) and the [changelog](https://github.com/Briggs599/apsim-mcp/blob/main/CHANGELOG.md). Bug reports and pull requests are welcome on [GitHub](https://github.com/Briggs599/apsim-mcp/issues).
 
-To check that a change still helps an AI model get right answers, see the [agent evals](evals/README.md).
+To check that a change still helps an AI model get right answers, see the [agent evals](https://github.com/Briggs599/apsim-mcp/blob/main/evals/README.md).
 
 ## Licence
 

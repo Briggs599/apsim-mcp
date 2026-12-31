@@ -144,7 +144,7 @@ def fetch_met(dest_dir: str, *, lat: float, lon: float, start_year: Optional[int
         else None
     if cell:
         notes.append(f"ERA5 grid cell centred at ({metsource.fmt_coord(cell[0])}, "
-                     f"{metsource.fmt_coord(cell[1])}). ERA5 is about 9-25 km across, so "
+                     f"{metsource.fmt_coord(cell[1])}). ERA5 cells are about 10-25 km across, so "
                      "rain at a single paddock can differ a lot from it.")
     comments = [f"ERA5 via Open-Meteo at ({metsource.fmt_coord(lat)}, "
                 f"{metsource.fmt_coord(lon)})"]

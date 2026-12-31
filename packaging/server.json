@@ -32,7 +32,7 @@
         },
         {
           "name": "APSIM_MCP_UPLOAD_DIR",
-          "description": "Only read and save your own .apsimx files inside this folder. Unset means no restriction.",
+          "description": "Read your .apsimx and .met files, and save files, only inside this folder. Unset means no limit.",
           "format": "filepath"
         },
         {

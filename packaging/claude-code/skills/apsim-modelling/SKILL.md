@@ -109,6 +109,7 @@ crop failure and belongs in the statistics; a missing year is a season that was 
   another component of the same map unit; the result's notes list them.
 - `set_soil(session_id, lat=..., lon=...)`: ISRIC SoilGrids, a coarse 250 m global grid. Six
   layers to 1 m and generic crop values. Fine for a regional look, not a paddock decision.
+
 `run_points` fetches a SoilGrids soil per site by default (`with_soil=true`); `soil_ok` and
 `soil_error` show where a site fell back to the base soil. Always say which soil the numbers
 come from.

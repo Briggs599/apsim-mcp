@@ -5,7 +5,8 @@ Only people write in this folder. Claude's drafts live in the code.
 
 1. **Copy** `_template.toml` and give the copy its own name, such as `late_frost.toml`.
 2. **Fill it in** with any text editor. The notes in the file say what goes where.
-3. **Check** it, from the `evals` folder. This prints what the model will be asked, or what to fix:
+3. **Check** it, from the `evals` folder. You need the setup in [Run them](../README.md#run-them). The first
+   command prints what the model will be asked, or what to fix. The second adds a row for it to `review.csv`:
 
    ```
    uv run python -m apsim_evals.handwritten
@@ -26,7 +27,7 @@ What makes a good one:
 - Two experts would give the same yes or no to every statement.
 
 **Numbers.** A number typed in under `[expect]` is only right on the engine you got it from (`standin`, the
-default, or `apsim`). To have an eval that works on both, leave `[expect]` out and write statements.
+toy crop model used by default, or `apsim`, the real one). To have an eval that works on both, leave `[expect]` out and write statements.
 
 **Sample replies.** One good and one bad reply test the judge. They're worth writing, but you can leave
 them out.

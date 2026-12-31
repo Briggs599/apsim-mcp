@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Start with the setup check. It runs the same checks the server runs before it loads APSIM:
+Start with the setup check. It checks your disk space, work folder and APSIM install, then loads APSIM the way the server does:
 
 ```bash
 uvx --from "apsim-mcp @ git+https://github.com/Briggs599/apsim-mcp" apsim-mcp-doctor
@@ -110,12 +110,12 @@ A session closes after 30 minutes without a call, and only 8 can be open at once
 **SILO**
 
 - "SILO needs your email address": set `SILO_EMAIL` in your client's `env` block or the server's `.env`, then restart the server. In the Claude Desktop bundle, fill in the SILO email setting.
-- SILO covers Australia only. For other sites use NASA POWER or your own `.met` file.
+- SILO covers Australia only. For other sites use ERA5, NASA POWER or your own `.met` file.
 - `find_weather_stations` searches at most 10 characters of a name. If a name finds nothing, try a shorter one, or search by `lat` and `lon`.
 
 **Daymet**
 
-- Daymet covers the United States, Canada, Mexico, Hawaii and Puerto Rico from 1980. A point outside that, or over water, is refused; use NASA POWER or your own `.met` file.
+- Daymet covers the United States, Canada, Mexico, Hawaii and Puerto Rico from 1980. A point outside that, or over water, is refused; use ERA5, NASA POWER or your own `.met` file.
 - Daymet publishes a year some months after it ends. With no years asked for, the download steps back a year if last year is not out yet. With an end year asked for, pick an earlier one.
 
 **ERA5 (Open-Meteo)**
@@ -142,7 +142,7 @@ Downloads need internet access to `power.larc.nasa.gov`, `www.longpaddock.qld.go
 
 ## `plot_output` says it needs matplotlib
 
-matplotlib installs with apsim-mcp, so this means the install is incomplete or out of date. Reinstall with `uvx --refresh` (or `pip install -U apsim-mcp`) and restart your client.
+matplotlib installs with apsim-mcp, so this means the install is incomplete or out of date. Reinstall with the `uvx --refresh --from ...` command [above](#apsim-is-found-but-the-engine-row-fails) and restart your client.
 
 ## Connecting over HTTP
 

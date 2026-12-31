@@ -166,7 +166,7 @@
     "upload_dir": {
       "type": "directory",
       "title": "Your models folder",
-      "description": "If set, your own .apsimx files can only be opened from and saved to this folder. Leave empty for no restriction.",
+      "description": "If set, your .apsimx and .met files are read only from this folder, and files are saved only inside it. Leave empty for no limit.",
       "required": false,
       "default": ""
     },

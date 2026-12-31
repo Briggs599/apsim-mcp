@@ -10,7 +10,7 @@ You need Python 3.11 to 3.14 and [uv](https://docs.astral.sh/uv/).
 ```bash
 git clone https://github.com/Briggs599/apsim-mcp
 cd apsim-mcp
-uv sync --extra serve --extra dev
+uv sync --extra dev
 ```
 
 `uv.lock` pins every dependency, so you get the same versions as CI. If you change dependencies in
@@ -28,10 +28,9 @@ uv run pytest -q
 ```
 
 **Engine tests** are marked `@pytest.mark.engine`. They run a real APSIM model, so they need APSIM
-Next Gen installed and the engine extra. Without those they skip.
+Next Gen installed. They skip unless `APSIM_BIN_PATH` is set.
 
 ```bash
-uv sync --extra serve --extra engine --extra dev
 uv run apsim-mcp-doctor          # check the install first
 APSIM_BIN_PATH=... uv run pytest -q -m engine
 ```
@@ -39,6 +38,9 @@ APSIM_BIN_PATH=... uv run pytest -q -m engine
 CI also runs the engine tests, on APSIM 2026.7 on Linux, but a failure there doesn't block a PR yet.
 If your change touches `engine.py` or anything that talks to APSIM, run them on your own machine too
 and say so in the PR.
+
+CI also checks the evals when a PR touches the server or `evals/`. To run their tests yourself:
+`cd evals && uv run --extra dev pytest -q`.
 
 Where code goes:
 

@@ -52,8 +52,8 @@ def check() -> list[tuple[str, bool, str]]:
     bin_path = find_apsim_bin()
     rows.append((
         "APSIM Next Gen bin", _bin_detail(bin_path) == bin_path and bool(bin_path),
-        _bin_detail(bin_path) or "not found -> install APSIM Next Gen (registration.apsim.info); "
-        "apsimNGpy may still find it via PATH, or set APSIM_BIN_PATH",
+        _bin_detail(bin_path) or "not found. Install APSIM Next Gen (https://registration.apsim.info), "
+        "or if it is installed, set APSIM_BIN_PATH to its bin folder",
     ))
     if bin_path:
         ex = examples_beside_bin(bin_path)
@@ -86,7 +86,7 @@ def check() -> list[tuple[str, bool, str]]:
         rows.append(("fastmcp (MCP transport)", True, "installed"))
     except Exception:
         rows.append(("fastmcp (MCP transport)", False,
-                     'not installed -> pip install -e ".[serve]"'))
+                     'not installed. Reinstall apsim-mcp: run this check again with `--refresh` after `uvx`'))
     return rows
 
 
@@ -116,8 +116,7 @@ def main() -> None:
     if engine_ready:
         print("Engine ready. You can open, run and read models.")
     else:
-        print("Engine NOT ready (see '--' rows). Tools fail-closed with a clear reason "
-              "until the blocker is resolved.")
+        print("Engine NOT ready. Fix the rows marked '--', then run this check again.")
     # Non-zero exit when the engine is not ready, so scripts and CI can gate on it.
     raise SystemExit(0 if engine_ready else 1)
 

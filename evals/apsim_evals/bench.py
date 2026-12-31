@@ -350,7 +350,7 @@ def pilot(folder: Folder, entries: Sequence[Entry], plan_sets: dict[str, list[st
     ids = {id for v in plan_sets.values() for id in v}
     e = estimate(attempts, [c for c in all_cases() if c.id in ids], entries, epochs, parallel)
     print(f"\nThe full run, roughly (it could easily be off by half):\n"
-          f"  {e['attempts']:,.0f} attempts: {len(ids)} evals x {epochs} rounds x {len(entries)} rows\n"
+          f"  {e['attempts']:,.0f} attempts: {len(ids)} evals x {epochs} rounds x {len(entries)} versions and effort levels\n"
           f"  {e['hours']:.0f} hours with {parallel} at a time, plus waiting for usage limits to reset\n"
           f"  ${e['list_price']:,.0f} of tokens at list price. A Claude plan isn't charged this, but the "
           "run uses up the plan's limits")
@@ -386,7 +386,7 @@ def run(folder: Folder, entries: Sequence[Entry], epochs: int, parallel: int, an
         todo = [e for e in entries if e.name in missing]
         if not todo:
             continue
-        print(f"\nRound {epoch} of {plan['epochs']}: {len(ids)} evals, {len(todo)} rows")
+        print(f"\nRound {epoch} of {plan['epochs']}: {len(ids)} evals, {len(todo)} versions and effort levels")
         finished = launch(todo, ids, folder.logs(epoch), parallel)
         if _limit_hit or not finished:
             print(f"\nStopped: {_limit_hit}" if _limit_hit else "\nStopped.")

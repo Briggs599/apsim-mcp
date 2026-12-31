@@ -30,6 +30,7 @@ from datetime import date, timedelta
 from typing import Any, Optional
 
 from . import metfile
+from .engine import net_timeout
 
 MET_HEADER = "[weather.met.weather]"
 DEFAULT_YEARS = 30
@@ -79,14 +80,6 @@ class MetDownload:
 # ---------------------------------------------------------------------------
 # HTTP
 # ---------------------------------------------------------------------------
-def net_timeout() -> float:
-    """Seconds to wait on a weather service, from APSIM_MCP_NET_TIMEOUT (default 45)."""
-    try:
-        return float(os.environ.get("APSIM_MCP_NET_TIMEOUT", "45"))
-    except (TypeError, ValueError):
-        return 45.0
-
-
 def snippet(body: str, n: int = 300) -> str:
     """The first ``n`` characters of a reply as plain text (tags and runs of space removed)."""
     text = re.sub(r"<[^>]+>", " ", body or "")

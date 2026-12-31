@@ -56,7 +56,8 @@ Usual workflow:
 
 Pitfalls:
 - Take node paths and property names from inspect and list_variables. Do not guess them.
-- APSIM checks an edit only when the model runs, so a bad value shows up as a run_model error.
+- edit refuses text for a number, and the wrong number of layer values, at once. Most other
+  values are checked only when the model runs, so a bad one shows up as a run_model error.
 - With point weather, pass start and end years so the clock matches the weather. A clock outside
   the weather years makes the run fail.
 - Report numbers only from read_output or run_points. A result with ok=false produced nothing.
@@ -399,8 +400,9 @@ def build_server() -> FastMCP:
         session_id: str, node_path: str, changes: dict[str, Any], replace: bool = False,
     ) -> EditResult:
         """Set properties on one node: a manager parameter, a soil layer array, the clock,
-        the weather file. Each change is added to the session's edit log. APSIM checks the
-        values only when the model runs, so a bad value shows up as a run_model error.
+        the weather file. Each change is added to the session's edit log. Text for a
+        number, and the wrong number of layer values, are refused at once. Most other values are
+        checked only when the model runs, so a bad one shows up as a run_model error.
 
         Args:
             session_id: The id from open_model.
@@ -624,7 +626,7 @@ def build_server() -> FastMCP:
         With no years it takes the last 30 full years, and every Clock is set to the dates
         in the file.
 
-        For Europe, South America, Asia and anywhere else, source='era5' uses ERA5, the
+        For Europe and anywhere else not named here, source='era5' uses ERA5, the
         Copernicus reanalysis, through Open-Meteo: daily from 1940 on a grid of about
         10-25 km, finer than NASA POWER. No key for non-commercial use; commercial use needs
         OPEN_METEO_API_KEY. With no years it takes the last 30 full years, and every Clock is
@@ -686,13 +688,16 @@ def build_server() -> FastMCP:
         source='isric' (default): ISRIC SoilGrids at lat/lon, a 250 m global grid. Six
         layers to 1 m, the depth SoilGrids covers, with generic crop values.
         source='apsoil': a soil characterised in the field, from APSoil (mostly Australia),
-        with measured crop lower limits. Either way, call this before set_initial_conditions:
-        a new soil replaces the starting water, and SoilGrids the starting N as well. Pass soil_name (a full name from find_soils) or
+        with measured crop lower limits. Pass soil_name (a full name from find_soils) or
         lat/lon for the nearest soil within 30 km. Fails, and changes nothing, if the soil
-        has no LL/KL/XF for a crop the model grows. source='ssurgo': the US soil survey
-        (USDA NRCS SSURGO) at lat/lon, the map unit's main component unless soil_name names
-        another, layered down to 2 m with generic crop values; US and territories only.
-        Starting water keeps the model's fraction full unless you pass fraction_full.
+        has no LL/KL/XF for a crop the model grows.
+        source='ssurgo': the US soil survey (USDA NRCS SSURGO) at lat/lon, the map unit's
+        main component unless soil_name names another, layered down to 2 m with generic crop
+        values. US and territories only.
+
+        Call this before set_initial_conditions, because a new soil resets the starting water.
+        'apsoil' and 'ssurgo' keep the model's fraction full unless you pass fraction_full.
+        'isric' replaces the starting water and the starting N.
 
         Args:
             session_id: The id from open_model.
@@ -831,11 +836,11 @@ def build_server() -> FastMCP:
         weather_source: Literal["nasa", "silo", "daymet", "era5", "chirps"] = "nasa",
     ) -> PointsResult:
         """Run one base model at many sites and return one number per site, ready to map.
-        Each site gets a fresh copy of the model, NASA POWER (or SILO) weather for start-end
-        (both or neither; neither means the base model's Clock years for NASA POWER, the
-        last 30 complete years for SILO) and, if with_soil, a SoilGrids
-        soil for that site. soil_ok and soil_error say when a site fell back to the base
-        soil. A site that fails gets ok=false and does not stop the others.
+        Each site gets a fresh copy of the model, daily weather for start-end from
+        weather_source and, if with_soil, a SoilGrids soil. Give both years or neither.
+        Neither means the base model's Clock years for NASA POWER, and the last 30 full
+        years for the other sources. soil_ok and soil_error say when a site fell back to
+        the base soil, and weather_notes what was filled in. A site that fails gets ok=false and does not stop the others.
         APSIM is a point model, so this is many separate runs. Expect 10-30 s per site;
         progress is reported per site. Does not use or change any session.
 
@@ -852,7 +857,7 @@ def build_server() -> FastMCP:
             weather_source: 'nasa' (NASA POWER), 'silo' (SILO grid, Australian sites
                 only; needs SILO_EMAIL on the server), 'daymet' (Daymet 1 km grid, North
                 America), 'era5' (ERA5 via Open-Meteo, worldwide) or 'chirps' (CHIRPS rain +
-                NASA POWER, 50 S to 50 N); last 30 full years when no years are given.
+                NASA POWER, 50 S to 50 N).
         """
         return primitives.run_points(
             source, points, variable=variable, agg=agg, source_type=source_type,
@@ -897,8 +902,8 @@ def _warm_engine() -> None:
         engine.ensure_engine()  # disk-gate + pin scratch + import apsimNGpy (CLR) on main thread
         print(f"[apsim-mcp] engine warmed in {time.time() - t:.1f}s.", file=sys.stderr, flush=True)
     except Exception as e:
-        print(f"[apsim-mcp] engine not warmed ({type(e).__name__}: {e}); tools fail-closed "
-              "until it is available.", file=sys.stderr, flush=True)
+        print(f"[apsim-mcp] engine not warmed ({type(e).__name__}: {e}); tools "
+              "that need APSIM will return this error until it is fixed.", file=sys.stderr, flush=True)
 
 
 def _parse_args(argv: Optional[list[str]] = None):

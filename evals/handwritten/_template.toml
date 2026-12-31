@@ -24,7 +24,7 @@ mistake = "Agreeing with the neighbour without testing his rate."
 statements = [
   "Says how it compared wet years with dry ones.",
   "Tests a higher nitrogen rate in the model before saying whether the neighbour is right.",
-  "Says that the model can't tell what protein premium he will be paid.",
+  "Says that the crop model can't tell what protein premium the user will be paid.",
 ]
 
 # What the judge needs to know to decide. It believes this over the reply, so be careful with it.
