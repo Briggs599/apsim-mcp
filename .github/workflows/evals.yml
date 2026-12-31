@@ -1,9 +1,8 @@
 # Checks the evals themselves (evals/), not a model: every reference solution must pass, and
 # an empty answer or a solution that falls into the eval's trap must never pass. Once on the
-# stand-in engine, once on real APSIM. No API key is needed.
+# stand-in engine, once on real APSIM.
 #
-# To score a model, run this workflow by hand with a model name. That job runs on the stand-in,
-# needs the ANTHROPIC_API_KEY repository secret, and costs money.
+# No model runs here. Models are scored on your own computer, through Claude Code: see evals/README.md.
 
 name: Evals
 
@@ -11,17 +10,9 @@ on:
   pull_request:
     paths: ["evals/**", "src/**", "packaging/claude-code/skills/**", ".github/workflows/evals.yml"]
   workflow_dispatch:
-    inputs:
-      model:
-        description: "Model to score, e.g. anthropic/claude-opus-5-6. Empty: only check the evals."
-        required: false
-        default: ""
-      epochs:
-        description: "Attempts per eval"
-        default: "3"
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.model }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -53,53 +44,19 @@ jobs:
           uv run --no-sync python -m apsim_evals.show logs --task trapped --require 0
           uv run --no-sync python -m apsim_evals.show logs --task null --require 0
 
-  model:
-    if: github.event_name == 'workflow_dispatch' && inputs.model != ''
-    needs: standin
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
-    env:
-      MODEL: ${{ inputs.model }}
-      EPOCHS: ${{ inputs.epochs }}
+  # People run the benchmark on Windows too.
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.13"
-      - run: uv sync --locked --extra dev --extra anthropic
-      - name: Stop early if there is no API key
-        env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-        run: |
-          if [[ "$MODEL" == anthropic/* && -z "$ANTHROPIC_API_KEY" ]]; then
-            echo "::error::No ANTHROPIC_API_KEY secret in this repository, so no model was scored. Add it under Settings, Secrets and variables, Actions."
-            exit 1
-          fi
-      - name: Regression set
-        env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-        run: uv run --no-sync inspect eval apsim_evals/tasks.py@agent -T set=regression --model "$MODEL" --epochs "$EPOCHS" --continue-on-fail --retry-on-error=2 --display plain --log-dir logs/regression
-      - name: Hill-climb set
-        env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-        run: uv run --no-sync inspect eval apsim_evals/tasks.py@agent -T set=hillclimb --model "$MODEL" --epochs "$EPOCHS" --continue-on-fail --retry-on-error=2 --display plain --log-dir logs/hillclimb
-      - name: Frontier set
-        env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-        run: uv run --no-sync inspect eval apsim_evals/tasks.py@agent -T set=frontier --model "$MODEL" --epochs "$EPOCHS" --continue-on-fail --retry-on-error=2 --display plain --log-dir logs/frontier
-      - name: Scores (the job fails if the regression set slips)
-        run: |
-          uv run --no-sync python -m apsim_evals.show logs/hillclimb || true
-          uv run --no-sync python -m apsim_evals.show logs/frontier || true
-          uv run --no-sync python -m apsim_evals.show logs/regression --at-least 0.95 --no-weak
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: evals-model-logs
-          path: evals/logs
+      - run: uv sync --locked --extra dev
+      - run: uv run --no-sync pytest -q
 
   apsim:
-    if: github.event_name == 'pull_request' || inputs.model == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
