@@ -44,7 +44,7 @@ These matter only if you installed from GitHub before this release. Most of them
 - `n_response` fitted every season with the curve that suited the average, so the range of best rates across seasons was too wide.
 - `compare_runs` could match seasons on a column such as `day_of_year`, because its name ends in "year".
 - `edit` reported a change to a report's events that hadn't happened. It now points to `add_output`.
-- In a file with several simulations, changing one report also changed the others with the same name.
+- In a file with several simulations, using `edit` on one report also changed the others with the same name. `add_output` takes a name, so it still changes all of them.
 - A `.met` file with `NaN` for missing days was accepted without a warning.
 - The `yield_at_locations` prompt could average a daily report, which made canola yields about 20 times too low.
 
