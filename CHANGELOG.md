@@ -26,6 +26,7 @@ To set it up, see the [quick start](https://github.com/Briggs599/apsim-mcp#quick
 
 These matter only if you installed from GitHub before this release. Most of them could give wrong numbers, so rerun anything you relied on.
 
+- Running a model again in the same session could return the earlier run's results with no error, or fail with "database disk image is malformed". Seen on the Sorghum example in about half of repeat runs on Linux. Every run now has its own results database.
 - `set_soil` and `run_points` with SoilGrids used the same soil from central Iowa for every site.
 - `read_output(mode="timeseries")` ignored `agg` and always returned means, so a yearly "sum" of rain was the daily average.
 - After a failed run, `read_output` returned the earlier run's rows without saying so.

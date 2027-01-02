@@ -9,8 +9,10 @@ in the pure suite.
 from __future__ import annotations
 
 import functools
+import os
 import re
 import threading
+import uuid
 from collections.abc import Callable
 from typing import Any, Optional, TypeVar
 
@@ -53,8 +55,6 @@ def report_progress(on_progress: Optional[ProgressFn], done: int, total: int, me
 
 
 def _startup_cwd() -> str:
-    import os
-
     try:
         return os.getcwd()
     except OSError:  # the launch folder was deleted under us
@@ -70,7 +70,6 @@ def workdir() -> str:
     """Directory for .apsimx runs AND apsimNGpy's .scratch. MUST NOT be cloud-synced
     (OneDrive/Dropbox corrupts the SQLite results DB mid-run). Override via
     APSIM_MCP_WORKDIR; otherwise a temp subdir."""
-    import os
     import re
     import tempfile
 
@@ -123,8 +122,6 @@ _BIN_GLOBS = [
 def _is_apsim_bin(path: str) -> bool:
     """True if ``path`` holds the APSIM engine (Models.dll). This skips a leftover bin
     folder after an uninstall, and any unrelated /opt/apsim* folder."""
-    import os
-
     return os.path.isfile(os.path.join(path, "Models.dll"))
 
 
@@ -147,8 +144,6 @@ def find_apsim_bin() -> Optional[str]:
     install that has Models.dll in it. None if nothing is found (apsimNGpy may still
     locate it via its own config / the APSIM env var / PATH)."""
     import glob
-    import os
-
     env = os.environ.get("APSIM_BIN_PATH")
     if env:
         return env
@@ -164,8 +159,6 @@ def min_free_gb() -> float:
     CLR import (which no try/except can unstick), so we convert it to an instant, clear,
     recoverable error. Override with APSIM_MCP_MIN_FREE_GB (e.g. lower it once you've pinned
     all scratch off the full drive)."""
-    import os
-
     try:
         return float(os.environ.get("APSIM_MCP_MIN_FREE_GB", "2"))
     except (TypeError, ValueError):
@@ -178,7 +171,6 @@ def low_disk_volumes(min_gb: float) -> list[tuple[str, float]]:
     The system drive is checked even when TEMP is redirected, because the .NET runtime / JIT
     / DLL load still needs it (TEMP=D: alone did NOT prevent the hang). Uses only stdlib
     ``shutil.disk_usage``, so this can never hang on the engine import."""
-    import os
     import shutil
     import tempfile
 
@@ -214,8 +206,6 @@ def _pin_scratch_dirs() -> None:
     the workdir volume so engine scratch avoids a possibly-full system drive. Moves TMP/TEMP
     only when unset or still on the system drive — an explicit off-system-drive choice (a
     launcher's TEMP=D:\\...) is left alone. Best-effort; never raises."""
-    import os
-
     try:
         wd = workdir()
         dot = os.path.join(wd, "dotnet")
@@ -259,8 +249,6 @@ def _apsimngpy_config_bin() -> Optional[str]:
     """The APSIM_LOCATION in apsimNGpy's own config file, read without importing apsimNGpy.
     None if it is not set or not a folder."""
     import configparser
-    import os
-
     cfg = os.path.join(os.path.expanduser("~"), ".APSIMNGpy_meta_data", "apsimNGpy_config.ini")
     parser = configparser.ConfigParser()
     try:
@@ -277,7 +265,6 @@ def _prepare_apsimngpy_import() -> Optional[str]:
     takes minutes when APSIM is not installed. If we found the bin folder, hand it over in
     APSIM_PATH (only apsimNGpy reads it). If nothing would be found on Windows, return the
     not-found reason so the caller skips the import. None when importing is safe."""
-    import os
     import sys
 
     if "apsimNGpy.config" in sys.modules:
@@ -323,8 +310,6 @@ def check_engine_ready(load_clr: bool = False) -> Optional[str]:
     ``import apsimNGpy`` alone does not start .NET. With ``load_clr=True`` this also points
     apsimNGpy at the bin folder and imports ``apsimNGpy.core.apsim``, which does start it,
     so a missing or broken .NET runtime shows up here (doctor uses this)."""
-    import os
-
     try:
         workdir()
     except Exception as e:  # e.g. APSIM_MCP_WORKDIR on a drive this machine lacks
@@ -395,8 +380,6 @@ def _import_failed(e: BaseException) -> str:
 def _apsimngpy_bin() -> Optional[str]:
     """The bin folder apsimNGpy's own config knows about, if it exists. Lets a user who
     configured apsimNGpy directly (set_apsim_bin_path) run without APSIM_BIN_PATH."""
-    import os
-
     if _prepare_apsimngpy_import():
         return None
     try:
@@ -479,7 +462,6 @@ def ensure_engine() -> None:
     not in the repo/cloud; point apsimNGpy at the APSIM bin (auto-detected if not set);
     start .NET; and bound network reads so a stalled climate/soil fetch can't freeze a call
     forever."""
-    import os
     import socket
 
     # Pin .NET single-file extraction + temp off a possibly-full system drive BEFORE
@@ -510,8 +492,6 @@ def net_timeout() -> float:
     """Seconds to wait on a stalled download, from APSIM_MCP_NET_TIMEOUT. Anything that isn't a
     positive number means the default of 45."""
     import math
-    import os
-
     try:
         seconds = float(os.environ.get("APSIM_MCP_NET_TIMEOUT", "45"))
     except ValueError:
@@ -525,8 +505,6 @@ def run_timeout() -> Optional[float]:
     work); 0 or a negative number turns the limit off. Unset or unreadable values give the
     default of 1800 s (30 minutes)."""
     import math
-    import os
-
     raw = (os.environ.get("APSIM_MCP_RUN_TIMEOUT") or "").strip()
     if not raw:
         return _DEFAULT_RUN_TIMEOUT
@@ -569,12 +547,41 @@ def engine_version() -> Optional[str]:
     return ver
 
 
+def _delete_run_files(path: str) -> None:
+    """Delete a run's .apsimx file and its results database. Best effort: Windows keeps a file
+    that is still open, and closing the session deletes the whole folder anyway."""
+    stem = os.path.splitext(path)[0]
+    for name in (path, *(stem + end for end in (".db", ".db-wal", ".db-shm", ".db-journal"))):
+        try:
+            os.remove(name)
+        except OSError:
+            pass
+
+
 @_engine_locked
 def run_model(model: Any) -> Any:
     """Run the model and return the results DataFrame (apsimNGpy: run() then the
-    .results property, per-year harvest rows). Stopped after ``run_timeout()`` seconds."""
-    model.run(verbose=False, timeout=run_timeout())
-    return model.results
+    .results property, per-year harvest rows). Stopped after ``run_timeout()`` seconds.
+
+    Every run gets its own file, and so its own results database. This process still has the
+    last run's database open. When APSIM wrote to it again, reads could return the old rows
+    with no error, or fail with "database disk image is malformed"."""
+    path, store = getattr(model, "path", None), getattr(model, "_DataStore", None)
+    if not path:
+        model.run(verbose=False, timeout=run_timeout())
+        return model.results
+    last = str(path)
+    # run() saves the model to ``path`` first, and APSIM names the database after it.
+    model.path = os.path.join(os.path.dirname(last), f"model_{uuid.uuid4().hex[:8]}.apsimx")
+    try:
+        model.run(verbose=False, timeout=run_timeout())
+        return model.results
+    finally:
+        try:
+            store.Dispose()
+        except Exception:
+            pass
+        _delete_run_files(last)
 
 
 # ===========================================================================
@@ -591,8 +598,6 @@ def run_model(model: Any) -> Any:
 # ===========================================================================
 def _sessions_root() -> str:
     """Parent dir for per-session scratch (under the non-cloud-synced workdir)."""
-    import os
-
     root = os.path.join(workdir(), "sessions")
     os.makedirs(root, exist_ok=True)
     return root
@@ -604,8 +609,6 @@ def examples_beside_bin(bin_path: Optional[str]) -> Optional[str]:
     Contents/Resources/{bin,Examples} on macOS. apsimNGpy looks in the same place when
     it opens an example by name. The Docker image ships no Examples; mount them at
     /opt/Examples (beside /opt/apsim)."""
-    import os
-
     if not bin_path:
         return None
     cand = os.path.join(os.path.dirname(bin_path.rstrip("/\\")), "Examples")
@@ -616,8 +619,6 @@ def examples_dir() -> Optional[str]:
     """Directory holding the bundled APSIM example .apsimx files, or None. Checks beside
     the bin folder first, which needs no engine import; falls back to apsimNGpy's own
     setting (which loads .NET)."""
-    import os
-
     found = examples_beside_bin(find_apsim_bin())
     if found:
         return found
@@ -638,8 +639,6 @@ def list_examples() -> list[dict[str, str]]:
     starting points to open — crops, pastures, trees, soil-only sims and more. Empty list
     if the examples dir can't be located."""
     import glob
-    import os
-
     d = examples_dir()
     if not d:
         return []
@@ -654,7 +653,6 @@ def absolutise_file_name(name: Any, base_dir: str) -> Any:
     Windows style), APSIM's ``%root%`` macro, empty values and non-strings come back
     unchanged. APSIM reads a relative name from the folder of the .apsimx, so once a
     model is copied to scratch it has to be absolute."""
-    import os
     import re
 
     if not isinstance(name, str) or not name.strip():
@@ -714,8 +712,6 @@ def _prepare_source_file(source: str, scratch: str) -> str:
     a copy into ``scratch`` with them made absolute and return its path; else return
     ``source``. A file that is not JSON is passed through for apsimNGpy to handle."""
     import json
-    import os
-
     try:
         with open(source, encoding="utf-8-sig") as fh:
             tree = json.load(fh)
@@ -736,8 +732,6 @@ def load_model(source: str, source_type: str = "example") -> tuple[Any, str]:
     ``(model, scratch_dir)``; the caller registers the session and owns cleanup.
     ``ensure_engine`` runs first, so a missing engine fails-closed with an actionable
     message rather than a raw ImportError."""
-    import os
-    import uuid
 
     from .session import remove_dir
 
@@ -1071,8 +1065,6 @@ def set_weather_web(model: Any, lat: float, lon: float,
     Returns what happened: ``{path, start, end, years_from, clock_aligned,
     clock_error, tav, amp}``. ``clock_aligned`` is None when the Clock was not touched.
     """
-    import os
-    import uuid
 
     from . import metfile
 

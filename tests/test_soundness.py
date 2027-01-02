@@ -490,3 +490,57 @@ def test_set_weather_refuses_a_file_that_is_not_met(reg, monkeypatch, tmp_path):
     met.write_text(met.read_text() + "2003 181 20 30 15 NaN\n")
     res = primitives.set_weather(sid, mode="met_file", met_path=str(met))
     assert res.ok is False and "rain on 1 day(s)" in res.error
+
+
+class _FileModel:
+    """Like apsimNGpy: run() writes ``path`` and the results database next to it."""
+
+    def __init__(self, path):
+        self.path, self.fail, self.results = str(path), False, "FRAME"
+
+    def run(self, **kw):
+        assert not os.path.exists(os.path.splitext(self.path)[0] + ".db"), "database used twice"
+        for name in (self.path, os.path.splitext(self.path)[0] + ".db"):
+            with open(name, "w") as fh:
+                fh.write("x")
+        if self.fail:
+            raise RuntimeError("APSIM failed")
+
+
+def test_every_run_gets_its_own_results_database(tmp_path):
+    m = _FileModel(tmp_path / "model.apsimx")
+    for fail in (False, False, True, False):
+        m.fail = fail
+        if fail:
+            with pytest.raises(RuntimeError, match="APSIM failed"):
+                engine.run_model(m)
+        else:
+            assert engine.run_model(m) == "FRAME"
+        stem = os.path.splitext(os.path.basename(m.path))[0]
+        assert sorted(os.listdir(tmp_path)) == [stem + ".apsimx", stem + ".db"]
+
+
+@pytest.mark.engine
+def test_engine_a_second_run_never_returns_the_first_ones_results():
+    """On Sorghum this failed about half the time: APSIM's new rows were missed or unreadable."""
+    def runs(plants):
+        sid = primitives.open_model("Sorghum").session_id
+        try:
+            for path, change in ((_path(sid, "Models.Clock"), {"End": "1985-12-31"}),):
+                assert primitives.edit(sid, path, change).ok
+            sow = next(p for p in primitives.inspect(sid).node_paths if p.endswith(".SowingRule"))
+            out = []
+            for n in plants:
+                assert primitives.edit(sid, sow, {"Density": n}).ok
+                res = primitives.run_model(sid)
+                assert res.ok, res.error
+                page = primitives.read_output(sid, table="HarvestReport", mode="rows")
+                out.append([r["Sorghum.Grain.Wt"] for r in page.rows])
+            return out
+        finally:
+            primitives.close_model(sid)
+
+    alone = {n: runs([n])[0] for n in (4, 6, 9)}
+    assert alone[4] != alone[6] != alone[9]
+    order = [4, 6, 9, 4, 9, 6]
+    assert runs(order) == [alone[n] for n in order]
