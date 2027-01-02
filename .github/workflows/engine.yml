@@ -34,10 +34,6 @@ jobs:
   engine:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    # Non-blocking while this job is new: a failure here does not fail the workflow.
-    # Remove this line, and make "engine" a required check, once it has been green
-    # for a while.
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v7
 

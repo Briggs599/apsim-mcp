@@ -35,7 +35,7 @@ uv run apsim-mcp-doctor          # check the install first
 APSIM_BIN_PATH=... uv run pytest -q -m engine
 ```
 
-CI also runs the engine tests, on APSIM 2026.7 on Linux, but a failure there doesn't block a PR yet.
+CI also runs the engine tests, on APSIM 2026.7 on Linux.
 If your change touches `engine.py` or anything that talks to APSIM, run them on your own machine too
 and say so in the PR.
 

@@ -350,7 +350,7 @@ def test_engine_relative_weather_files_as_factor_levels(wheat, monkeypatch, tmp_
         (tmp_path / name).write_text(
             "[weather.met.weather]\nlatitude = -27.18 (DECIMAL DEGREES)\ntav = 18 (oC)\n"
             "amp = 14 (oC)\nyear day radn maxt mint rain\n() () (MJ/m^2) (oC) (oC) (mm)\n"
-            + "".join(f"{d.year} {d.dayofyear} 18 25 10 {rain}\n" for d in days))
+            + "".join(f"{d.year} {d.day_of_year} 18 25 10 {rain}\n" for d in days))
     assert primitives.add_output(wheat, ["[Weather].Rain as Rain"], events=["[Clock].EndOfDay"]).ok
     rm = primitives.run_model(wheat, factors=[
         {"name": "Met", "path": "[Weather].FileName", "values": ["dry.met", "wet.met"]}])

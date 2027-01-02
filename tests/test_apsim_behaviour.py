@@ -314,13 +314,32 @@ SSURGO_ROW = {"mukey": "1", "muname": "Test", "areasymbol": "IA001", "areaname":
 
 
 @pytest.mark.parametrize("source", ["isric", "ssurgo"])
-def test_a_soil_shallower_than_the_layer_structure(wheat, soilgrids, monkeypatch, source):
-    """The Cotton example has a LayerStructure down to 1.3 m and these soils stop at 1 m. APSIM
-    will not run that, so set_soil refuses it and changes nothing."""
+def test_a_soil_shallower_than_the_layer_structure(wheat, soilgrids, monkeypatch, tmp_path, source):
+    """Wheat with a LayerStructure down to 1.3 m, and soils that stop at 1 m. APSIM will not run
+    that, so set_soil refuses it and changes nothing."""
     monkeypatch.setattr(ssurgo, "run_query", lambda sql: json.dumps(
         {"Table": [list(SSURGO_ROW), list(SSURGO_ROW.values())]}))
-    sid = primitives.open_model("Cotton").session_id
+    example = next(e["path"] for e in engine.list_examples() if e["name"] == "Wheat")
+    with open(example, encoding="utf-8-sig") as f:
+        tree = json.load(f)
+    nodes = [tree]
+    for node in nodes:  # grows as it goes, so this visits every node
+        nodes.extend(node.get("Children") or [])
+        if node["$type"].startswith("Models.Clock,"):
+            node.update(Start="1990-01-01T00:00:00", End="1991-12-31T00:00:00")
+    soil = next(n for n in nodes if n["$type"].startswith("Models.Soils.Soil,"))
+    soil["Children"].append({
+        "$type": "Models.Soils.LayerStructure, Models", "Name": "LayerStructure",
+        "Thickness": [150.0, 150.0, 250.0, 250.0, 250.0, 250.0], "ResourceName": None,
+        "Children": [], "Enabled": True, "ReadOnly": False})
+    path = tmp_path / "layers.apsimx"
+    path.write_text(json.dumps(tree), encoding="utf-8")
+    opened = primitives.open_model(str(path), "path")
+    assert opened.ok, opened.error
+    sid = opened.session_id
     try:
+        rm = primitives.run_model(sid)
+        assert rm.ok, rm.error  # the layers themselves are fine
         before = repr(_soil_arrays(sid))  # as text, because blank layers are NaN
         er = primitives.set_soil(sid, lat=42.0, lon=-93.6, source=source)
         assert er.ok is False and "but this soil stops at 1000 mm" in er.error, (er, before)
