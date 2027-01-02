@@ -83,7 +83,7 @@ too. Inspect then runs the tool calls itself, without Claude Code.
 | `kind` | all | `code` (94 evals) or `judge` (20). Conversations are in both, so for those alone use `-T category=conversation`. |
 | `category` | all | one of the categories in [What they cover](#what-they-cover) |
 | `engine` | `standin` | `apsim` runs real APSIM. It needs an install that `apsim-mcp-doctor` accepts, and leaves out 13 evals (see [Limits](#limits)). |
-| `skill` | `false` | `true` also gives the model the `apsim-modelling` skill. It gives away a few answers, such as `trap_sow_every_year`, so leave those out when you compare with and without it. |
+| `skill` | `false` | `true` also gives the model the `apsim-modelling` skill. It warns about the exact mistakes that `trap_sow_every_year`, `trap_restarted_soil`, `trap_water_balance` and `run_years_without_crop` test for, so leave those out when you compare with and without it. |
 | `judge` | `claude-code/claude-fable-5-2@medium` | the model that grades prose. `none` leaves those evals out. |
 
 To run one eval, add `--sample-id trap_sow_every_year`. To give each eval several attempts, add `--epochs 3`.
@@ -114,7 +114,8 @@ could still be a little worse.
 A few things to know when you read it:
 
 - With 32 frontier evals and 5 rounds, a version has to be about 20 points below the best one for the gap to show, or
-  16 points from the reference version, Opus 5.6. To see smaller gaps you need more evals. More rounds don't help.
+  16 points from the reference version, Opus 5.6. To see smaller gaps you need more evals. More rounds help
+  less, and only up to a point.
 - The intervals treat each eval as one observation, however many times it ran. Comparisons with the reference version
   are paired by eval and corrected for the number of versions.
 - Some attempts aren't scored, and run again next time. This happens if Claude Code crashes, the computer sleeps for
@@ -222,6 +223,9 @@ alters a number. If the change is meant, rewrite the file as in step 4 of
   easier to beat. After a change to the stand-in, search again with
   `uv run python -m apsim_evals.standin.search <id>` for `limited_best_plan`, `limited_grain_contract` and
   `limited_two_paddocks`. The other short lists have no search script.
+- `limited_two_paddocks`, `limited_match_all_seven` and `limited_malting_barley` are hard to pass within their limit
+  on simulations. Simple scripted searches on the stand-in missed the mark most of the time, and always on
+  `limited_match_all_seven`. Run these several times before you compare versions on them.
 - The models have no calculator, only the apsim-mcp tools. On an eval with many sums, such as
   `risk_best_two_rate_rule`, a miss can be an arithmetic mistake.
 

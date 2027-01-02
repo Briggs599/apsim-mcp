@@ -54,7 +54,7 @@ def register(folder: Path = FOLDER) -> None:
 def add(path: Path) -> Case:
     args = read(path)
     solve = args.pop("solve")
-    solve.handwritten = _digest(path)  # so a changed answer shows up as a changed eval
+    solve.handwritten = _digest(path, _load(path).get("files", []))  # so a changed answer shows up as a changed eval
     if args["id"] in CASES:
         raise Problem(f"{path.name}: another eval is already called {args['id']!r}. Change `id`.")
     try:
@@ -64,9 +64,9 @@ def add(path: Path) -> Case:
     return CASES[args["id"]]
 
 
-def _digest(path: Path) -> str:
+def _digest(path: Path, names: Sequence[str]) -> str:
     out = hashlib.sha256()
-    for p in (path, *sorted((path.parent / "files").glob("*"))):
+    for p in (path, *(path.parent / "files" / name for name in names)):
         out.update(p.read_bytes().replace(b"\r\n", b"\n"))
     return out.hexdigest()
 

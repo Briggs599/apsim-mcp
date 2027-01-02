@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 import tempfile
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -113,6 +113,13 @@ def grade(case: Case, answer: dict[str, Any] | None, want: dict[str, Any], calls
     return out
 
 
+def unanswered(asked: Sequence[str], replies: Sequence[str]) -> list[Outcome]:
+    """A failed check if a conversation stopped before every message had a reply. The judge only sees the
+    turns that have one, so it can't tell."""
+    done = sum(bool(r.strip()) for r in replies)
+    return [] if done >= len(asked) else [("replied to every message", False, f"{done} of {len(asked)}")]
+
+
 _READS = ("read_output", "export_output", "compare_runs", "n_response", "plot_output")
 
 
@@ -167,21 +174,34 @@ def _years(call: Call, saved: list[dict[str, Any]]) -> tuple[int, int] | None:
 
 
 def _crossed(call: Call) -> bool:
-    return str(call.args.get("permutation")).lower() != "false"  # some clients send text
+    # Some clients send text or 0, and the server reads all of these as false.
+    return str(call.args.get("permutation")).lower() not in ("false", "0", "no", "off", "n", "f")
 
 
 def _factors(call: Call) -> list[dict[str, Any]]:
-    factors = call.args.get("factors") or []
-    return json.loads(factors) if isinstance(factors, str) else factors  # some clients send text
+    return _listed(call.args.get("factors"))
+
+
+def _listed(value: Any) -> list[Any]:
+    """A list argument. Some clients send it as text. Blank text or "null" means it was left out."""
+    if isinstance(value, str):
+        value = json.loads(value) if value.strip() else None
+    return value or []
+
+
+# The stand-in's words for a factor whose path isn't in the model. It says so before it runs any treatment.
+_NO_SUCH_PATH = re.compile(r"Cannot find (model|property): ")
 
 
 def simulations(call: Call) -> int:
     """How many treatments a call simulated. A run that started and then failed counts too, but a
-    call the server turned away before running anything doesn't."""
-    if not call.ok and not str(call.result.get("error", "")).startswith("APSIM run failed"):
+    call turned away before running anything doesn't."""
+    error = str(call.result.get("error", ""))
+    if not call.ok and (not error.startswith("APSIM run failed")
+                        or (call.args.get("factors") and _NO_SUCH_PATH.search(error))):
         return 0
     if call.tool == "run_points":
-        return len(call.args.get("points") or [])
+        return len(_listed(call.args.get("points")))
     if call.tool != "run_model":
         return 0
     factors, each = _factors(call), _crossed(call)

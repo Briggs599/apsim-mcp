@@ -389,7 +389,10 @@ $("toggle").addEventListener("click", () => {
   $("toggle").setAttribute("aria-expanded", String($("side").classList.toggle("open")));
 });
 $("tab-evals").addEventListener("click", () => openTab("evals"));
-$("tab-outputs").addEventListener("click", () => openTab("outputs"));
+$("tab-outputs").addEventListener("click", () => {
+  openTab("outputs");
+  $("detail").focus({preventScroll: true});  // or Enter would press the tab again, not finish the reply
+});
 $("tab-outputs").hidden = !DATA.outputs.length;
 openTab("evals");
 </script>

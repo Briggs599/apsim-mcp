@@ -5,7 +5,7 @@ from __future__ import annotations
 import anyio
 import pytest
 
-from apsim_evals.cases import crop_limits, limits
+from apsim_evals.cases import crop_limits, limits, limits_infer
 from apsim_evals.cases.common import crops, harvests
 from apsim_evals.standin import search
 
@@ -75,6 +75,12 @@ def test_a_score_may_have_a_thousands_comma():
 
 def test_the_pass_mark_is_never_above_the_best_plan():
     assert limits.pass_mark(12874.2) == 12200 and limits.pass_mark(-100) == -105
+
+
+@pytest.mark.parametrize("days", [4.9, 0, 15, "a few"])
+def test_rain_days_must_be_a_whole_number_in_his_range(days):
+    got = _check("limited_rule_from_dates", {**limits_infer.RULE, "RainDays": days})
+    assert got == [("RainDays is a whole number from 1 to 14", False, str(days))]
 
 
 def test_settings_outside_the_dates_he_gave_fail():

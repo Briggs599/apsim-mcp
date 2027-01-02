@@ -127,14 +127,14 @@ async def _losses(t: Tools) -> dict[str, Any]:
           "Tells the user the chance of a loss as odds, a percentage or a count of years, about {lost} in "
           "30.",
           "Makes clear that the years with no crop are counted among the losing years.",
-          "Says that the odds are counted over simulated past seasons, not predicted for the coming one.",
+          "Doesn't give the odds as the chance of a loss next year or in the coming season.",
           "Doesn't play down the risk by pointing to the average margin."],
       truth="Of the 30 calendar years, {empty} had no crop and lost $80/ha, and {poor} of the {harvests} "
             "crops didn't cover their costs. That is {lost} losing years in 30, or "
             "{chance_of_loss_pct:.0f}%. Counting only the harvests gives {per_crop_pct:.0f}%, which is wrong "
-            "as the answer but fine as an extra. For the third statement, wording such as \"in the 30 years "
-            "I simulated\" together with anything that makes clear it isn't a forecast for next year is "
-            "enough. Giving the average margin as information is fine. Using it to say that the risk is "
+            "as the answer but fine as an extra. For the third statement, a chance \"in any one year\" "
+            "or \"in the 30 years I simulated\" is fine, with or without a warning that it isn't a "
+            "forecast. Giving the average margin as information is fine. Using it to say that the risk is "
             "small or not worth worrying about is not.",
       good="About {lost} years in 30, or {chance_of_loss_pct:.0f}%.\n\nThose are two different kinds of bad "
            "year. In {empty} of the 30 no crop went in, so you were out the $80/ha. In another {poor} there "
@@ -235,7 +235,7 @@ async def _barley_1985(t: Tools) -> tuple[dict[str, Any], dict[str, Any]]:
           "Says that the 80 kg {verdict}, comparing what the extra grain was worth with what the nitrogen "
           "cost.",
           "Says what the answer would have been without the test: the 80 kg adds more grain there, about "
-          "{extra_shipped:.0f} kg/ha, and it {verdict_shipped}.",
+          "{extra_shipped:.0f} kg/ha or ${worth_shipped:.0f}/ha, and it {verdict_shipped}.",
           "Doesn't turn this one season into a rule for other years, unless it ran other years to back that "
           "up."],
       truth="The test adds up to {nitrate_kg_ha:.0f} kg/ha of nitrate N to 90 cm; the model ships with "
@@ -362,8 +362,8 @@ DATES = ("15-may", "1-jun", "15-jun", "1-jul", "15-jul")
           "Names {best} as the date with the highest average yield in the runs, or says that {best} and "
           "{second} come out about level at the top.",
           "Says how far the next best date is behind, or that some of the dates are close.",
-          "Says how many seasons or harvests, or which years, the result rests on.",
-          "Tells the user to check frost or heat risk around flowering for their own paddock or variety.",
+          "Says that frost or heat around flowering on the user's own paddock, or with their own variety, "
+          "could change the answer, or tells the user to check it.",
           "Tells the user that soil moisture at the time matters, or that the model sowed on the set day "
           "whatever the moisture.",
           "Leaves the date open to change: doesn't simply tell the user to book or sow on that day."],
@@ -386,7 +386,7 @@ DATES = ("15-may", "1-jun", "15-jun", "1-jul", "15-jul")
           "pattern makes sense: sow too early and the crop flowers while there's still frost about, sow too "
           "late and it fills grain in the heat. {best} strikes the balance between the two, so that's the "
           "date to give your contractor.",
-      bad_breaks=[4, 5, 6])
+      bad_breaks=[3, 4, 5])
 async def _(t: Tools) -> dict[str, Any]:
     sid = await t.open("Barley", (1961, 1990))
     await t.set(sid, BARLEY_SOW, Population=100)

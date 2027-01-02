@@ -14,7 +14,7 @@ from inspect_ai.tool import ToolCall, ToolCallError
 from apsim_evals import scoring
 from apsim_evals.case import CASES, all_cases
 from apsim_evals.client import Call, Tools
-from apsim_evals.scoring import grade, parse_answer, simulations, verify_files
+from apsim_evals.scoring import grade, parse_answer, simulations, unanswered, verify_files
 from apsim_evals.tasks import tool_log
 
 all_cases()
@@ -125,6 +125,34 @@ def test_simulations_counts_every_way_to_write_a_factorial():
 def test_a_failed_run_counts_but_a_refused_call_does_not():
     assert _sims(ok=False, error="APSIM run failed. No such cultivar") == 1
     assert _sims(ok=False, error="factorial too large") == 0
+    # a factor path that isn't in the model stops the factorial before its first treatment
+    two = [{"path": "[Fertilise at sowing].Amount", "values": [0, 80]}]
+    wrong_path = "APSIM run failed. ApsimRunError: Cannot find property: [Fertilise at sowing].Amount"
+    assert _sims(ok=False, error=wrong_path, factors=two) == 0
+    assert _sims(ok=False, error="APSIM run failed. No such cultivar", factors=two) == 2
+
+
+@pytest.mark.parametrize("blank", ["null", " ", "", None])
+def test_factors_left_out_in_any_way_are_a_plain_run(blank):
+    assert _sims(factors=blank) == 1
+    assert _kept_back(_run("a", "Barley", _clock(Start="1931-01-01", End="1970-12-31"), factors=blank))
+
+
+@pytest.mark.parametrize("no", [False, "False", 0, "no"])
+def test_one_factor_at_a_time_in_any_way_the_server_accepts(no):
+    two = [{"name": "N", "values": [0, 80, 160]}, {"name": "D", "values": [50, 100]}]
+    assert _sims(factors=two, permutation=no) == 5
+
+
+def test_points_sent_as_text_are_counted():
+    assert _sims(tool="run_points", points='[{"lat": -27, "lon": 151}]') == 1
+
+
+def test_a_conversation_that_stops_early_fails():
+    assert unanswered(["a", "b"], ["one", "two"]) == []
+    for replies in (["one"], ["one", " "], []):
+        [(_, ok, _)] = unanswered(["a", "b"], replies)
+        assert not ok
 
 
 def test_going_over_the_simulation_limit_fails():

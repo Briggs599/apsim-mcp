@@ -73,7 +73,8 @@ def test_crop_events_work(go, event):
 
 @pytest.mark.parametrize(("variable", "event"), [
     ("[Wheat].Grain.Protien", "[Clock].EndOfDay"), ("[Weathr].Rain", "[Clock].EndOfDay"),
-    ("[Weather].Rain", "[Clock].EndOfDayy"), ("[Weather].Rain", "[Nope].Thing")])
+    ("[Weather].Rain", "[Clock].EndOfDayy"), ("[Weather].Rain", "[Nope].Thing"),
+    ("[Weather].Rain", "[Clock].Today")])
 def test_misspelt_report_lines_fail_the_run(go, variable, event):
     assert go(lambda t, sid: _probe(t, sid, variable, event)) == "refused"
 
@@ -81,7 +82,9 @@ def test_misspelt_report_lines_fail_the_run(go, variable, event):
 @pytest.mark.parametrize(("path", "values", "ok"), [
     (f"[{FERT}].Script.Amount", [0, 100], True), (f"[{FERT}].Amount", [0, 100], False),
     (f"[{SOW}].Script.RainDays", [3, 7], True), (f"[{SOW}].Script.RainDays", [3.0, 7.0], False),
-    ("[Physical].DUL[5]", [0.45, 0.46], True), ("[Nope].Script.Amount", [0, 100], False)])
+    ("[Physical].DUL[5]", [0.45, 0.46], True), ("[Nope].Script.Amount", [0, 100], False),
+    ("[Soil].Physical.DUL[5]", [0.45, 0.46], True),
+    (f"[Field].{FERT}.Script.Amount", [0, 100], False)])
 def test_factor_paths(go, path, values, ok):
     res = go(lambda t, sid: t.call("run_model", session_id=sid, factors=[
         {"name": "F", "path": path, "values": values}]))
@@ -98,12 +101,45 @@ def test_sowing_dates(go, date):
 
 @pytest.mark.parametrize(("node", "change"), [
     (SOW, {"CultivarName": "Hartogg"}), ("Clock", {"End": "2003-12-31"}),
-    ("Physical", {"DUL": [0.52, 0.497, 0.488, 0.48, 0.70, 0.457, 0.452]})])
+    ("Physical", {"DUL": [0.52, 0.497, 0.488, 0.48, 0.70, 0.457, 0.452]}),
+    ("Physical", {"DUL": [0.34] * 7}),                      # below the wheat's own lower limit
+    ("Physical", {"LL15": [0.26, 0.248] + [0.2] * 5}),      # below air dry
+    ("Physical", {"SAT": [0.9] * 7}), ("Physical", {"BD": [1.6] * 7}),  # more pores than fit
+    ("Water", {"InitialValues": [0.9] * 7}), ("Water", {"InitialValues": [0.01] * 7}),
+    ("WheatSoil", {"LL": [0.6] * 7}), ("WheatSoil", {"LL": [0.01] * 7}),
+    ("WheatSoil", {"KL": [5.0] * 7}), ("WheatSoil", {"XF": [5.0] * 7}),
+    ("WheatSoil", {"XF": [0.0] * 7})])
 def test_settings_that_fail_the_run(go, node, change):
     async def fn(t: Tools, sid: str) -> dict[str, Any]:
         await t.set(sid, node, **change)
         return await t.call("run_model", session_id=sid)
     assert go(fn)["ok"] is False
+
+
+def test_rain_cannot_be_edited(go):
+    async def fn(t: Tools, sid: str) -> dict[str, Any]:
+        return await t.call("edit", session_id=sid, node_path=await t.node(sid, "Weather"),
+                            changes={"Rain": 5})
+    assert go(fn)["ok"] is False
+
+
+def test_grain_can_be_named_without_its_crop(go):
+    async def fn(t: Tools, sid: str) -> list[dict[str, Any]]:
+        await t.must("add_output", session_id=sid,
+                     variables=["[Grain].Protein as Short", "[Wheat].Grain.Protein as Long"])
+        await t.run(sid)
+        return await t.rows(sid)
+    rows = go(fn)
+    assert rows and all(r["Short"] == r["Long"] > 0 for r in rows), rows
+
+
+def test_a_sum_starts_with_the_run_until_its_first_event(go):
+    async def fn(t: Tools, sid: str) -> list[dict[str, Any]]:
+        await t.must("add_output", session_id=sid, events=["[Wheat].Sowing"], variables=[
+            "sum of [Weather].Rain from [Wheat].Harvesting to [Clock].Today as Fallow"])
+        await t.run(sid)
+        return await t.rows(sid)
+    assert go(fn)[0]["Fallow"] > 0
 
 
 def test_one_factor_at_a_time(go):
@@ -214,6 +250,32 @@ def test_maize_reports_the_day_it_was_sown(crop):
         await t.run(sid)
         return [str(r["Sown"])[:4] for r in await t.rows(sid) if r["Sown"]]
     assert set(crop(fn)) <= {"1980", "1981", "1982", "1983", "1984"} and crop(fn)
+
+
+@pytest.mark.parametrize(("name", "table", "variable"), [
+    ("Sorghum", "HarvestReport", "[HRS].SoilWater.ESW"),
+    ("Sorghum", "HarvestReport", "[Paddock].HRS.SoilWater.ESW"),
+    ("Canola", "Report", "[Zone].Soil.SoilWater.ESW")])
+def test_the_soil_can_be_named_as_the_model_names_it(crop, name, table, variable):
+    async def fn(t: Tools) -> dict[str, Any]:
+        sid = await t.open(name, (1992, 1993))
+        await t.must("add_output", session_id=sid, report_name=table, variables=[f"{variable} as ESW"],
+                     events=["[Clock].EndOfYear"])
+        await t.run(sid)
+        return (await t.rows(sid, table=table))[0]
+    assert crop(fn)["ESW(1)"] is not None
+
+
+def test_no_rain_days_is_read_as_one(crop):
+    async def fn(t: Tools) -> list[list[str]]:
+        sid, out = await t.open("Wheat", (1981, 1990)), []
+        for days in (0, 1):
+            await t.set(sid, SOW, RainDays=days, MinRain=10)
+            await t.run(sid)
+            out.append([r["Clock.Today"] for r in await t.rows(sid)])
+        return out
+    none, one = crop(fn)
+    assert none == one != []
 
 
 def test_a_node_with_a_space_in_its_name_fails_in_a_sum(go):
