@@ -158,6 +158,18 @@ def test_whole_profile_water_mm_evenly(reg, monkeypatch):
     assert r.soils[0]["water"]["filled_from"] == "evenly"
 
 
+def test_the_reported_capacity_is_accepted_as_water_mm(reg, monkeypatch):
+    """PAWC is reported to 0.1 mm. To 60 cm that rounds up here, and it must still fit."""
+    sess, _ = _session(reg, monkeypatch)
+    full = primitives.set_initial_conditions(sess.id, water_fraction_full=1, depth_cm=60)
+    cap = full.soils[0]["water"]["pawc_mm_in_depth"]
+    assert cap > initial.pawc_mm(THICK, LL15, DUL, depth_mm=600)
+    r = primitives.set_initial_conditions(sess.id, water_mm=cap, depth_cm=60)
+    assert r.ok, r.error
+    r = primitives.set_initial_conditions(sess.id, water_mm=cap + 0.1, depth_cm=60)
+    assert r.ok is False and "more than this soil can hold" in r.error
+
+
 def test_ammonium_in_kgha_node(reg, monkeypatch):
     nodes = _wheat_nodes()
     nodes[SOIL + ".NH4"]["InitialValuesUnits"] = 1  # saved enum value for kg/ha

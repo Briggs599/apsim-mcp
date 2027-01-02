@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -22,9 +23,14 @@ VERSION = apsim_mcp.__version__
 
 def _json(name: str) -> dict:
     path = ROOT / name
-    if not path.exists():  # e.g. running from an sdist, which ships only the package
+    if not path.exists():  # e.g. a copy of the tests without the rest of the repo
         pytest.skip(f"{name} not present")
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_sdist_has_the_files_the_tests_open():
+    build = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["hatch"]["build"]
+    assert {"/tests", "/packaging", "/.env.example"} <= set(build["targets"]["sdist"]["include"])
 
 
 def test_server_json_versions_match_package():

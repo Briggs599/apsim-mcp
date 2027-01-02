@@ -84,6 +84,8 @@ packages = ["src/apsim_mcp"]
 include = [
     "/src",
     "/tests",
+    "/packaging",     # the tests read these two
+    "/.env.example",
     "/README.md",
     "/CHANGELOG.md",
     "/LICENSE",

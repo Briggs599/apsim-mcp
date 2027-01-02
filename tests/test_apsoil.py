@@ -496,6 +496,19 @@ def test_engine_refuses_soil_without_the_model_crop_and_writes_nothing(fake_engi
     assert nodes[SOIL].Site == "old"
 
 
+def test_engine_refuses_soil_shallower_than_the_layer_structure(fake_engine, monkeypatch):
+    nodes = fake_engine()
+    layers, types = f"{SOIL}.LayerStructure", engine.list_of_type
+    nodes[layers] = SimpleNamespace(Thickness=[1000.0, 1000.0])  # the soil stops at 1800 mm
+    monkeypatch.setattr(engine, "list_of_type", lambda m, t, fullpath=False: (
+        [layers] if t == "Models.Soils.LayerStructure" else types(m, t, fullpath)))
+    with pytest.raises(ValueError, match="down to 2000 mm, but this soil stops at 1800 mm"):
+        engine.set_soil_apsoil(object(), _no036())
+    assert len(nodes[f"{SOIL}.Physical"].Thickness) == 6
+    nodes[layers].Thickness = [900.0, 900.0]
+    assert engine.set_soil_apsoil(object(), _no036())["soils"] == [SOIL]
+
+
 def test_engine_refuses_inconsistent_soil_and_writes_nothing(fake_engine):
     nodes = fake_engine()
     prof = _no036()

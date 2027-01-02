@@ -260,6 +260,21 @@ def test_timeseries_uses_today_not_a_start_date_factor(reg, monkeypatch):
                                                                  ("1970-01-01", 2.0)]
 
 
+def test_timeseries_does_not_read_a_number_as_a_date(reg, monkeypatch):
+    df = pd.DataFrame({"year": [1990, 1991], "RainToDate": [100.0, 200.0], "Yield": [1.0, 2.0]})
+    sid = _open_and_run(monkeypatch, df)
+    page = primitives.read_output(sid, mode="timeseries", resample="yearly")
+    assert page.ok is False and "no date column" in page.error
+
+
+def test_timeseries_says_which_columns_it_left_out(reg, monkeypatch):
+    df = pd.DataFrame({"Clock.Today": ["1990-11-17", "1991-11-20"], "Stage": ["a", "b"],
+                       "Yield": [1.0, 2.0]})
+    sid = _open_and_run(monkeypatch, df)
+    page = primitives.read_output(sid, mode="timeseries", resample="yearly")
+    assert page.ok and "Stage" not in page.rows[0]
+    assert any("not numeric: ['Stage']" in n for n in page.notes)
+
 
 def test_provenance_ignores_edits_after_the_run(reg, monkeypatch):
     sid = _open_and_run(monkeypatch)
@@ -355,6 +370,7 @@ def test_rows_and_summary_with_inf_are_valid_json(reg, monkeypatch):
     sid = _open_and_run(monkeypatch, df)
     rows = primitives.read_output(sid, mode="rows")
     assert rows.rows[1] == {"x": None, "d": None}
+    assert any("infinite values" in n and "['x']" in n for n in rows.notes)
     json.dumps(rows.to_dict(), allow_nan=False)
     summ = primitives.read_output(sid)
     x = next(s for s in summ.summary if s["column"] == "x")

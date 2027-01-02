@@ -186,7 +186,9 @@ def _open_crop_steps(crop: str) -> str:
 2. Call `inspect(session_id, node_type="Models.Manager")`, then `inspect(session_id, path=...)`
    on each manager. Note the sowing rule (window, rain and soil water conditions, cultivar,
    density), the fertiliser manager (its name, the parameter that sets the amount, and when it
-   applies N), and the harvest rule. Manager parameters are strings."""
+   applies N), any irrigation, and the harvest rule. Manager parameters are strings. The examples
+   carry demo settings: sowing dates are for the southern hemisphere, Sorghum is irrigated, and
+   Barley is sown at 6 plants/m2. If they do not suit my site, ask me before you run."""
 
 
 # ---------------------------------------------------------------------------
@@ -237,13 +239,13 @@ end={e})`. This sets the clock to 1 Jan {s} to 31 Dec {e}. {_weather_notes(s, e)
    - the same call with `agg={{"Yield": "count"}}` for the number of seasons per rate
    - `read_output(session_id, table=<report>, mode="rows", select=["N", "Yield"])`, paging with
      `offset` if needed, for the spread and the worst years
-8. Call `n_response(session_id, rate_column="N", yield_column=<yield column>)` for the response
-   curve, where yield levels off, and P10/P50/P90 yield per rate. Pass `grain_price` ($/t) and
-   `n_price` ($/kg N) only if I gave them; never make prices up.
+8. Call `n_response(session_id, rate_column="N", yield_column=<yield column>, table=<report>)`
+   for the response curve, where yield levels off, and P10/P50/P90 yield per rate. Pass
+   `grain_price` ($/t) and `n_price` ($/kg N) only if I gave them; never make prices up.
 9. Answer with a table: N rate, seasons, mean, median, p10 and p90 yield, and the extra yield per
    extra kg of N between neighbouring rates. Say where the response levels off and how much that
    point moves between good and poor seasons. If I want a chart, use
-   `plot_output(session_id, kind="box", y=<yield column>, group_by="N")`.
+   `plot_output(session_id, kind="box", y=<yield column>, group_by="N", table=<report>)`.
 
 {_reporting()}"""
 
@@ -255,7 +257,7 @@ def sowing_date_comparison(
     date with the real sowing dates, season counts and caveats.
 
     Args:
-        crop: Crop with a bundled APSIM example, e.g. Wheat, Chickpea, Sorghum.
+        crop: Crop with a bundled APSIM example, e.g. Wheat, Maize, Sorghum.
         lat: Site latitude in decimal degrees, e.g. -27.18.
         lon: Site longitude in decimal degrees, e.g. 151.26.
         start_year: First year of the run, e.g. 1990. NASA POWER solar data starts in 1984.
@@ -345,10 +347,12 @@ Sites: {pts_json}
    and tell me which crops are available.
 2. Open it with `open_model` and check its report with `inspect(session_id)`. `run_points` reads
    one column by name, and this plan uses `Yield`.
-   - If `Yield` is there, note its expression and unit, then `close_model`.
-   - If not, add one, e.g. `add_output(session_id, ["[{crop}].Grain.Total.Wt*10 as Yield"])`
-     (kg/ha), save it with `save_model(session_id, <path>.apsimx)`, and use that file below with
-     `source_type="path"`.
+   - If `Yield` is there and the report fires at harvest, note its expression and unit, then
+     `close_model`.
+   - If not, call `add_output(session_id, ["[{crop}].Grain.Total.Wt*10 as Yield"],
+     report_name=<report>, events=["[{crop}].Harvesting"])` (kg/ha). Some examples, such as
+     Canola, report every day, and `run_points` would average every day of the run. Save it with
+     `save_model(session_id, <path>.apsimx)`, and use that file below with `source_type="path"`.
 3. Weather years: {_weather_notes(s, e)}
 4. Soil: with `with_soil=true` (the default) each site gets a SoilGrids soil for its own point,
    six layers to 1 m with generic crop values. With `with_soil=false` every site keeps the
@@ -367,8 +371,8 @@ Sites: {pts_json}
 8. Add these caveats. Each site is its own run on gridded weather, so name the source. NASA POWER,
    the default, has a coarse grid and rainfall is its weakest part. Compare sites with each other,
    and do not read the numbers as expected paddock yields. SoilGrids soils come from a coarse
-   global map. Every site uses the example's management (sowing window, cultivar), which may not
-   suit all of them.
+   global map. Every site uses the example's demo management (cultivar, density, any irrigation,
+   and sowing dates for the southern hemisphere), which may not suit all of them.
 
 {_reporting()}"""
 

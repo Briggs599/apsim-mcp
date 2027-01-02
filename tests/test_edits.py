@@ -195,6 +195,61 @@ def test_inspect_says_when_the_clock_has_no_dates(reg, monkeypatch):
     sid = primitives.open_model("Sorghum").session_id
     ni = primitives.inspect(sid, path=".Sim.Clock")
     assert ni.ok is False and "no date set" in ni.error and "NoneType" not in ni.error
+    vl = primitives.list_variables(sid, ".Sim.Clock")
+    assert vl.ok is False and vl.error == ni.error
+
+
+# --- a report's events, and files with several simulations ----------------------------
+@pytest.mark.parametrize("key", ["VariableNames", "variable_spec"])
+def test_edit_sends_report_events_to_add_output(reg, monkeypatch, key):
+    calls = []
+    _wire(monkeypatch, edit_by_path=lambda m, p, c, replace=False: calls.append(c),
+          inspect_params_by_path=lambda m, p: {"VariableNames": ["a"], "EventNames": ["e"]})
+    sid = primitives.open_model("Wheat").session_id
+    er = primitives.edit(sid, ".Sim.Report", {key: ["b"], "EventNames": ["[Clock].EndOfDay"]})
+    assert er.ok is False and "add_output(report_name='Report'" in er.error
+    assert calls == [] and reg.get(sid).edits == []
+
+
+class _Report:
+    def __init__(self):
+        self.VariableNames, self.EventNames = ["a"], ["harvest"]
+
+    def set_VariableNames(self, v):
+        self.VariableNames = v
+
+    def set_EventNames(self, v):
+        self.EventNames = v
+
+
+class _TwoSims:
+    """A file with simulations A and B, and the reports at the given paths."""
+
+    def __init__(self, *paths):
+        self.reports = {p: _Report() for p in paths}
+        self.Simulations = self
+        self.FindByPath = self.reports.get
+
+    def inspect_model(self, model_type, fullpath=True):
+        return ([".Simulations.A", ".Simulations.B"] if model_type.endswith("Simulation")
+                else list(self.reports))
+
+
+def test_edit_changes_the_report_of_one_simulation_only():
+    a, b = ".Simulations.A.Field.Report", ".Simulations.B.Field.Report"
+    m = _TwoSims(a, b)
+    engine.edit_by_path(m, b, {"VariableNames": ["b"]}, replace=True)
+    assert (m.reports[a].VariableNames, m.reports[b].VariableNames) == (["a"], ["b"])
+    engine.add_report_vars(m, ["c"], "Report", events=["day"])  # a name means both
+    assert (m.reports[a].VariableNames, m.reports[b].VariableNames) == (["a", "c"], ["b", "c"])
+    assert m.reports[a].EventNames == m.reports[b].EventNames == ["day"]
+
+
+def test_add_output_to_a_report_that_one_simulation_lacks():
+    a, b = ".Simulations.A.Field.Wheat", ".Simulations.B.Field.Maize"
+    m = _TwoSims(a, b)
+    engine.add_report_vars(m, ["b"], "Maize")
+    assert (m.reports[a].VariableNames, m.reports[b].VariableNames) == (["a"], ["a", "b"])
 
 
 # --- N16: range syntax counts every level --------------------------------------------
@@ -224,6 +279,15 @@ def test_bad_ranges_rejected(spec):
 def test_count_levels():
     assert primitives._count_levels(["0 to 1 step 0.25"]) == (5, None)
     assert primitives._count_levels(["0", " 40", "", "Hartog"]) == (3, None)
+
+
+@pytest.mark.parametrize(("values", "levels"), [
+    (["0 to 100 step 50", 200], "0, 50, 100, 200"), (["0 to 0.3 step 0.1"], "0, 0.1, 0.2, 0.3")])
+def test_ranges_are_written_out_as_levels(values, levels):
+    """APSIM ignores a level after a range, and loses 0.3 from the second one to rounding."""
+    for factor in ({"path": "[F].A", "values": values},
+                   {"spec": "[F].A = " + ", ".join(map(str, values))}):
+        assert primitives._build_factor_specs([factor]) == ([{"spec": f"[F].A = {levels}"}], None)
 
 
 def test_a_level_with_a_comma_is_refused():

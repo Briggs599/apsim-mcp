@@ -421,6 +421,8 @@ def test_bad_point_shape_fails_only_that_point(points_engine):  # N19
     assert rows[0]["label"] == "point_1"
     assert rows[1]["ok"] is True and rows[1]["Yield"] == 1500.0
     assert rows[1]["weather_years"] == "1990-2000"
+    row = engine.run_points("Wheat", [{"label": "Dalby"}], "Yield")[0]
+    assert row["ok"] is False and "needs both lat and lon" in row["error"]
 
 
 def test_points_without_years_use_clock_and_own_scratch(points_engine):  # B7 + B8
@@ -610,13 +612,13 @@ def test_soil_profile_stops_at_one_metre(monkeypatch):  # B17 depth
     engine.set_soil_web(model, *DALBY)
     layers = model.kwargs["thickness_sequence"]
     assert model.kwargs["max_depth"] == 1000 and sum(layers) == 1000
-    # every layer mid-point sits inside the band bottoms SoilGrids gives (5..100 cm),
-    # so apsimNGpy's interpolation never extrapolates
-    top = 0
-    for t in layers:
-        mid_cm = (top + t / 2) / 10
-        assert 5 <= mid_cm <= 100
-        top += t
+
+
+def test_layers_get_the_mean_of_the_bands_they_cover():
+    pd = pytest.importorskip("pandas")
+    bands = pd.DataFrame({"depth": _BANDS, "soc": [3.0, 2.0, 1.4, 0.8, 0.5]})
+    got = engine._band_means("soc", bands, engine.SOILGRIDS_LAYERS_MM)
+    assert list(got) == pytest.approx([2.5, 1.7, 1.1, 0.8, 0.5, 0.5])
 
 
 def test_soil_crop_arrays_have_one_value_per_layer(monkeypatch):  # B17 SoilCrop

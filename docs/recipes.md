@@ -109,7 +109,7 @@ plot_output(session_id, kind="box", y="Yield", group_by="N")
 
 Tips:
 - Manager parameters live under `.Script`, so the factor path is `[Manager name].Script.Parameter`. Each factor adds a column named after its `name`.
-- `n_response` fits two kinds of curve, linear-plateau and quadratic-plateau, for each season and for all seasons together. Both rise with N and then level off. It gives the agronomic optimum, which is the rate where yield levels off. With prices it also gives the economic optimum N rate (EONR) and the margin at each rate. P10, P50 and P90 show the yield and margin in a poor, a median and a good season. Its reply includes caveats, so read them with the numbers.
+- `n_response` fits two kinds of curve, linear-plateau and quadratic-plateau, for each season and for all seasons together. Both rise with N and then level off. Each time it uses the curve that fits better. For a season where yield falls at high N, it uses the best tested rate instead of a curve. It gives the agronomic optimum, which is the rate where yield levels off. With prices it also gives the economic optimum N rate (EONR) and the margin at each rate. P10, P50 and P90 show the yield and margin in a poor, a median and a good season. Its reply includes caveats, so read them with the numbers.
 - `n_price` is per kg of N, not per kg of product. Urea is 46% N, so urea at $800/t is about $1.74/kg N.
 - `plot_output` shows the chart in the chat and returns a short text summary, so the assistant can quote numbers without reading them off the image. Add `to_file="D:\\out\\n_trial.png"` to also save it.
 - The `nitrogen_rate_trial` prompt runs this study step by step.
@@ -130,6 +130,7 @@ compare_runs(session_id, run_a="previous", run_b="latest", variable="Yield")
 Tips:
 - Each session keeps its last 20 runs (`APSIM_MCP_MAX_RUNS`). `list_runs` shows them, with the edits made between runs.
 - `compare_runs` matches rows on the factor columns both runs share, plus the year. It returns a, b, the difference and % change per group, overall stats, and the edits that differ between the two runs.
+- It returns at most 100 rows, but the stats cover every group. Six N rates over more than 16 seasons go past that. Pass `by=["N"]` or `by=["year"]` for a shorter table, or run fewer years.
 - Run ids look like `run2`. `latest` and `previous` also work. `read_output` and `plot_output` take `run_id` to read an older run.
 - Use the same factors in both runs, or the rows won't line up.
 

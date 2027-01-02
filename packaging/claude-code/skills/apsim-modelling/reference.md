@@ -8,7 +8,7 @@ Detail behind [SKILL.md](SKILL.md). Read the section you need.
 |---|---|---|---|
 | `list_models` | `filter` | example names | Names are file stems, e.g. `Wheat`. |
 | `open_model` | `source`, `source_type` (`example` or `path`) | `session_id`, node paths, reports, plants | A path must be a `.apsimx` inside `APSIM_MCP_UPLOAD_DIR` if that is set. |
-| `inspect` | `path` or `node_type` | tree, one node's parameters, or names of a type | An empty result means a wrong path, not an empty node. |
+| `inspect` | `path` or `node_type` | tree, one node's parameters, or names of a type | A wrong path is an error. An empty `node_type` list means the model has none, or the class name is wrong. |
 | `edit` | `node_path`, `changes`, `replace` | old and new values | Text for a number and the wrong number of soil layers are refused at once. Most other values are checked at the run. `replace=True` resets a report's `VariableNames` instead of adding to it. |
 | `set_weather` | `mode`, `lat`, `lon`, `start`, `end`, `met_path`, `source`, `station` | source and years | Point mode: both years or neither (then the Clock's years for NASA POWER, the last 30 full years for the rest). NASA POWER from 1984; `source="silo"` for Australia; `source="daymet"` for North America (from 1980); `source="chirps"` for Africa and the tropics (from 1984); `source="era5"` worldwide from 1940. Met mode leaves the clock alone. |
 | `find_weather_stations` | `query` or `lat`, `lon` | SILO stations | Australia only. Pass an `id` to `set_weather(station=...)`. |

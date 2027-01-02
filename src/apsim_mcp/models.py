@@ -149,7 +149,7 @@ class PlotResult:
 
 @dataclass
 class ModelSummary:
-    """What ``open_model`` / ``describe_model`` return: the structure of a loaded
+    """What ``open_model`` / ``inspect`` return: the structure of a loaded
     model so an LLM can navigate it (node paths, simulations, reports + their
     variables, plants, weather/soil) before editing anything."""
 
@@ -171,14 +171,12 @@ class ModelSummary:
 
 @dataclass
 class NodeInfo:
-    """What ``inspect_node`` returns: one node's editable parameters + current
+    """What ``inspect(path=...)`` returns: one node's editable parameters + current
     values (so the LLM edits real properties, never guesses)."""
 
     ok: bool
     session_id: Optional[str]
     node_path: str
-    model_type: str = ""
-    name: str = ""
     parameters: dict[str, Any] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
     error: Optional[str] = None
@@ -189,7 +187,7 @@ class NodeInfo:
 
 @dataclass
 class EditResult:
-    """What ``edit_node`` / ``set_weather`` / ``set_soil`` / ``add_output`` return:
+    """What ``edit`` / ``set_weather`` / ``set_soil`` / ``add_output`` return:
     what changed (old->new for provenance) and what was skipped, fail-closed."""
 
     ok: bool

@@ -60,9 +60,9 @@ Pitfalls:
   values are checked only when the model runs, so a bad one shows up as a run_model error.
 - With point weather, pass start and end years so the clock matches the weather. A clock outside
   the weather years makes the run fail.
-- Report numbers only from read_output or run_points. A result with ok=false produced nothing.
+- Report only numbers that a tool returned. A result with ok=false produced nothing.
 - set_weather, set_soil and run_points use the network; run_points takes about 10-30 s per site.
-  Sessions expire after 30 idle minutes.
+  Sessions expire after 30 idle minutes, and only the 8 used last stay open.
 """
 
 
@@ -71,7 +71,9 @@ class Factor(TypedDict, total=False):
     """One factor of a factorial run. Give path and values, or a full spec."""
 
     name: Annotated[str, Field(description="Column name for this factor in the results, e.g. 'N'.")]
-    path: Annotated[str, Field(description="Property to vary, e.g. '[Fertilise at sowing].Script.Amount'.")]
+    path: Annotated[str, Field(description="Property to vary, as [node name].Property and not the "
+                                           "full path. Manager settings need .Script, e.g. "
+                                           "'[Fertilise at sowing].Script.Amount'.")]
     values: Annotated[list[Any], Field(description="Levels to try, e.g. [0, 75, 150].")]
     spec: Annotated[str, Field(description="Full APSIM factor spec instead of path and values, "
                                            "e.g. '[Sow].Script.Population = 4, 8'.")]
@@ -228,13 +230,26 @@ def _allows(schema: dict[str, Any], kinds: set[str], defs: dict[str, Any]) -> bo
 
 def _coerce_args(args: dict[str, Any], input_schema: dict[str, Any]) -> dict[str, Any]:
     """Apply _coerce_json to string arguments whose parameter takes a list or an object.
-    Other string arguments (node paths, expressions) are left alone."""
+    Other string arguments (node paths, expressions) are left alone. A null for an optional
+    argument that can't be null is dropped, so the default applies. A whole number for a text
+    argument (run_id=2) becomes text."""
     props = input_schema.get("properties", {})
     defs = input_schema.get("$defs", {})
+    required = input_schema.get("required", [])
     out = dict(args)
     for key, value in args.items():
         prop = props.get(key)
-        if not isinstance(value, str) or prop is None:
+        if prop is None:
+            continue
+        if value is None and key not in required and not _allows(prop, {"null"}, defs):
+            del out[key]
+            continue
+        if (isinstance(value, int) and not isinstance(value, bool)
+                and _allows(prop, {"string"}, defs)
+                and not _allows(prop, {"integer", "number"}, defs)):
+            out[key] = str(value)
+            continue
+        if not isinstance(value, str):
             continue
         if not _allows(prop, {"array", "object"}, defs):
             continue
@@ -250,7 +265,8 @@ class ToolCallMiddleware(Middleware):
     """Two fixes applied to every tool call.
 
     1. Before the call: JSON-string arguments for list or object parameters are parsed, so
-       the typed signatures still accept clients that send '[...]' as a string.
+       the typed signatures still accept clients that send '[...]' as a string. Nulls and
+       whole numbers are handled too (see _coerce_args).
     2. After the call: a result with ok=false is flagged as an MCP tool error (isError), so
        clients treat it as a failure. The structured body is unchanged.
     """
@@ -387,6 +403,7 @@ def build_server() -> FastMCP:
         """Look at the loaded model. With no path or node_type: the whole structure. With
         path: that node's editable parameters and current values. With node_type: the names
         of every node of that APSIM type, to find valid cultivars, managers or reports.
+        Give path or node_type, not both.
 
         Args:
             session_id: The id from open_model.
@@ -411,6 +428,9 @@ def build_server() -> FastMCP:
             replace: Clear an array property (e.g. a report's VariableNames) before setting
                 it, instead of appending to it.
         """
+        # A list inside changes may come as JSON text too. Other text is left alone.
+        changes = {k: p if isinstance(p := _coerce_json(v), list) else v
+                   for k, v in changes.items()}
         return primitives.edit(session_id, node_path, changes, replace=replace)
 
     @mcp.tool(title="Add report outputs", annotations=CHANGE)
@@ -485,6 +505,7 @@ def build_server() -> FastMCP:
                 variance). Works in aggregate mode and, per period, in timeseries mode, where
                 the default is the mean. Use sum for rain, drainage or runoff.
             resample: Period for timeseries mode. Each value is a mean unless agg says otherwise.
+                'none' gives the raw rows. 'seasonal' means calendar quarters.
             limit: Rows per page (max 1000).
             offset: First row of the page.
             run_id: Read an older run of this session (see list_runs), e.g. 'run1' or
@@ -661,7 +682,7 @@ def build_server() -> FastMCP:
     @mcp.tool(title="Find weather stations", annotations=READ_NET,
               output_schema=_STATIONS_SCHEMA)
     def find_weather_stations(
-        query: Optional[str] = None, lat: Optional[float] = None,
+        query: Union[str, int, None] = None, lat: Optional[float] = None,
         lon: Optional[float] = None, limit: int = 10,
     ) -> dict:
         """Find Australian weather stations in SILO (Bureau of Meteorology sites). Pass a
@@ -805,8 +826,8 @@ def build_server() -> FastMCP:
     ) -> NResponseResult:
         """Answer "how much N should I put on?" from a factorial run over N rates (run_model
         with an N factor over several seasons first). Fits linear-plateau and
-        quadratic-plateau curves per season and pooled, and returns the agronomic optimum
-        (the rate where yield levels off). With grain_price and n_price it also gives the
+        quadratic-plateau curves per season and pooled, uses the better fit each time, and
+        returns the agronomic optimum (the rate where yield levels off). With grain_price and n_price it also gives the
         economic optimum N rate (EONR) and margin per rate (grain income minus N cost).
         Never make prices up; ask the user. Per rate it gives P10/P50/P90 yield and margin
         across seasons and the share of seasons where the next rate step paid. Each group
@@ -857,8 +878,9 @@ def build_server() -> FastMCP:
             report_name: The report table to read. Default: the first table.
             weather_source: 'nasa' (NASA POWER), 'silo' (SILO grid, Australian sites
                 only; needs SILO_EMAIL on the server), 'daymet' (Daymet 1 km grid, North
-                America), 'era5' (ERA5 via Open-Meteo, worldwide) or 'chirps' (CHIRPS rain +
-                NASA POWER, 50 S to 50 N).
+                America), 'era5' (ERA5 via Open-Meteo, worldwide; its free limit is about 16
+                sites an hour at 30 years each, and more with fewer years) or 'chirps' (CHIRPS
+                rain + NASA POWER, 50 S to 50 N).
         """
         return primitives.run_points(
             source, points, variable=variable, agg=agg, source_type=source_type,
@@ -927,7 +949,8 @@ def _parse_args(argv: Optional[list[str]] = None):
                         help="URL path of the MCP endpoint with --http (default /mcp).")
     parser.add_argument("--allowed-host", action="append", metavar="HOST",
                         help="With --http, also accept requests addressed to this host name, "
-                             "such as your tunnel's. Repeat for more than one.")
+                             "such as your tunnel's or this computer's name on your network. "
+                             "Repeat for more than one.")
     return parser.parse_args(argv)
 
 
@@ -939,7 +962,7 @@ def main(argv: Optional[list[str]] = None) -> None:
     if args.http:
         # Refuse requests a web page could send to this computer under another host name.
         server.run(transport="http", host=args.host, port=args.port, path=args.path,
-                   host_origin_protection="auto", allowed_hosts=args.allowed_host)
+                   host_origin_protection=True, allowed_hosts=args.allowed_host)
     else:
         server.run()
 

@@ -83,6 +83,7 @@ def test_yield_at_locations_parses_text_and_json():
         "Sorghum", "Dalby -27.18 151.26; Mount Isa, -20.73, 139.49\nEmerald -23.52 148.16")
     assert '"label": "Mount Isa", "lat": -20.73, "lon": 139.49' in text
     assert "3 site(s)" in text and "run_points(" in text
+    assert 'events=["[Sorghum].Harvesting"]' in text  # a daily report would average every day
     js = prompts.yield_at_locations("Wheat", '[{"label": "A", "lat": -27, "lon": 151}, '
                                              '{"lat": "-28.5", "lon": "150.1"}]', "1995", "2005")
     assert '"label": "site_2"' in js and "start=1995, end=2005" in js

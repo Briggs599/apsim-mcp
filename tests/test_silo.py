@@ -622,7 +622,8 @@ def test_server_registers_silo_parameters():
     mcp = build_server()
     tools = asyncio.run(mcp.list_tools())
     by_name = {t.name: t for t in tools}
-    assert "find_weather_stations" in by_name
+    query = by_name["find_weather_stations"].parameters["properties"]["query"]
+    assert {"type": "integer"} in query["anyOf"]    # a station number can come as a number
     sw = by_name["set_weather"].parameters["properties"]
     assert "source" in sw and "station" in sw
     assert "weather_source" in by_name["run_points"].parameters["properties"]

@@ -68,3 +68,17 @@ def test_coerce_args_keeps_a_plain_string_where_a_string_is_allowed():
 def test_coerce_args_empty_string_becomes_null_only_if_allowed():
     assert _coerce_args({"factors": ""}, _SCHEMA) == {"factors": None}
     assert _coerce_args({"changes": ""}, _SCHEMA) == {"changes": ""}  # left for validation
+
+
+def test_coerce_args_drops_null_only_for_an_optional_argument():
+    schema = {**_SCHEMA, "required": ["node_path"]}
+    assert _coerce_args({"changes": None, "factors": None, "node_path": None}, schema) == {
+        "factors": None, "node_path": None}  # the required one is left for validation
+
+
+def test_coerce_args_makes_a_whole_number_text_only_for_a_text_argument():
+    schema = {"properties": {"run_id": {"type": "string"}, "limit": {"type": "integer"},
+                             "station": {"anyOf": [{"type": "string"}, {"type": "integer"}]}}}
+    assert _coerce_args({"run_id": 2, "limit": 2, "station": 2}, schema) == {
+        "run_id": "2", "limit": 2, "station": 2}
+    assert _coerce_args({"run_id": True}, schema) == {"run_id": True}

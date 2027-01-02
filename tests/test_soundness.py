@@ -80,6 +80,26 @@ def test_one_at_a_time_factors_are_counted_and_described_as_such(reg, monkeypatc
     sid = primitives.open_model("Wheat").session_id
     rm = primitives.run_model(sid, factors=N_FACTOR, permutation=False)
     assert "one at a time" in rm.notes[0] and "crossed" not in rm.notes[0]
+    rm = primitives.run_model(sid, permutation=False, factors=[
+        *N_FACTOR, {"name": "P", "path": "[S].Population", "values": [60, 90]}])
+    assert any("model's own value" in n for n in rm.notes)
+
+
+def test_each_factorial_gets_its_own_results_file(reg, monkeypatch):  # noqa: F811
+    paths = []
+    _wire(monkeypatch, _factorial_frame(),
+          run_factorial=lambda base, specs, out_path, permutation=True: paths.append(out_path))
+    sid = primitives.open_model("Wheat").session_id
+    for _ in range(2):
+        assert primitives.run_model(sid, factors=N_FACTOR).ok
+    assert len(set(paths)) == 2
+
+
+def test_a_factorial_says_when_it_varied_one_of_several_simulations(reg, monkeypatch):  # noqa: F811
+    _wire(monkeypatch, _factorial_frame(), list_of_type=lambda m, t, fullpath=False: ["A", "B"])
+    sid = primitives.open_model("Wheat").session_id
+    assert "2 simulations" in primitives.run_model(sid, factors=N_FACTOR).notes[1]
+    assert not any("simulations" in n for n in primitives.run_model(sid).notes)
 
 
 # --- read_output(mode="aggregate") ---------------------------------------------------------
@@ -182,9 +202,22 @@ def test_weather_factor_levels_obey_the_upload_folder(reg, monkeypatch, tmp_path
     monkeypatch.setenv("APSIM_MCP_UPLOAD_DIR", str(inside))
     _wire(monkeypatch)
     sid = primitives.open_model("Wheat").session_id
-    for level, ok in ((str(tmp_path / "secret.met"), False), (str(inside / "mine.met"), True)):
+    for level, ok in ((str(tmp_path / "secret.met"), False), ("%root%/../secret.met", False),
+                      (str(inside / "mine.met"), True), ("%root%/mine.met", True)):
         rm = primitives.run_model(sid, factors=[{"path": "[Weather].FileName", "values": [level]}])
         assert rm.ok is ok, rm.error
+
+
+def test_relative_weather_factor_levels_are_made_absolute(reg, monkeypatch, tmp_path):  # noqa: F811
+    """APSIM runs the factorial from the scratch folder, so it would not find them."""
+    monkeypatch.setenv("APSIM_MCP_UPLOAD_DIR", str(tmp_path))
+    _wire(monkeypatch)
+    sid = primitives.open_model("Wheat").session_id
+    rm = primitives.run_model(sid, factors=[
+        {"path": "[Weather].FileName", "values": ["dry.met", "%root%/wet.met"]}])
+    assert rm.ok, rm.error
+    dry = os.path.realpath(tmp_path / "dry.met")
+    assert rm.factors[0]["spec"] == f"[Weather].FileName = {dry}, %root%/wet.met"
 
 
 def test_http_checks_the_host_and_origin(monkeypatch):
@@ -197,7 +230,7 @@ def test_http_checks_the_host_and_origin(monkeypatch):
     monkeypatch.setattr(server, "build_server", S)
     monkeypatch.setattr(server, "_warm_engine", lambda: None)
     server.main(["--http", "--allowed-host", "a.example"])
-    assert seen["host_origin_protection"] == "auto" and seen["allowed_hosts"] == ["a.example"]
+    assert seen["host_origin_protection"] is True and seen["allowed_hosts"] == ["a.example"]
 
 
 # --- weather -------------------------------------------------------------------------------
@@ -207,6 +240,10 @@ def test_fill_values_are_counted(tmp_path):
                  "() () (MJ/m^2) (oC) (oC) (mm)\n1983 1 -999.0 30 15 0\n1984 1 20 30 15 -999\n"
                  "1984 2 20 30 -15 0\n")
     assert metfile.fill_value_days(str(p)) == {"radn": 1, "rain": 1}
+    p.write_text("date radn maxt mint rain\n() (MJ/m^2) (oC) (oC) (mm)\n"
+                 "1983-01-01 20 30 15 -999\n1984-01-01 20 NaN 15 0\n")
+    assert metfile.fill_value_days(str(p)) == {"maxt": 1, "rain": 1}
+    assert metfile.fill_value_days(str(p), (1984, 1984)) == {"maxt": 1}
 
 
 # --- compare_runs --------------------------------------------------------------------------
@@ -214,6 +251,14 @@ def test_day_of_year_is_not_a_year():
     df = pd.DataFrame({"Clock.Today.DayOfYear": [300, 301],
                        "Clock.Today": ["1990-11-17", "1991-11-20"]})
     assert history._year_col(df) == "year" and df["year"].tolist() == [1990, 1991]
+
+
+@pytest.mark.parametrize("name, values, key", [
+    ("day_of_year", [300, 301], "year"), ("RainThisYear", [512.5, 640.0], "year"),
+    ("harvest_year", ["1990", "1991"], "harvest_year")])
+def test_only_years_are_used_as_the_year(name, values, key):
+    df = pd.DataFrame({name: values, "Clock.Today": ["1990-11-17", "1991-11-20"]})
+    assert history._year_col(df) == key
 
 
 # --- n_response ----------------------------------------------------------------------------
@@ -271,6 +316,65 @@ def test_engine_one_at_a_time_design(wheat):
     page = primitives.read_output(wheat, mode="aggregate", group_by=["SimulationID"],
                                   agg={"Yield": "mean"})
     assert page.ok and len(page.rows) == 5, page.rows   # crossed would be 6, paired 2 or 3
+
+
+def _rows_per_level(sid, rates):
+    rm = primitives.run_model(sid, factors=[
+        {"name": "N", "path": "[Fertilise at sowing].Script.Amount", "values": rates}])
+    assert rm.ok, rm.error
+    page = primitives.read_output(sid, mode="aggregate", group_by=["N"], agg={"Yield": "count"})
+    assert page.ok, page.error
+    levels = {r["N"]: r["Yield"] for r in page.rows}
+    assert rm.tables[0]["n_rows"] == sum(levels.values())
+    return levels
+
+
+@pytest.mark.engine
+def test_engine_second_factorial_has_only_its_own_treatments(wheat):
+    first = _rows_per_level(wheat, [0, 80, 160])
+    assert sorted(first) == [0, 80, 160] and first[0] > 0, first
+    second = _rows_per_level(wheat, [0, 50])
+    assert sorted(second) == [0, 50] and second[0] == first[0], (first, second)
+
+
+@pytest.mark.engine
+def test_engine_range_with_another_level(wheat):
+    assert sorted(_rows_per_level(wheat, ["0 to 100 step 50", 200])) == [0, 50, 100, 200]
+
+
+@pytest.mark.engine
+def test_engine_relative_weather_files_as_factor_levels(wheat, monkeypatch, tmp_path):
+    monkeypatch.setenv("APSIM_MCP_UPLOAD_DIR", str(tmp_path))
+    days = pd.date_range("1981-01-01", "1985-12-31")
+    for name, rain in (("dry.met", 2), ("wet.met", 10)):
+        (tmp_path / name).write_text(
+            "[weather.met.weather]\nlatitude = -27.18 (DECIMAL DEGREES)\ntav = 18 (oC)\n"
+            "amp = 14 (oC)\nyear day radn maxt mint rain\n() () (MJ/m^2) (oC) (oC) (mm)\n"
+            + "".join(f"{d.year} {d.dayofyear} 18 25 10 {rain}\n" for d in days))
+    assert primitives.add_output(wheat, ["[Weather].Rain as Rain"], events=["[Clock].EndOfDay"]).ok
+    rm = primitives.run_model(wheat, factors=[
+        {"name": "Met", "path": "[Weather].FileName", "values": ["dry.met", "wet.met"]}])
+    assert rm.ok, rm.error
+    page = primitives.read_output(wheat, mode="aggregate", group_by=["Met"], agg={"Rain": "mean"})
+    assert page.ok, page.error
+    assert {os.path.basename(r["Met"]): r["Rain"] for r in page.rows} == {"dry.met": 2, "wet.met": 10}
+
+
+@pytest.mark.engine
+def test_engine_factorial_varies_one_of_two_simulations(wheat):
+    sid = primitives.open_model("AgPasture").session_id
+    try:
+        rm = primitives.run_model(sid, factors=[
+            {"name": "Mass", "path": "[SurfaceOrganicMatter].InitialResidueMass",
+             "values": [500, 1500]}])
+        assert rm.ok, rm.error
+        assert any("2 simulations" in n for n in rm.notes), rm.notes
+        page = primitives.read_output(sid, mode="aggregate", group_by=["SimulationID", "Mass"],
+                                      agg={"CheckpointID": "count"})
+        assert page.ok, page.error
+        assert len(page.rows) == 3 and {r["Mass"] for r in page.rows} == {500, 1500, None}, page.rows
+    finally:
+        primitives.close_model(sid)
 
 
 @pytest.mark.engine
@@ -359,6 +463,8 @@ def test_reading_after_a_failed_run_says_the_rows_are_older(reg, monkeypatch, tm
     monkeypatch.setattr(primitives.engine, "run_model", good)
     assert primitives.run_model(sid).ok
     assert not any("FAILED" in n for n in primitives.read_output(sid).notes)
+    assert primitives.run_model(sid, factors=[{"spec": "no levels"}]).ok is False
+    assert "FAILED" in primitives.read_output(sid).notes[0]
 
 
 def test_set_weather_refuses_a_file_that_is_not_met(reg, monkeypatch, tmp_path):  # noqa: F811
@@ -376,3 +482,11 @@ def test_set_weather_refuses_a_file_that_is_not_met(reg, monkeypatch, tmp_path):
                    + "".join(f"2003 {d} 20 30 15 0\n" for d in range(1, 366)))
     res = primitives.set_weather(sid, mode="met_file", met_path=str(met))
     assert res.ok and any("outside the file's years" in n for n in res.notes)
+    assert not any("The file's days run" in n for n in res.notes)
+    monkeypatch.setattr(primitives.engine, "clock_years", lambda m: (2003, 2003))
+    met.write_text(met.read_text().split("2003 181 ")[0])
+    res = primitives.set_weather(sid, mode="met_file", met_path=str(met))
+    assert res.ok and any("from 2003-01-01 to 2003-06-29" in n for n in res.notes)
+    met.write_text(met.read_text() + "2003 181 20 30 15 NaN\n")
+    res = primitives.set_weather(sid, mode="met_file", met_path=str(met))
+    assert res.ok is False and "rain on 1 day(s)" in res.error

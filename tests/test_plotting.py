@@ -172,6 +172,7 @@ def test_cdf_exceedance_values():
     ("N_kg_ha", "N (kg/ha)"),
     ("grain_protein_pct", "Grain protein (%)"),
     ("Wheat.Grain.Wt", "Wheat.Grain.Wt (g/m²)"),
+    ("SurfaceOrganicMatter.Wt", "SurfaceOrganicMatter.Wt (kg/ha)"),
     ("Wheat.Leaf.LAI", "Wheat.Leaf.LAI (m²/m²)"),
     ("harvest_year", "Harvest year"),
     ("SimulationName", "SimulationName"),
@@ -377,6 +378,46 @@ def test_renders_from_several_threads():
                                ["box", "bar", "cdf", "box"] * 2))
     assert all(_png_size(c.images["png"]) == (1200, 750) for c in charts)
     assert charts[0].images["png"] == charts[3].images["png"]
+
+
+def _drawn(monkeypatch, *args, **kw):
+    """Render, and return the chart with the matplotlib figure behind it."""
+    seen = []
+    real = plotting._titles
+    with monkeypatch.context() as m:
+        m.setattr(plotting, "_titles", lambda fig, *a: (seen.append(fig), real(fig, *a)))
+        return plotting.render(*args, **kw), seen[0]
+
+
+@pytest.mark.parametrize("kind", ["box", "bar"])
+def test_long_group_names_are_slanted(kind, monkeypatch):
+    df = pd.DataFrame([{"N": n, "Cultivar": c, "v": 1.0 + n}
+                       for n in (0, 80, 160) for c in ("Hartog", "Janz")])
+    for group_by, angle in ((["N", "Cultivar"], 40.0), ("N", 0.0)):
+        _, fig = _drawn(monkeypatch, df, kind, y="v", group_by=group_by)
+        assert {t.get_rotation() for t in fig.axes[0].get_xticklabels()} == {angle}
+
+
+def test_dollar_signs_are_drawn_as_written(monkeypatch):
+    df = pd.DataFrame({"g": ["a", "b"], "v": [1.0, 2.0]})
+    _, fig = _drawn(monkeypatch, df, "bar", y="v", group_by="g", title="Margin ($/ha) at $350/t")
+    assert fig._suptitle.get_parse_math() is False
+    assert plotting.render(df, "bar", y="v", group_by="g", title=r"$\bad{$").images["png"]
+
+
+def test_missing_levels_are_one_group_and_small_means_are_kept():
+    df = pd.DataFrame({"N": [0.0, None, None], "v": [0.00004, 2.0, 4.0]})
+    c = plotting.render(df, "bar", y="v", group_by="N")
+    assert c.groups == [{"group": "0", "n": 1, "mean": 0.00004},
+                        {"group": "not set", "n": 2, "mean": 3.0}]
+
+
+def test_line_does_not_take_a_number_for_the_date():
+    df = _daily()
+    df.insert(0, "RainToDate", 1.5)
+    assert plotting.render(df, "line", y="ESW", group_by="N").x == "Clock.Today"
+    with pytest.raises(plotting.PlotError, match="no date column"):
+        plotting.render(df.drop(columns="Clock.Today"), "line", y="ESW")
 
 
 def test_plot_output_to_file_will_not_replace_a_file(sid, tmp_path):

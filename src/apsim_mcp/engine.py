@@ -669,9 +669,20 @@ def absolutise_file_name(name: Any, base_dir: str) -> Any:
 _WEATHER_FILE_PROPS = ("FileName", "ConstantsFile")
 
 
+def _absolutise_levels(spec: Any, base_dir: str) -> Any:
+    """A factor's '[Weather].FileName = a.met, b.met' with each file name made absolute.
+    Any other value comes back unchanged."""
+    target, _, levels = spec.partition("=") if isinstance(spec, str) else ("", "", "")
+    if target.strip().split(".")[-1] not in _WEATHER_FILE_PROPS:
+        return spec
+    return f"{target}= " + ", ".join(
+        absolutise_file_name(x.strip(), base_dir) for x in levels.split(","))
+
+
 def _absolutise_weather_files(node: Any, base_dir: str) -> int:
     """Walk an .apsimx JSON tree in place and absolutise the file names on every
-    Models.Climate.Weather node. Returns how many values changed."""
+    Models.Climate.Weather node, in every factor that lists weather files, and on every node
+    that reads observed data (ExcelInput, Input). Returns how many values changed."""
     changed = 0
     if isinstance(node, dict):
         if str(node.get("$type", "")).split(",")[0].strip() == "Models.Climate.Weather":
@@ -681,6 +692,17 @@ def _absolutise_weather_files(node: Any, base_dir: str) -> int:
                 if new != old:
                     node[prop] = new
                     changed += 1
+        observed = node.get("FileNames")
+        if isinstance(observed, list):
+            node["FileNames"] = [absolutise_file_name(x, base_dir) for x in observed]
+            changed += node["FileNames"] != observed
+        for prop in ("Specification", "Specifications"):  # Factor has one, CompositeFactor a list
+            old = node.get(prop)
+            new = ([_absolutise_levels(x, base_dir) for x in old] if isinstance(old, list)
+                   else _absolutise_levels(old, base_dir))
+            if new != old:
+                node[prop] = new
+                changed += 1
         for child in node.get("Children") or []:
             changed += _absolutise_weather_files(child, base_dir)
     return changed
@@ -782,12 +804,44 @@ def inspect_params_by_path(model: Any, path: str) -> dict[str, Any]:
     return dict(res) if isinstance(res, dict) else {"value": res}
 
 
+def _report_nodes(model: Any, report: str) -> list[Any]:
+    """In a file with several simulations, the live reports that ``report`` (a path or a name)
+    means. apsimNGpy finds reports by name only: it changes the report of that name in every
+    simulation, and fails if one has none. [] means leave it to apsimNGpy: the file has one
+    simulation, or the report is in a Replacements folder, which apsimNGpy edits itself."""
+    sims = list_of_type(model, "Models.Core.Simulation", fullpath=True)
+    if len(sims) < 2:
+        return []
+    name = report.rsplit(".", 1)[-1]
+    paths = [p for p in list_of_type(model, "Models.Report", fullpath=True)
+             if p.rsplit(".", 1)[-1] == name]
+    if not all(any(p.startswith(s + ".") for s in sims) for p in paths):
+        return []
+    return [node_at(model, p) for p in paths if report in (p, name)]
+
+
+def _set_reports(nodes: list[Any], variables: Any, events: Any, replace: bool = False) -> None:
+    """Add lines to each report (or reset its list), and set its events if any are given."""
+    variables = [variables] if isinstance(variables, str) else list(variables)
+    events = events.splitlines() if isinstance(events, str) else list(events or [])
+    for node in nodes:
+        now = [] if replace else list(node.VariableNames or [])
+        node.set_VariableNames(list(dict.fromkeys(now + variables)))
+        if events:
+            node.set_EventNames(events)
+
+
 @_engine_locked
 def edit_by_path(model: Any, path: str, changes: dict[str, Any], replace: bool = False) -> None:
     """Set arbitrary node properties addressed by APSIM path (wraps edit_model_by_path).
     ``replace=True`` clears the node's existing value first (clear_old) — needed to RESET an
     array property such as a report's VariableNames, which otherwise APPENDS. Raises on an
     unsupported node type / bad property so the tool can fail-closed."""
+    variables = changes.get("variable_spec") or changes.get("VariableNames")
+    nodes = _report_nodes(model, path) if variables else []
+    if nodes:
+        _set_reports(nodes, variables, changes.get("set_event_names"), replace)
+        return
     model.edit_model_by_path(path=path, clear_old=replace, **changes)
 
 
@@ -810,6 +864,10 @@ def add_report_vars(
         ordered = list(dict.fromkeys(str(e).strip() for e in events if str(e).strip()))
         if ordered:
             kw["set_event_names"] = "\n".join(ordered)
+    nodes = _report_nodes(model, report_name)
+    if nodes:
+        _set_reports(nodes, variables, kw.get("set_event_names"))
+        return
     model.add_report_variable(**kw)
 
 
@@ -1083,11 +1141,12 @@ def set_weather_met(model: Any, met_path: str) -> None:
 # reuses apsimNGpy's own transform/aggregate steps, and keeps one KL/LL/XF column.
 # The swap is undone afterwards and held under a lock. We also record every fetch
 # and refuse to report success unless SoilGrids was queried at the requested point.
+#
+# The replacement also corrects three things in the values (see _make_soilgrids_profile):
+# columns APSIM has under another name, depths, and KS.
 
 # SoilGrids publishes depth bands down to 100 cm (0-5, 5-15, 15-30, 30-60, 60-100).
-# apsimNGpy interpolates between band bottoms (5..100 cm) at each layer's mid-point
-# and extrapolates outside that range. These layers keep every mid-point inside it
-# (5, 15, 30, 50, 70, 90 cm), so nothing is extrapolated and the profile stops at
+# Each layer gets the depth-weighted mean of the bands it covers, and the profile stops at
 # the 1 m the data covers.
 SOILGRIDS_LAYERS_MM: tuple[int, ...] = (100, 100, 200, 200, 200, 200)
 SOILGRIDS_MAX_DEPTH_MM = 1000
@@ -1133,11 +1192,35 @@ def _one_column_each(frame: Any) -> Any:
     return frame.loc[:, ~frame.columns.duplicated()]
 
 
+# apsimNGpy's column -> APSIM's property. apsimNGpy skips a column APSIM has no property for, so
+# without this the old soil's values stay, one per old layer.
+_SOILGRIDS_RENAME = {"organic": {"FBIOM": "FBiom"},
+                     "physical": {"Clay": "ParticleSizeClay", "Sand": "ParticleSizeSand",
+                                  "Silt": "ParticleSizeSilt"}}
+
+
+def _band_means(var: str, soil_data: Any, thickness_mm: Any, kind: str = "linear") -> Any:
+    """The depth-weighted mean of the SoilGrids bands in each layer. Stands in for apsimNGpy's
+    extend_soil_profile, which treats each band's mean as the value at the band's bottom."""
+    import numpy as np
+
+    from .apsoil import map_concentration
+
+    edges = [[float(x) * 10 for x in str(d).replace("cm", "").split("-")]
+             for d in soil_data["depth"]]
+    return np.array(map_concentration([float(v) for v in soil_data[var]],
+                                      [b - a for a, b in edges],
+                                      [float(t) for t in thickness_mm]))
+
+
 def _make_soilgrids_profile(soilgrid: Any, fetched: list[tuple[float, float]]) -> Any:
-    """A drop-in for apsimNGpy's get_soil_profile_soil_grid that honours ``lonlat``."""
+    """A drop-in for apsimNGpy's get_soil_profile_soil_grid that honours ``lonlat``, averages
+    the bands by depth, works KS out from texture, and uses APSIM's property names."""
 
     def get_soil_profile_soil_grid(lonlat, thickness_values_mm, **kw):
         import datetime as dt
+
+        from .ssurgo import saxton_rawls
 
         lon, lat = float(lonlat[0]), float(lonlat[1])
         query = dict(soilgrid.params)
@@ -1146,15 +1229,28 @@ def _make_soilgrids_profile(soilgrid: Any, fetched: list[tuple[float, float]]) -
         fetched.append((query["lat"], query["lon"]))
         _check_soilgrids_point(meta, lat, lon)
         transformed = soilgrid.transform_soil_grid_data(_soilgrids_wide(data))
+        if {"Sand", "Clay", "soc"} <= set(transformed.columns):
+            # apsimNGpy's own KS comes out at its 1000 mm/day limit for sand and clay alike.
+            transformed["KS"] = [
+                max(saxton_rawls(sand, clay, carbon * 1.724)["KS"], 0.1) for sand, clay, carbon
+                in zip(transformed["Sand"], transformed["Clay"], transformed["soc"], strict=True)]
         today = dt.date.today().isoformat()
         metadata = {
             "Latitude": lat, "Longitude": lon,
             "DataSource": f"ISRIC SoilGrids 2.0 at ({lat}, {lon}), 0-100 cm, "
                           f"downloaded {today} by apsim-mcp via apsimNGpy",
         }
-        profile = soilgrid.aggregate_data(
-            transformed, thickness_mm=list(thickness_values_mm), metadata=metadata,
-            **{k: v for k, v in kw.items() if k in _AGGREGATE_KW})
+        interpolate = getattr(soilgrid, "extend_soil_profile", None)
+        soilgrid.extend_soil_profile = _band_means
+        try:
+            profile = soilgrid.aggregate_data(
+                transformed, thickness_mm=list(thickness_values_mm), metadata=metadata,
+                **{k: v for k, v in kw.items() if k in _AGGREGATE_KW})
+        finally:
+            soilgrid.extend_soil_profile = interpolate
+        for section, names in _SOILGRIDS_RENAME.items():
+            if profile.get(section) is not None:
+                profile[section] = profile[section].rename(columns=names)
         if profile.get("soil_crop") is not None:
             profile["soil_crop"] = _one_column_each(profile["soil_crop"])
         return profile
@@ -1183,6 +1279,7 @@ def set_soil_web(model: Any, lat: float, lon: float, source: str = "isric") -> d
     if not all(callable(f) for f in needed) or not isinstance(getattr(soilgrid, "params", None), dict):
         raise RuntimeError("this apsimNGpy version's SoilGrids code is not the one apsim-mcp "
                            "knows how to correct, so the soil could not be confirmed as local")
+    _check_layer_structure(model, SOILGRIDS_MAX_DEPTH_MM)
     lat, lon = float(lat), float(lon)
     fetched: list[tuple[float, float]] = []
     with _SOILGRIDS_LOCK:
@@ -1266,6 +1363,19 @@ def _floats(arr: Any) -> Optional[list[float]]:
     return None if arr is None else [float(x) for x in arr]
 
 
+def _check_layer_structure(model: Any, depth_mm: float, soil: str = "") -> None:
+    """Raise if a LayerStructure (under ``soil``, or anywhere) goes deeper than a new soil of
+    ``depth_mm``. APSIM stops such a run."""
+    for path in list_of_type(model, _SOIL_NODE_TYPES["layer_structure"], fullpath=True):
+        if soil and not path.startswith(soil + "."):
+            continue
+        deep = sum(_floats(node_at(model, path).Thickness) or [])
+        if deep > depth_mm + 1e-6:
+            raise ValueError(f"{path} sets layers down to {deep:g} mm, but this soil stops at "
+                             f"{depth_mm:g} mm, and APSIM will not run that. Pick a soil that "
+                             "is at least as deep.")
+
+
 def _set_enum(node: Any, attr: str, name: str) -> None:
     """Set an enum property (Organic.CarbonUnits, Chemical.PHUnits) by member name."""
     cur = getattr(node, attr)
@@ -1331,6 +1441,7 @@ def set_soil_apsoil(model: Any, profile: dict[str, Any],
         if missing:
             raise ValueError(apsoil.missing_crop_message(profile, missing))
         crops_used.update(k for k in assign.values() if k)
+        _check_layer_structure(model, sum(profile["physical"]["Thickness"]), sp)
         water = under("water", sp)
         frac = fraction_full
         if water and frac is None:
@@ -1483,6 +1594,8 @@ def run_points(
             row["label"] = str(pt.get("label") or row["label"])
             lat, lon = pt.get("lat"), pt.get("lon")
             row["lat"], row["lon"] = lat, lon
+            if lat is None or lon is None:
+                raise ValueError("this point needs both lat and lon")
             latf, lonf = float(lat), float(lon)
             if not (-90 <= latf <= 90 and -180 <= lonf <= 180):
                 raise ValueError(f"lat/lon out of range: {lat}, {lon}")
@@ -1515,7 +1628,7 @@ def run_points(
             if variable not in cols:
                 raise KeyError(f"variable '{variable}' not in results columns {cols[:12]}")
             vals = [float(v) for v in frame[variable].tolist()
-                    if v is not None and float(v) == float(v)]
+                    if v is not None and abs(float(v)) < float("inf")]  # no NaN or inf
             row["n_rows"] = len(vals)
             row[variable] = _reduce(vals, agg)
             row["ok"] = row[variable] is not None
