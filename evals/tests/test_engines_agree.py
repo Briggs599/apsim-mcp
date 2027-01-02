@@ -109,10 +109,11 @@ def test_sowing_dates(go, date):
     ("WheatSoil", {"LL": [0.6] * 7}), ("WheatSoil", {"LL": [0.01] * 7}),
     ("WheatSoil", {"KL": [5.0] * 7}), ("WheatSoil", {"XF": [5.0] * 7}),
     ("WheatSoil", {"XF": [0.0] * 7})])
-def test_settings_that_fail_the_run(go, node, change):
+def test_settings_that_are_refused(go, node, change):
+    """By the edit, or else by the run."""
     async def fn(t: Tools, sid: str) -> dict[str, Any]:
-        await t.set(sid, node, **change)
-        return await t.call("run_model", session_id=sid)
+        edit = await t.call("edit", session_id=sid, node_path=await t.node(sid, node), changes=change)
+        return await t.call("run_model", session_id=sid) if edit["ok"] else edit
     assert go(fn)["ok"] is False
 
 
