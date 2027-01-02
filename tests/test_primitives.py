@@ -552,6 +552,8 @@ def test_read_output_aggregate(reg, monkeypatch):
     assert {r["g"]: r["v"] for r in page.rows} == {"x": 2.0, "y": 5.0}
     bad = primitives.read_output(sid, mode="aggregate")  # missing group_by/agg
     assert bad.ok is False and "group_by" in bad.error
+    bad = primitives.read_output(sid, mode="aggregate", group_by=["g"], agg={"v": "avg"})
+    assert bad.ok is False and "median" in bad.error
 
 
 def test_read_output_timeseries_resample(reg, monkeypatch):
@@ -565,6 +567,8 @@ def test_read_output_timeseries_resample(reg, monkeypatch):
     assert page.ok and page.mode == "timeseries" and page.rows
     bad = primitives.read_output(sid, mode="timeseries", resample="weekly")
     assert bad.ok is False and "resample must be" in bad.error
+    raw = primitives.read_output(sid, mode="timeseries", agg="sum")
+    assert raw.mode == "rows" and any("agg was not used" in n for n in raw.notes)
 
 
 def test_read_output_row_cap_clamped(reg, monkeypatch):
@@ -655,6 +659,8 @@ def test_set_weather_point_needs_latlon(reg, monkeypatch):
     sid = _open(monkeypatch)
     er = primitives.set_weather(sid, mode="point")
     assert er.ok is False and "lat and lon" in er.error
+    er = primitives.set_weather(sid, lat=-27.2, lon=151.3, met_path="x.met")
+    assert er.ok is False and "mode='met_file'" in er.error
 
 
 def test_set_weather_bad_mode(reg, monkeypatch):

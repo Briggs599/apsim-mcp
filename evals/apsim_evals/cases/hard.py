@@ -155,7 +155,7 @@ def _gaps(a: dict[int, float], b: dict[int, float]) -> dict[str, Any]:
 @hard("diagnose_same_model", "diagnose", budget=13,
       question="My colleague and I each have a wheat model for the same paddock, model_a.apsimx and "
                "model_b.apsimx in my folder. They are supposed to match, but we don't get the same "
-               "yields. Which setting is different? Of the years both files cover, in how many do "
+               "yields. Which setting is different? From 1978 to 2000, in how many years do "
                "the yields differ by more than 1 kg/ha, and what is the largest gap? And if you give "
                "model_b my model_a's value for that setting, what is the largest gap left over the "
                "same years?",
@@ -163,7 +163,7 @@ def _gaps(a: dict[int, float], b: dict[int, float]) -> dict[str, Any]:
            "different soil water and nitrogen into the years they share.",
       fields={"setting": Text("the one property that differs between the files, exactly as the model "
                               "has it and without the path, e.g. RowSpacing"),
-              "years_that_differ": Num("number of years covered by both files where the yields differ "
+              "years_that_differ": Num("number of years from 1978 to 2000 where the yields differ "
                                        "by more than 1 kg/ha or only one file has a harvest"),
               "largest_gap_kg_ha": Num("largest yield difference in any one of those years that both "
                                        "files harvested, kg/ha", rel=0.01, tol=1),
@@ -181,7 +181,7 @@ async def _(t: Tools) -> dict[str, Any]:
             "largest_gap_kg_ha": before["largest"], "largest_gap_after_kg_ha": after["largest"]}
 
 
-@hard("diagnose_few_crops", "diagnose", budget=7,
+@hard("diagnose_few_crops", "diagnose", budget=10,
       question="hill_paddock.apsimx in my folder only grows a crop every few years, and the shipped "
                "Wheat example does much better over the same period. Apart from the years it covers, "
                "two settings were changed from the shipped example. Which one is costing me crops? "

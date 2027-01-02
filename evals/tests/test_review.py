@@ -56,7 +56,8 @@ def test_sync_leaves_what_people_wrote_and_flags_changes():
     row = _reviewed(c)
     assert review.synced([row], [c]) == [row]
     for changed in (_case(question="Sow in June?"), _case(rubric=("Names one.", "Gives no date.")),
-                    _case(truth="It froze."), _case(fields={"y": Num("years")})):
+                    _case(truth="It froze."), _case(fields={"y": Num("years")}), _case(needs_tool="inspect"),
+                    _case(held_back=(1991, 2000))):
         got, = review.synced([row], [changed])
         assert got == {**row, "flag": review.CHANGED}
         assert review.synced([got], [changed]) == [got]                 # still flagged next time
@@ -140,6 +141,17 @@ def test_every_eval_can_be_shown():
     for c in all_cases():
         row, = review.synced([], [c])
         assert all(a["rule"] for a in review.eval_card(c, row, {}, {})["answers"])
+
+
+def test_an_eval_whose_facts_and_answer_share_a_name_can_be_shown():
+    c = next(c for c in all_cases() if c.id == "chat_right_pushback")  # `before` is a pair in one, $ in the other
+    answers, facts = review.work_out([c], json.loads(review.ANSWERS.read_text("utf-8")))
+    assert type(facts[c.id]["before"]) is not type(answers[c.id]["before"])
+    row, = review.synced([], [c])
+    card = review.eval_card(c, row, answers[c.id], facts[c.id])
+    assert f"cleared ${answers[c.id]['before']:.0f}/ha" in card["facts"]
+    shown = json.dumps([card[k] for k in ("turns", "statements", "facts", "good", "bad")])
+    assert not re.search(r"\{\w+|\[[a-z_]+\]", shown)
 
 
 def test_attempts_are_judged_ones_unless_asked():

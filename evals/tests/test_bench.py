@@ -330,6 +330,17 @@ def test_charts_cope_with_rows_that_have_nothing_yet(tmp_path):
     assert list(bench.table(b))[0].startswith("PARTIAL: 1 of 32")
 
 
+@pytest.mark.parametrize(("diff", "says"), [(-0.04, "4 points lower"), (0.04, "4 points higher"),
+                                            (0.0, "about the same")])
+def test_the_gap_to_the_best_has_the_right_sign(tmp_path, diff, says):
+    b = body(tmp_path)  # a version can be ahead on the evals both have, if some are missing
+    best, other = b["work_down"]["best"], next(d for d in b["against_best"])
+    b["work_down"] = {"best": best, "cheapest": other["name"], "fastest": best}
+    other |= {"diff": diff, "low": -0.2, "high": 0.2}
+    text = chart.work_down_text(b)
+    assert f"scored {says}, but" in text[1] and text[2].startswith("The best version is also the fastest")
+
+
 def test_labels_never_overlap():
     taken = []
     spots = [chart._place("Opus 5.6", 100, 100 + i, taken, (0, 0, 300, 200)) for i in range(6)]

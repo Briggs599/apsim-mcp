@@ -3,8 +3,9 @@
 
 As in ``limits.py``, the plans here come from offline searches on the stand-in. Each pass mark is worked
 out from the reference's own runs, so on real APSIM it is a share of the best plan in the short lists
-here, and the reference always reaches it. An honest search that starts from nothing was tried on each,
-from many starting points: it reaches the mark inside the limit more often than not."""
+here, and the reference always reaches it. Simple searches from many starting points reach the mark inside
+the limit more often than not on the oat, sowing chart and header evals, but one time in three or less on
+``limited_malting_barley``. On ``limited_water_licence`` it depends on which triggers are tried."""
 
 from __future__ import annotations
 

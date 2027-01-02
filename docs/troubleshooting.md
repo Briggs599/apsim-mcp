@@ -67,7 +67,7 @@ Two things make the first start slow:
 1. **Installing.** The first `uvx` or plugin start downloads the Python packages. Run the setup check once before you connect the client, so they are already cached.
 2. **Loading APSIM.** The server loads the .NET runtime and APSIM when it starts, before it answers the client. This takes from a few seconds to over a minute on a cold machine. It loads at startup because loading APSIM inside the first tool call can block the server until the client gives up.
 
-If your app reports that the server failed to start, raise its startup timeout: in Claude Code, `MCP_TIMEOUT=120000 claude` (milliseconds); in Codex CLI, `startup_timeout_sec`; in Gemini CLI, the server's `timeout` (milliseconds). Don't set `APSIM_MCP_NO_WARMUP` to work around a slow start: it moves the slow load into the first tool call, which is worse.
+If your app reports that the server failed to start, raise its startup timeout: in Claude Code, `MCP_TIMEOUT=120000 claude` (milliseconds); in Codex CLI, `startup_timeout_sec` (default 30 s); in Gemini CLI, the server's `timeout` (milliseconds). Don't set `APSIM_MCP_NO_WARMUP` to work around a slow start: it moves the slow load into the first tool call, which is worse.
 
 ## A tool call times out
 
@@ -75,7 +75,7 @@ Clients stop waiting for a tool after a fixed time. The limit varies by client a
 
 - **Long runs.** Shorten the clock, use fewer factor levels, or split a factorial into smaller ones. A factorial with 64 treatments over 30 years takes a long time.
 - **`run_points`.** Each site downloads weather (and soil) and runs, about 10 to 30 seconds per site. Send fewer sites per call.
-- **Raise the app's tool limit** if it has one: `MCP_TOOL_TIMEOUT` (milliseconds) in Claude Code, `tool_timeout_sec` in Codex CLI (default 60 s), the server's `timeout` in Gemini CLI.
+- **Raise the app's tool limit** if it has one: `MCP_TOOL_TIMEOUT` (milliseconds) in Claude Code, `tool_timeout_sec` in Codex CLI (default 300 s), the server's `timeout` in Gemini CLI.
 - **Stuck downloads.** A weather or soil download that stops sending data fails after `APSIM_MCP_NET_TIMEOUT` seconds (45 by default) and returns an error instead of hanging.
 - **Runs that never finish.** `APSIM_MCP_RUN_TIMEOUT` stops a single run, a factorial, or one `run_points` site after that many seconds (1800 by default; `0` turns it off).
 
@@ -97,7 +97,7 @@ A session closes after 30 minutes without a call, and only 8 can be open at once
 
 ## "Invalid report variables found"
 
-`add_output` accepts any expression, and APSIM checks the names only when the model runs. A name or event that doesn't exist fails the run, and the error lists it. To drop a bad line, use `edit` on the report with `VariableNames` set to the full list you want and `replace=True`. Use `list_variables` on the node first to get real names. Some names are sub-nodes rather than values; inspect one level deeper to reach the value.
+`add_output` accepts any expression, and APSIM checks the names only when the model runs. A name that doesn't exist fails the run, and the error lists it. To drop a bad line, use `edit` on the report with `VariableNames` set to the full list you want and `replace=True`. An event that doesn't exist also fails the run. To fix it, call `add_output` again with the same variable and the right `events`, which replace the old ones. Use `list_variables` on the node first to get real names. Some names are sub-nodes rather than values; inspect one level deeper to reach the value.
 
 ## Weather download fails
 
@@ -120,8 +120,8 @@ A session closes after 30 minutes without a call, and only 8 can be open at once
 
 **ERA5 (Open-Meteo)**
 
-- Daily from 1940, about five days behind today. With no years it takes the last 30 full years.
-- "Open-Meteo answered HTTP 429": the free API allows about 10,000 calls a day and 600 a minute. Wait and try again, or set `OPEN_METEO_API_KEY`.
+- Daily from 1940, in whole years up to last year. In the first week of January, last year is not available yet. With no years it takes the last 30 full years.
+- "Open-Meteo answered HTTP 429": the free API allows 600 calls a minute, 5,000 an hour and 10,000 a day, and a long download counts as many calls. Thirty years for one site counts as about 310, so you can get about 2 sites a minute, 16 an hour and 32 a day. Ten years counts as about 100. With `run_points`, send fewer sites per call or ask for fewer years. You can also set `OPEN_METEO_API_KEY`, or use `weather_source="nasa"`.
 - The free API is for non-commercial use. For commercial work set `OPEN_METEO_API_KEY` with a paid key; requests then go to `customer-archive-api.open-meteo.com`.
 
 **CHIRPS + NASA POWER**
@@ -136,7 +136,7 @@ Downloads need internet access to `power.larc.nasa.gov`, `www.longpaddock.qld.go
 
 - **"No APSoil soil within 30 km"**: APSoil soils cluster in cropping regions. Search wider with `find_soils(..., radius_km=100)`, or use SoilGrids with `set_soil(source="isric")`.
 - **APSoil soil refused for a crop**: the soil has no crop lower limit for a crop the model grows, so `set_soil` changes nothing. `find_soils` lists the crops each soil covers; pick one that has yours.
-- **SSURGO: "no map unit" or "no horizon data"**: SSURGO covers the US and its territories only, and has no horizons for water, urban land or rock outcrop. Move the point onto farmland, pick another component with `soil_name` (a name that is not there gives an error listing the ones that are), or use `source="isric"`.
+- **SSURGO: "no map unit" or "no soil horizon data"**: SSURGO covers the US and its territories only, and has no horizons for water, urban land or rock outcrop. Move the point onto farmland, pick another component with `soil_name` (a name that is not there gives an error listing the ones that are), or use `source="isric"`.
 - **SSURGO: "fails APSIM's soil checks"**: the component's data are inconsistent in a way the server could not fix. Try another component with `soil_name`.
 - **SoilGrids fails for a point**: SoilGrids has no data for some points, such as over water, and the server refuses an answer that is not for the point you asked for. Move the point into a nearby paddock.
 
@@ -148,6 +148,6 @@ matplotlib installs with apsim-mcp, so this means the install is incomplete or o
 
 `apsim-mcp --http` serves MCP at `http://127.0.0.1:8000/mcp` for apps that connect to a URL instead of starting the server themselves. Change the port with `--port` and the path with `--path`.
 
-- **The app can't connect.** The server listens on this computer only. An app on another machine, or a web service such as ChatGPT, can't reach `127.0.0.1`. Use a tunnel or reverse proxy that adds authentication, and start the server with `--allowed-host your-tunnel.example.com`; requests for other host names are refused. Don't run `--host 0.0.0.0` on a network you don't trust: the server has no login. Anyone who reaches it can run models. They can also open and overwrite model files anywhere your account can, unless you set `APSIM_MCP_UPLOAD_DIR`.
+- **The app can't connect.** The server listens on this computer only. An app on another machine, or a web service such as ChatGPT, can't reach `127.0.0.1`. Use a tunnel or reverse proxy that adds authentication, and start the server with `--allowed-host your-tunnel.example.com`; requests for other host names are refused. Don't run `--host 0.0.0.0` on a network you don't trust: the server has no login. Anyone who reaches it can run models, and the scripts in a model are code that runs as you. They can also open and overwrite model files anywhere your account can, unless you set `APSIM_MCP_UPLOAD_DIR`. With `--host 0.0.0.0`, other computers connect by this computer's IP address. To connect by name, or through Docker or port forwarding, add the name or address they use with `--allowed-host`.
 - **Settings.** With `--http` there is no client `env` block. Set variables such as `SILO_EMAIL` in the terminal before you start the server, or in a `.env` file in the folder you start it from.
 - **Sessions survive reconnects.** Sessions are named by the `session_id` each tool returns, not by the connection, so a dropped connection doesn't lose your model while the server keeps running.

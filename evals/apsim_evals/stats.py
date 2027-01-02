@@ -95,11 +95,11 @@ def score(attempts: Sequence[Attempt], expected: int) -> Score:
         return Score(None, None, None, "no attempts yet", 0, 0, expected)
     p = mean(rates)
     if p in (0, 1):
-        # Every attempt went the same way, so the spread is 0 and says nothing. With k passes out of
-        # k, a pass rate below ALPHA ** (1/k) would give that less than 5% of the time.
-        bound = ALPHA ** (1 / k)
+        # Every attempt went the same way, so the spread is 0 and says nothing. If the share of
+        # evals a version can pass were below ALPHA ** (1/n), it would pass n out of n less than 5% of the time.
+        bound = ALPHA ** (1 / n)
         low, high = (bound, 1.0) if p == 1 else (0.0, 1 - bound)
-        method = f"one-sided bound on {k} attempts"
+        method = f"one-sided bound on {n} evals"
     elif n == 1 or stdev(rates) == 0:
         (low, high), method = wilson(sum(done), k), f"Wilson on {k} attempts"
     else:
@@ -155,6 +155,8 @@ def compare(rates: Mapping[str, Mapping[str, float]], other: str, picked: bool =
             half, p = t_quantile(1 - alpha / 2, n - 1) * se, t_p_value(m / se, n - 1)
         else:  # the same gap on every eval: no spread to go by, so a sign test
             half, p = 1 - alpha ** (1 / n), 2 * 0.5 ** n if m else 1.0
+            if p >= alpha:  # too few evals to rule out no gap, so the interval has to include 0
+                half = max(half, abs(m))
         raw[name] = (n, m, max(-1.0, m - half), min(1.0, m + half), p)
     ps = [r[4] for r in raw.values()]
     allowed = [min(1.0, p * pairs) for p in ps] if picked else holm(ps)

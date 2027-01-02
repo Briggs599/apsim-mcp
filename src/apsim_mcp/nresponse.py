@@ -7,6 +7,9 @@ response curves:
 * linear-plateau: yield rises in a straight line, then stays flat;
 * quadratic-plateau: yield rises along a curve that flattens, then stays flat.
 
+Each season, and the pooled data, uses whichever of the two fits better. In a season where
+yield falls at high N, the best tested rate is used instead of a curve.
+
 The rate where the curve reaches its plateau is the agronomic optimum. With a grain
 price ($/t) and an N price ($/kg N) it also finds the economic optimum N rate (EONR):
 the rate where the value of the last kg of N in extra grain equals the price of that
@@ -38,7 +41,8 @@ _REACH = 3  # how far past the lowest rate a quadratic join may lie, in rate ran
 _REFINE_ITERS = 60   # golden-section steps on the best grid bracket
 _MAX_GROUPS = 12     # cap on `by` groups returned in one call
 _MAX_ROWS_PER_CELL = 40  # more rows than this per season and rate means a daily report
-_FALL_SHARE = 0.25   # top-rate yield this far below the season's best: "yield fell at higher N"
+_FLAT_SHARE = 0.01   # a season's yields all within this share of its best: "no response"
+_FALL_SHARE = 0.1    # top-rate yield this far below the season's best: "yield fell at higher N"
 
 
 @dataclass
@@ -223,6 +227,14 @@ def fit_curve(model: str, xs: Sequence[float], ys: Sequence[float]) -> Optional[
         s_best = sst
     return CurveFit(model=model, plateau=plateau, slope=slope, join=join, lo=lo, hi=hi,
                     sse=s_best, sst=sst, n=len(xs), second=sorted(set(xs))[-2])
+
+
+def _best_model(fits: dict[str, CurveFit], tie: str) -> str:
+    """The curve with the smaller error. When both fit equally well, rounding aside, it is
+    ``tie``: with 3 rates both curves can pass through every point."""
+    tol = 1e-6 * max(1.0, *(f.sst for f in fits.values()))
+    best = min(fits, key=lambda m: fits[m].sse)
+    return tie if fits[tie].sse <= fits[best].sse + tol else best
 
 
 # ---------------------------------------------------------------------------
@@ -417,7 +429,7 @@ def _analyse_group(cells: dict[tuple[Any, float], list[float]],
     xs = [r for (_, r) in means]
     ys = [means[k] for k in means]
     fits = {m: fit_curve(m, xs, ys) for m in MODELS}
-    preferred = min(MODELS, key=lambda m: (fits[m].sse, m != "quadratic_plateau"))
+    preferred = _best_model(fits, "quadratic_plateau")
     pf = fits[preferred]
     pooled: dict[str, Any] = {
         "preferred_model": preferred,
@@ -433,7 +445,7 @@ def _analyse_group(cells: dict[tuple[Any, float], list[float]],
                          "yield differences that N cannot explain; a low value is normal.")
     out["pooled"] = pooled
 
-    # --- per-season fits with the pooled preferred model ---
+    # --- per-season fits, each with the curve that fits that season better ---
     per: list[dict[str, Any]] = []
     for s in seasons:
         sx = [r for r in rates if (s, r) in means]
@@ -455,21 +467,26 @@ def _analyse_group(cells: dict[tuple[Any, float], list[float]],
             if prices:
                 best_m = max((y * prices[0] / 1000.0 - x * prices[1], -x) for x, y in zip(sx, sy, strict=True))
                 entry["eonr"] = -best_m[1]
+        elif len(sx) < 3:
+            entry.update(response="too few rates", method="none", agronomic_optimum=None)
+        elif max(sy) - min(sy) < _FLAT_SHARE * max(sy):
+            entry.update(response="no response", method="none", agronomic_optimum=sx[0])
+            if prices:
+                entry["eonr"] = sx[0]
         else:
-            f = fit_curve(preferred, sx, sy)
-            if f is None:
-                entry.update(response="too few rates", method="none", agronomic_optimum=None)
+            own = {m: fit_curve(m, sx, sy) for m in MODELS}
+            model = _best_model(own, preferred)
+            f = own[model]
+            if not f.responds:
+                entry["response"] = "no response"
             else:
-                if not f.responds:
-                    entry["response"] = "no response"
-                else:
-                    entry["response"] = (
-                        "plateau" if f.reached else "still rising at top rate" if _at_top(f.join, f.lo, f.hi)
-                        else "fit levels off between the top two rates")
-                entry["method"] = preferred
-                entry["agronomic_optimum"] = _r(f.agronomic_optimum(), 1)
-                if prices:
-                    entry["eonr"] = _r(f.eonr(*prices), 1)
+                entry["response"] = (
+                    "plateau" if f.reached else "still rising at top rate" if _at_top(f.join, f.lo, f.hi)
+                    else "fit levels off between the top two rates")
+            entry["method"] = model
+            entry["agronomic_optimum"] = _r(f.agronomic_optimum(), 1)
+            if prices:
+                entry["eonr"] = _r(f.eonr(*prices), 1)
         per.append(entry)
     out["per_season"] = per
 
@@ -531,6 +548,10 @@ def _group_text(g: dict[str, Any], prices: Optional[tuple[float, float]]) -> str
             sp = g["season_spread"]["agronomic_optimum"]
             s += (f" Season by season the optimum was {_kg(sp['p10'])} (P10), "
                   f"{_kg(sp['p50'])} (P50) and {_kg(sp['p90'])} (P90) kg N/ha.")
+        low = g["rates"][0]
+        if low > 0 and p["eonr" if prices else "agronomic_optimum"] <= low:
+            s += (f" The pooled optimum is the lowest rate tested ({_fmt_rate(low)} kg N/ha), so the "
+                  "real one may be lower: test lower rates, including 0.")
         lines += ["", s]
     elif g.get("fit_note"):
         lines += ["", "No curve fitted: " + g["fit_note"]]
@@ -545,7 +566,10 @@ def _caveats(groups: list[dict[str, Any]], prices: Optional[tuple[float, float]]
     bad = max((sum(1 for e in g.get("per_season", [])
                    if e.get("response") in ("crop failed", "yield fell at higher N"))
                for g in groups), default=0)
-    if n <= 1:
+    if not seasons:
+        s = ("There is no year or date column, so all rows count as one season only and there is no "
+             "spread across seasons. Add [Clock].Today to the report to see it.")
+    elif n <= 1:
         s = ("Based on one season only, so there is no spread across seasons. Run several years "
              "to see how much the result changes between them.")
     else:
@@ -674,6 +698,10 @@ def analyse_frame(
 
     biggest = max(len(v) for cells in groups.values() for v in cells.values())
     if biggest > _MAX_ROWS_PER_CELL:
+        if season_col is None:
+            res.error = (f"up to {biggest} rows per rate and no year or date column, so seasons can't "
+                         "be told apart. Add [Clock].Today to the report and run again.")
+            return res
         res.error = (f"up to {biggest} rows per season and rate: this looks like a daily report. "
                      "Use a report that writes one row per harvest (or set `table` to one).")
         return res

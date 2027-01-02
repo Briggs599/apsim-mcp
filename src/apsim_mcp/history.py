@@ -410,8 +410,12 @@ def _own_year_col(df: Any) -> Optional[str]:
     exact = next((c for c in cols if c.lower() == "year"), None)
     if exact:
         return exact
-    return next((c for c in cols if c.lower().endswith("year")
-                 and not c.lower().endswith("dayofyear")), None)
+    for c in cols:
+        if c.lower().endswith("year"):  # not day_of_year or RainThisYear
+            v = _num_col(df[c]).dropna()
+            if len(v) and v.between(1800, 2300).all() and (v % 1 == 0).all():
+                return c
+    return None
 
 
 def _year_col(df: Any) -> Optional[str]:
@@ -445,7 +449,7 @@ def _new_year_note(da: Any, db: Any, keys: list[str], variable: str) -> Optional
 
     days = []
     for df in (da, db):
-        day = _dates(df).dt.dayofyear.where(df[variable].notna())
+        day = _dates(df).dt.day_of_year.where(df[variable].notna())
         days.append(day.groupby([df[k] for k in keys], dropna=False).mean())
     both = pd.concat(days, axis=1, join="inner").dropna()
     n_far = int(((both.iloc[:, 0] - both.iloc[:, 1]).abs() > 180).sum())

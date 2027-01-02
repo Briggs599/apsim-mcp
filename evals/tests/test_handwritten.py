@@ -93,6 +93,19 @@ def test_typed_in_answers_are_graded_by_code(tmp_path):
     assert (attempt / "paddock.csv").is_file()
 
 
+def test_only_the_files_it_names_change_an_eval(tmp_path):
+    (tmp_path / "files" / "a folder").mkdir(parents=True)
+    path, mine = _write(tmp_path, NUMBERS), tmp_path / "files" / "paddock.csv"
+
+    def digest(name, text):
+        (tmp_path / "files" / name).write_text(text, "utf-8")
+        handwritten.CASES.clear()
+        return handwritten.add(path).solve.handwritten
+
+    before = digest(mine.name, "a,b\n")
+    assert digest("other.csv", "x\n") == before != digest(mine.name, "a,c\n")
+
+
 def test_sample_replies_may_be_left_out(tmp_path):
     text = "\n".join(line for line in JUDGED.splitlines() if not line.startswith(("good", "bad")))
     c = handwritten.add(_write(tmp_path, text))

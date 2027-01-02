@@ -77,7 +77,7 @@ A row marked `--` says what to fix. [docs/troubleshooting.md](https://github.com
 
 ### 3. Connect your AI app
 
-Every app below starts the same command, `uvx --from "apsim-mcp @ git+https://github.com/Briggs599/apsim-mcp" apsim-mcp`. Once 0.1.0 is on PyPI it shortens to `uvx apsim-mcp`. Only Claude Desktop and Claude Code have been tested end to end; the other set-ups follow each app's documented MCP config.
+Every app below starts the same command, `uvx --from "apsim-mcp @ git+https://github.com/Briggs599/apsim-mcp" apsim-mcp`. Once 0.1.0 is on PyPI it shortens to `uvx apsim-mcp`. Until then, each start checks GitHub, so it needs an internet connection. Only Claude Desktop and Claude Code have been tested end to end; the other set-ups follow each app's documented MCP config.
 
 **Claude Desktop.** Add the server to the config file:
 
@@ -110,7 +110,7 @@ From release 0.1.0 on there is a shorter way: download `apsim-mcp-<version>.mcpb
 
 For SILO weather, which the first example above uses, add your email address to `~/.claude/settings.json` as `"env": { "SILO_EMAIL": "you@example.com" }`, then restart Claude Code.
 
-Or add just the server: `claude mcp add --env SILO_EMAIL=you@example.com --transport stdio apsim-mcp -- uvx --from "apsim-mcp @ git+https://github.com/Briggs599/apsim-mcp" apsim-mcp`
+Or add just the server: `claude mcp add --scope user --env SILO_EMAIL=you@example.com --transport stdio apsim-mcp -- uvx --from "apsim-mcp @ git+https://github.com/Briggs599/apsim-mcp" apsim-mcp`
 
 **Apps with an `mcpServers` JSON file.** Cursor (`~/.cursor/mcp.json`), LM Studio (Program tab > Install > Edit mcp.json), Gemini CLI (`~/.gemini/settings.json`) and many others use the same shape as the Claude Desktop example above. Paste the `apsim-mcp` entry into their `mcpServers` section. On Windows, use the full `uvx` path as above.
 
@@ -122,7 +122,7 @@ Or add just the server: `claude mcp add --env SILO_EMAIL=you@example.com --trans
 codex mcp add apsim-mcp --env SILO_EMAIL=you@example.com -- uvx --from "apsim-mcp @ git+https://github.com/Briggs599/apsim-mcp" apsim-mcp
 ```
 
-APSIM runs can outlast Codex's default 60 s tool limit. Raise `tool_timeout_sec` under `[mcp_servers.apsim-mcp]` in `~/.codex/config.toml`.
+By default Codex waits 30 s for a server to start and 300 s for a tool call. APSIM can need longer for both. Raise `startup_timeout_sec` and `tool_timeout_sec` under `[mcp_servers.apsim-mcp]` in `~/.codex/config.toml`.
 
 **Apps that connect to a URL** (ChatGPT custom MCP servers, Open WebUI, LibreChat and other web front ends). Start the server over HTTP on the computer that has APSIM:
 
@@ -202,7 +202,7 @@ flowchart LR
 | `compare_runs` | Compares one variable between two runs, matched by year and shared factors, and lists the edits that differ. |
 | `n_response` | Fits N response curves to an N-rate factorial and gives the agronomic optimum. With your grain and N prices, also the economic optimum and margin per rate. |
 
-`save_model` replaces an existing file. `export_output` and `plot_output` (with `to_file`) don't, unless you ask them to overwrite. Other tools only write to the work folder.
+`save_model` replaces an existing file. `export_output` and `plot_output` (with `to_file`) don't, unless you ask them to overwrite. Other tools only write to the work folder. When the server loads APSIM, it also saves the APSIM folder in apsimNGpy's own settings file (`~/.APSIMNGpy_meta_data/apsimNGpy_config.ini`). Your own apsimNGpy scripts read that file too.
 
 The server also has five MCP prompts: `nitrogen_rate_trial`, `sowing_date_comparison`, `yield_at_locations`, `explain_model` and `soil_water_balance`. Each one is a study plan that asks for details such as the crop, the site and the years. Apps that support MCP prompts list them in their prompt or slash-command menu, and in Claude Code they are slash commands.
 
@@ -229,9 +229,10 @@ All settings are optional environment variables. Put them in the `"env"` block o
 
 - Larger AI models that are good at using tools do best. A small local one may not cope with 21 tools.
 - The results are estimates from a model. Check them against local trial data before you act on them. When an answer matters, save the APSIM model and check it in the APSIM GUI too.
+- Only open `.apsimx` files you trust. Their manager scripts are C# code, and APSIM runs it with your account's permissions, starting when the file is opened.
 - You can edit any existing node, but you can't add or remove one. To add a report or a manager, do it in the APSIM GUI and then open the file.
 - A factorial can have up to 4 factors and 64 treatments, `run_points` takes up to 60 sites, and `read_output` returns up to 1,000 rows a page.
-- A session closes after 30 minutes without use, and at most 8 can be open at once.
+- A session closes after 30 minutes without use. At most 8 can be open at once, and opening a ninth closes the least recently used one. Edits you haven't saved are lost when a session closes.
 
 ### Which weather and soil to use
 
@@ -288,3 +289,27 @@ Apache-2.0. See [LICENSE](https://github.com/Briggs599/apsim-mcp/blob/main/LICEN
 - [CHIRPS](https://www.chc.ucsb.edu/data/chirps) (Climate Hazards Center, UC Santa Barbara; Funk et al. 2015) for daily rainfall in Africa and the tropics, served by NOAA CoastWatch ERDDAP. Public domain.
 - [ISRIC SoilGrids](https://soilgrids.org) for global soil data.
 - USDA NRCS [SSURGO](https://www.nrcs.usda.gov/resources/data-and-reports/soil-survey-geographic-database-ssurgo) (Soil Survey Staff, public domain) for US soil survey data, through Soil Data Access.
+
+## How well Claude does
+
+Each of the 114 [evals](https://github.com/Briggs599/apsim-mcp/blob/main/evals/README.md) asks about a crop simulation. Code checks the answer against a known right one, or a judge model checks the reply. The scores count one attempt at each eval, on 1 January 2027.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Briggs599/apsim-mcp/main/docs/img/eval-results-dark.svg">
+    <img src="https://raw.githubusercontent.com/Briggs599/apsim-mcp/main/docs/img/eval-results-light.svg" alt="Bar chart of the share of evals passed. Claude Opus 5.6: 100% of regression, 96% of hill-climb and 91% of frontier evals. Claude Haiku 5.5: 94%, 75% and 16%." width="100%">
+  </picture>
+</p>
+
+| Set | Claude Opus 5.6 | Claude Haiku 5.5 |
+|---|---|---|
+| Regression: basic jobs | 34 of 34 | 32 of 34 |
+| Hill-climb: harder jobs | 46 of 48 | 36 of 48 |
+| Frontier: the hardest jobs | 29 of 32 | 5 of 32 |
+| All | 109 of 114 | 73 of 114 |
+
+Opus gets most answers right, but uses many tool calls. On the hill-climb set it passed within the target number of tool calls in only 8 of 48 evals, so that is the score to improve next.
+
+These are early results: one attempt each, on a simplified stand-in for APSIM, run by Claude sub agents and not through the benchmark. No person has reviewed the evals yet. [How they were run, and every result](https://github.com/Briggs599/apsim-mcp/blob/main/evals/results/README.md).
+
+If you came from the article about 93 evals, it describes [an earlier version](https://github.com/Briggs599/apsim-mcp/blob/main/evals/README.md), so its scores and these can't be compared.

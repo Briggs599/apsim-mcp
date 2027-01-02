@@ -23,6 +23,8 @@ For tool argument shapes, node paths, variables, units and error fixes, see
    - `inspect(session_id, node_type="Models.Manager")` for the management scripts.
    - `inspect(session_id, path=<manager path>)` for a script's parameters and current values.
    - `inspect(session_id, node_type="Models.PMF.Cultivar")` for valid cultivar names.
+   - The examples carry demo settings: sowing dates are for the southern hemisphere, Sorghum is
+     irrigated, and Barley is sown at 6 plants/m². If they do not suit the site, ask the user.
 4. `set_weather` if the user gave a location (`source="silo"` for Australian sites,
    `source="daymet"` for the United States, Canada and Mexico, `source="chirps"` for Africa,
    Latin America and South and Southeast Asia, `source="era5"` elsewhere for a finer grid and
@@ -60,7 +62,8 @@ and re-apply the edits listed in the last provenance block.
   hemisphere, winter wheat in the north) loses its last season at a 31 Dec end date.
 
 **Reports fire on events.** A report writes one row each time its event fires.
-- Crop examples report on harvest (for example `[Wheat].Harvesting`): one row per season.
+- Most crop examples report on harvest (for example `[Wheat].Harvesting`): one row per season.
+  Some, such as Canola, report every day, so a mean yield from them is wrong. Check the events.
 - For a daily series pass `events=["[Clock].EndOfDay"]` to `add_output`. This replaces the
   report's events; it does not add to them. `add_output` only works on a report that already
   exists, so a harvest report becomes a daily one. Read the per-season results first, or use a

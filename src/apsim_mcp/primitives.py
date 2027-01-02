@@ -138,8 +138,9 @@ def _get_session(session_id: str) -> tuple[Optional[Any], Optional[str]]:
     sess = REGISTRY.get(session_id)
     if sess is None:
         return None, (
-            f"Unknown or expired session '{session_id}'. Sessions expire when idle; "
-            "call open_model again (and re-apply edits) to get a fresh session."
+            f"Unknown or expired session '{session_id}'. A session closes after 30 idle minutes, "
+            "when the server restarts, or when a ninth model is opened and it is the least "
+            "recently used. Call open_model again and re-apply the edits."
         )
     return sess, None
 
@@ -476,6 +477,13 @@ def open_model(source: str, source_type: str = "example") -> ModelSummary:
     ])
 
 
+# apsimNGpy can't read a Clock without both dates; the Sorghum example ships like that. APSIM runs
+# it: Clock.StartDate and EndDate in ApsimX's Models/Clock.cs fall back to the weather file's.
+_NO_DATES = ("this Clock has no date set for Start or End, so its values can't be read. You can "
+             "still run the model: APSIM uses the first or last day of the weather file for a "
+             "missing date. To choose the years yourself, set both Start and End with edit.")
+
+
 @_session_locked
 def inspect(session_id: str, path: Optional[str] = None, node_type: Optional[str] = None):
     """Inspect the loaded model. No args -> the whole structure (node paths, simulations,
@@ -506,9 +514,7 @@ def inspect(session_id: str, path: Optional[str] = None, node_type: Optional[str
             params = engine.inspect_params_by_path(sess.model, path)
         except Exception as e:
             if "'NoneType' object has no attribute 'Year'" in str(e):
-                return NodeInfo(ok=False, session_id=session_id, node_path=path, error=(
-                    "this node has no date set yet, so it can't be read. If it is the Clock, set "
-                    "its Start and End with edit first."))
+                return NodeInfo(ok=False, session_id=session_id, node_path=path, error=_NO_DATES)
             return NodeInfo(
                 ok=False, session_id=session_id, node_path=path,
                 error=f"could not inspect '{path}' ({type(e).__name__}: {e})"[:400]
@@ -593,6 +599,13 @@ def edit(session_id: str, node_path: str, changes: dict[str, Any],
     if clash:
         return EditResult(ok=False, session_id=session_id, error=_taken_error(node_path, clash),
                           notes=["No change was applied."])
+
+    if "EventNames" in changes and old_vars:  # a report; apsimNGpy refuses or ignores it
+        return EditResult(
+            ok=False, session_id=session_id, notes=["No change was applied."],
+            error="edit can't change a report's events. Use add_output(report_name="
+            f"'{node_path.rsplit('.', 1)[-1]}', variables=[...], events=[...]). It needs at least "
+            "one variable, and one that is already in the report will do.")
 
     # Send one property per engine call, so if property 3 of 4 fails we know (and log)
     # that 1 and 2 were applied. Cultivar and report edits are the exception: their
@@ -705,7 +718,9 @@ def add_output(
         ok=True, session_id=session_id,
         applied=[{"target": report_name, "added": v} for v in variables],
         notes=["Added. run_model then read_output. APSIM checks the names when it runs: a "
-               "variable or event that doesn't exist fails the run."]
+               "variable or event that doesn't exist fails the run, and every later run until you "
+               "fix it. Take out a bad variable with edit(<report path>, {'VariableNames': "
+               "[the lines to keep]}, replace=True)."]
         + (["events replaced the report's old ones, so every column is now written at the new "
             "times."] if events else []),
     )
@@ -756,6 +771,20 @@ def _count_levels(items: list[str]) -> tuple[int, Optional[str]]:
     return n, None
 
 
+def _spell_out(items: list[str]) -> str:
+    """The levels as APSIM's comma list, with each range written out. APSIM reads one range per
+    factor, ignores any level after it, and can lose the last value of a decimal range."""
+    out: list[str] = []
+    for item in items:
+        m = _RANGE_RE.match(str(item))
+        if m:
+            start, _, step = (float(x) for x in m.groups())
+            out += [f"{start + i * step:.10g}" for i in range(_count_levels([item])[0])]
+        else:
+            out.append(str(item).strip())
+    return ", ".join(out)
+
+
 def _factor_columns(specs: list[dict[str, str]]) -> list[str]:
     """The result column each factor adds: its name, or else the last part of the
     property path (what apsimNGpy uses when no name is given)."""
@@ -763,27 +792,30 @@ def _factor_columns(specs: list[dict[str, str]]) -> list[str]:
             for fs in specs]
 
 
-def _factor_file_error(specs: list[dict[str, str]]) -> Optional[str]:
-    """Weather files used as factor levels obey APSIM_MCP_UPLOAD_DIR like any other."""
-    import os
-
+def _factor_file_error(sess: Any, specs: list[dict[str, str]]) -> Optional[str]:
+    """Weather files used as factor levels follow the same rules as in an edit: made absolute
+    here, in ``specs``, and kept inside APSIM_MCP_UPLOAD_DIR."""
     for fs in specs:
         target, _, levels = fs["spec"].partition("=")
         if target.strip().split(".")[-1].lower() not in _WEATHER_FILE_KEYS:
             continue
+        names = []
         for level in levels.split(","):
-            err = _jail_error(os.path.realpath(_resolve_user_path(level.strip().strip("\"'"))))
+            name = level.strip().strip("\"'")
+            full, err = _absolutise_file_changes(sess, {"FileName": name})
             if err:
-                return f"weather file {level.strip()!r}: {err}"
+                return f"weather file {name!r}: {err.removeprefix('FileName: ')}"
+            names.append(full["FileName"])
+        fs["spec"] = f"{target.strip()} = {', '.join(names)}"
     return None
 
 
 def _build_factor_specs(factors: Any, permutation: bool = True) -> tuple[list[dict[str, str]], Optional[str]]:
     """Pure: validate the ``factors`` argument and turn each into an APSIM factor-spec
     string plus a label, WITHOUT touching the engine (so it is unit-tested without APSIM).
-    Each input factor is either ``{'spec': '[Node].Property = v1, v2'}`` (used verbatim,
-    for ranges or array indices) or ``{'path': '[Node].Property', 'values': [...]}`` (joined
-    into that spec); an optional ``'name'`` labels the result column. Guards the factor and
+    Each input factor is either ``{'spec': '[Node].Property = v1, v2'}`` or
+    ``{'path': '[Node].Property', 'values': [...]}`` (joined into that spec). Ranges are
+    written out as levels. An optional ``'name'`` labels the result column. Guards the factor and
     treatment counts so a factorial cannot explode. Returns ``(specs, error)``."""
     if not isinstance(factors, list) or not factors:
         return [], "`factors` must be a non-empty list of factor objects."
@@ -799,7 +831,9 @@ def _build_factor_specs(factors: Any, permutation: bool = True) -> tuple[list[di
             spec = str(raw).strip()
             if "=" not in spec:
                 return [], f"factor {i} spec must look like '[Node].Property = v1, v2': {spec!r}."
-            n_levels, lerr = _count_levels(spec.split("=", 1)[1].split(","))
+            target, _, text = spec.partition("=")
+            levels = text.split(",")
+            n_levels, lerr = _count_levels(levels)
             if lerr:
                 return [], f"factor {i}: {lerr}"
         else:
@@ -810,12 +844,15 @@ def _build_factor_specs(factors: Any, permutation: bool = True) -> tuple[list[di
             if any("," in str(v) for v in values):
                 return [], (f"factor {i}: a level can't contain a comma, because APSIM would split "
                             "it into several levels. Give each level as its own list item.")
-            spec = f"{str(path).strip()} = " + ", ".join(str(v) for v in values)
-            n_levels, lerr = _count_levels([str(v) for v in values])
+            target, levels = str(path), [str(v) for v in values]
+            spec = f"{target.strip()} = " + ", ".join(levels)
+            n_levels, lerr = _count_levels(levels)
             if lerr:
                 return [], f"factor {i}: {lerr}"
         if n_levels < 1:
             return [], f"factor {i} has no levels."
+        if n_levels <= _MAX_TREATMENTS and any(_RANGE_RE.match(x) for x in levels):
+            spec = f"{target.strip()} = {_spell_out(levels)}"
         treatments = treatments * n_levels if permutation else treatments + n_levels
         out: dict[str, str] = {"spec": spec}
         name = f.get("name")
@@ -860,12 +897,14 @@ def run_model(
                 sess.results_model = None
             else:
                 specs, ferr = _build_factor_specs(factors, permutation)
-                ferr = ferr or _factor_file_error(specs)
+                ferr = ferr or _factor_file_error(sess, specs)
                 if ferr:
+                    sess.last_attempt_failed = True
                     return RunManifest(
                         ok=False, session_id=session_id, run_id=None, status="failed",
                         error=ferr, provenance=_provenance(sess))
                 import os
+                import uuid
 
                 engine.report_progress(on_progress, 0, 3, "saving the base model")
                 base = engine.save_model_to(
@@ -874,7 +913,10 @@ def run_model(
                     on_progress, 1, 3, f"running the factorial ({len(specs)} factor(s))")
                 em = engine.run_factorial(
                     base, specs,
-                    out_path=os.path.join(sess.scratch_dir, "factorial_exp.apsimx"),
+                    # A new file each time. APSIM clears only the treatments it is about to run, so
+                    # a reused results database would keep the other ones from the last factorial.
+                    out_path=os.path.join(sess.scratch_dir,
+                                          f"factorial_{uuid.uuid4().hex[:8]}.apsimx"),
                     permutation=permutation)
                 engine.report_progress(on_progress, 2, 3, "reading results")
                 frame = engine.results_frame(em, None)
@@ -918,6 +960,14 @@ def run_model(
         notes.insert(0, f"Factorial: {len(applied)} factor(s) {how} ({labels}). Each table has "
                         "a column per factor. read_output(mode='aggregate', "
                         "group_by=[<factor name>]) compares treatments.")
+        if not permutation and len(applied) > 1:
+            notes.insert(1, "A factor's column is empty in rows where another factor was changed. "
+                            "Those rows use the model's own value. Group by every factor column.")
+        n_sims = len(engine.list_of_type(sess.model, "Models.Core.Simulation"))
+        if n_sims > 1:
+            notes.insert(1, f"This model has {n_sims} simulations and the factors were applied to "
+                            "only one of them. Rows with every factor column empty are the others, "
+                            "run unchanged.")
     return RunManifest(
         ok=True, session_id=session_id, run_id=run_id, status="ok", tables=tables,
         factors=applied, provenance=copy.deepcopy(sess.run_provenance), notes=notes,
@@ -1173,7 +1223,8 @@ def read_output(
             grouped = grouped.reset_index()
         except Exception as e:
             return OutputPage(ok=False, table=table, mode=mode,
-                              error=f"aggregate failed ({type(e).__name__}: {e}).")
+                              error=f"aggregate failed ({type(e).__name__}: {e}). agg takes mean, "
+                                    "sum, min, max, median, count, std or var.")
         return _page_from_frame(grouped, "aggregate", off, lim, sess,
                                 notes + [f"grouped by {gb}; agg {aggd}"], omitted_cols=[],
                                 table=table)
@@ -1207,6 +1258,9 @@ def read_output(
         what = ("means" if how == "mean" else f"values with agg {how}"
                 + (" (mean for the other columns)" if isinstance(how, dict) else ""))
         ts_notes = [f"resampled to {resample} {what} on {date_col}"]
+        dropped = [c for c in values if c not in res.columns]
+        if dropped:
+            ts_notes.append(f"columns left out because they are not numeric: {dropped}")
         if keys:
             ts_notes.append(f"one series per {', '.join(keys)}"
                             + (" (the table holds several simulations, zones or treatments; pass "
@@ -1215,6 +1269,10 @@ def read_output(
                                 omitted_cols, table=table)
 
     # --- rows (default detail; also timeseries with resample='none') ---
+    if mode == "timeseries":
+        notes.append("resample is 'none', so these are the raw rows"
+                     + (" and agg was not used" if agg else "")
+                     + ". Set resample to get one value per period.")
     return _page_from_frame(frame[sel], "rows", off, lim, sess, notes, omitted_cols, table=table)
 
 
@@ -1227,6 +1285,10 @@ def _page_from_frame(
     page = frame.iloc[off:off + lim]
     recs = page.to_dict(orient="records")
     rows = [{str(k): _json_safe(v) for k, v in r.items()} for r in recs]
+    inf = [str(k) for k in page.columns
+           if any(isinstance(r[k], float) and math.isinf(r[k]) for r in recs)]
+    if inf:
+        notes = notes + [f"infinite values are shown as null in: {inf}"]
     has_more = off + lim < n_total
     rows_omitted = max(0, n_total - (off + len(rows)))
     reason_bits = []
@@ -1470,6 +1532,9 @@ def set_weather(
     if source not in _weather_sources():
         return EditResult(ok=False, session_id=session_id,
                           error=f"source must be {_weather_sources_text()}.")
+    if met_path and mode == "point":
+        return EditResult(ok=False, session_id=session_id,
+                          error="met_path only works with mode='met_file'.")
     if source in _MET_DOWNLOADS:
         if station not in (None, ""):
             return EditResult(ok=False, session_id=session_id,
@@ -1513,8 +1578,8 @@ def set_weather(
             gaps = metfile.fill_value_days(met_path, clock)
             if gaps:
                 return EditResult(ok=False, session_id=session_id, error=(
-                    f"{os.path.basename(met_path)} was not attached: it has no-data values (-99 or "
-                    "below) in " + ", ".join(f"{c} on {n} day(s)" for c, n in gaps.items())
+                    f"{os.path.basename(met_path)} was not attached: it has no-data values (NaN, or "
+                    "-99 or below) in " + ", ".join(f"{c} on {n} day(s)" for c, n in gaps.items())
                     + (f" in the Clock's years, {clock[0]}-{clock[1]}" if clock else "")
                     + ", which would be read as real weather. Fill those days in, or run other years."))
             engine.set_weather_met(sess.model, met_path)
@@ -1522,13 +1587,18 @@ def set_weather(
             notes.append(f"Weather attached: {src}, {years}.")
             other = metfile.fill_value_days(met_path)
             if other:
-                notes.append("The file has no-data values (-99 or below) outside the Clock's years: "
+                notes.append("The file has no-data values (NaN, or -99 or below) outside the Clock's years: "
                              + ", ".join(f"{c} on {n} day(s)" for c, n in other.items())
                              + ". Don't move the Clock onto them.")
             first, last = (int(y) for y in years.split("-"))
             if clock and (clock[0] < first or clock[1] > last):
                 notes.append(f"The Clock runs {clock[0]}-{clock[1]}, outside the file's years. Set "
                              f"Clock Start and End inside {years} with edit, or the run will fail.")
+            days = metfile.day_range(met_path)
+            if clock and days and ((clock[0] == first and days[0].timetuple().tm_yday > 1)
+                                   or (clock[1] == last and (days[1].month, days[1].day) != (12, 31))):
+                notes.append(f"The file's days run from {days[0]} to {days[1]}. Check that the Clock's "
+                             "Start and End are inside them, or the run will fail.")
         elif mode == "point":
             if lat is None or lon is None:
                 return EditResult(ok=False, session_id=session_id,
@@ -1642,7 +1712,9 @@ def set_soil(session_id: str, lat: Optional[float] = None, lon: Optional[float] 
                f"{depth_cm} cm, the depth SoilGrids covers, so roots can't use water below "
                "that. Every SoilCrop gets LL = LL15 and generic KL and XF values.",
                "This also replaced the starting soil water and mineral N, including anything set "
-               "earlier. Call set_initial_conditions now if they matter."])
+               "earlier. The soil now starts full (DUL) with very little nitrate, about 0.5 in "
+               "each layer in the node's units (usually ppm). Call set_initial_conditions now if "
+               "they matter."])
 
 
 def _check_point(lat: Optional[float], lon: Optional[float]) -> Optional[str]:
@@ -1862,6 +1934,8 @@ def list_variables(session_id: str, node_path: str) -> VariableList:
     try:
         info = engine.inspect_params_by_path(sess.model, node_path)
     except Exception as e:
+        if "'NoneType' object has no attribute 'Year'" in str(e):
+            return VariableList(ok=False, node_path=node_path, error=_NO_DATES)
         return VariableList(ok=False, node_path=node_path,
                             error=f"could not inspect '{node_path}': {type(e).__name__}: {e}"[:400])
     params = info.get("Parameters", info) if isinstance(info, dict) else {}
@@ -1955,7 +2029,7 @@ def run_points(
     n_soil = sum(1 for r in rows if r.get("soil_ok"))
     spans = sorted({r["weather_years"] for r in rows if r.get("weather_years")})
     soil_note = (f"a SoilGrids soil for its own lat/lon at {n_soil}/{len(rows)} points (0-100 "
-                 "cm; the rest ran on the base model's soil, see soil_error)"
+                 "cm; the rest failed or ran on the base model's soil, see error and soil_error)"
                  if with_soil else "the base model's soil")
     soil_src = None
     if with_soil:
@@ -2013,8 +2087,9 @@ def n_response(
     res.provenance = _results_provenance(sess)
     res.notes.extend(_edits_since_run_note(sess))
     if res.ok and sess.results_model is None:
-        res.notes.append("The last run was not a factorial. For a response curve, run_model "
-                         "with factors=[{'name': 'N', 'path': ..., 'values': [0, 40, 80, ...]}].")
+        res.notes.append("No factors were passed to the last run, so these N rates come from the "
+                         "model's own experiment or report. Check that rate_column is the N "
+                         "treatment.")
     return res
 
 
@@ -2367,7 +2442,7 @@ def _download_point_weather(source: str, start: Optional[int], end: Optional[int
     return attach
 
 
-def find_weather_stations(query: Optional[str] = None, lat: Optional[float] = None,
+def find_weather_stations(query: Any = None, lat: Optional[float] = None,
                           lon: Optional[float] = None, limit: int = 10) -> dict[str, Any]:
     """Find SILO weather stations (Australian Bureau of Meteorology sites).
 

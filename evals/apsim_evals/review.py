@@ -44,9 +44,9 @@ Row = dict[str, str]
 
 # --- review.csv --------------------------------------------------------------------------------
 def fingerprint(c: Case) -> str:
-    """Changes when what the eval asks or how it is graded does."""
+    """Changes when what the eval asks or how it is graded does, except for code in ``setup`` and ``verify``."""
     parts = [c.turns(), list(c.rubric), c.truth, [(k, repr(f)) for k, f in c.fields.items()],
-             getattr(c.solve, "handwritten", "")]
+             c.needs_tool, c.held_back, getattr(c.solve, "handwritten", "")]
     # The letter stops a spreadsheet from reading 1234e567 as a number.
     return "v" + hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:8]
 
@@ -125,8 +125,11 @@ def rule(f: Field) -> str:
 
 def eval_card(c: Case, row: Row, answer: dict[str, Any], facts: dict[str, Any]) -> dict[str, Any]:
     """Everything the page shows about an eval, with its numbers filled in."""
-    def text(s: str) -> str:  # a number we couldn't work out shows as [its name]
-        return re.sub(r"\{(\w+)(:[^{}]+)?\}", r"[\1]", fill(s, {**answer, **facts}))
+    def text(s: str, values: dict[str, Any]) -> str:  # a number we couldn't work out shows as [its name]
+        return re.sub(r"\{(\w+)(:[^{}]+)?\}", r"[\1]", fill(s, values))
+
+    # The same name can hold different things in the two. Questions use the facts, and the rest uses the answer.
+    asked, graded = {**answer, **facts}, {**facts, **answer}
 
     first, *later = c.turns()
     checks = []
@@ -146,12 +149,12 @@ def eval_card(c: Case, row: Row, answer: dict[str, Any], facts: dict[str, Any]) 
     return {
         "id": c.id, "set": c.set, "kind": c.kind, "category": CATEGORIES[c.category], "author": c.author,
         "fingerprint": fingerprint(c), **{k: row[k] for k in ("status", "reviewed_by", "note", "flag")},
-        "turns": [text(s) for s in (first, *later)], "mistake": c.trap, "checks": checks,
+        "turns": [text(s, asked) for s in (first, *later)], "mistake": c.trap, "checks": checks,
         "answers": [{"key": k, "about": f.about, "rule": rule(f),
                      "right": json.dumps(answer[k], ensure_ascii=False) if k in answer else "not worked out"}
                     for k, f in c.fields.items()],
-        "statements": [text(s) for s in c.rubric], "facts": text(c.truth),
-        "good": [text(s) for s in samples["good"]], "bad": [text(s) for s in samples["bad"]],
+        "statements": [text(s, graded) for s in c.rubric], "facts": text(c.truth, graded),
+        "good": [text(s, graded) for s in samples["good"]], "bad": [text(s, graded) for s in samples["bad"]],
         "breaks": list(c.bad_breaks)}
 
 

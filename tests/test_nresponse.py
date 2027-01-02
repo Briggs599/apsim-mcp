@@ -250,6 +250,38 @@ def test_level_between_the_top_two_rates_is_not_called_rising():
     assert {e["response"] for e in g["per_season"]} == {"still rising at top rate"}
 
 
+def test_three_rates_always_pick_the_same_curve():
+    # Both curves pass through 3 such points, so rounding must not choose between them.
+    for k in (0.7, 0.9, 1.0, 1.1):
+        ys = [1000 * k, 2000 * k, 2500 * k]
+        g = nresponse.analyse_frame({"N": [0, 100, 200], "Yield": ys}).groups[0]
+        assert g["pooled"]["preferred_model"] == "quadratic_plateau"
+
+
+@pytest.mark.parametrize("ys,response,optimum", [
+    ([3000, 3400, 3200, 2900, 2600], "yield fell at higher N", 40),
+    ([3000, 3001, 3002, 3003, 3004], "no response", 0),
+])
+def test_small_fall_and_tiny_rise_in_a_season(ys, response, optimum):
+    g = nresponse.analyse_frame({"N": RATES, "Yield": ys}, grain_price=350, n_price=1.7).groups[0]
+    e = g["per_season"][0]
+    assert (e["response"], e["agronomic_optimum"], e["eonr"]) == (response, optimum, optimum)
+
+
+def test_optimum_at_a_lowest_rate_above_zero_says_to_test_lower():
+    fr = _seasons_frame(lambda x: 3000.0, rates=[50, 100, 150])
+    assert "test lower rates" in nresponse.analyse_frame(fr).groups[0]["text"]
+    fr = _seasons_frame(lambda x: 3000.0)
+    assert "test lower rates" not in nresponse.analyse_frame(fr).groups[0]["text"]
+
+
+def test_many_rows_and_no_date_column_asks_for_one():
+    fr = _seasons_frame(lp_truth, years=range(1950, 2000))
+    del fr["Clock.Today"]
+    res = nresponse.analyse_frame(fr)
+    assert not res.ok and "[Clock].Today" in res.error and "daily" not in res.error
+
+
 def test_grain_weight_column_gets_a_unit_warning():
     fr = _seasons_frame(lp_truth)
     fr["Sorghum.Grain.Wt"] = [y / 10.0 for y in fr.pop("Yield")]
@@ -362,8 +394,12 @@ def test_demo_csv_with_prices():
     assert p["fits"]["linear_plateau"]["agronomic_optimum"] == pytest.approx(64.9, abs=0.5)
     assert p["best_tested_rate_by_mean_margin"] == 80
     fell = {e["season"]: e for e in g["per_season"] if e["response"] == "yield fell at higher N"}
-    assert sorted(fell) == [2003, 2016, 2023]
+    assert sorted(fell) == [1995, 1997, 2001, 2002, 2003, 2016, 2023]
     assert fell[2016]["agronomic_optimum"] == 40 and fell[2023]["eonr"] == 0
+    # 1998 yields the same at 120 and 160: a straight line then flat, not "still rising"
+    s98 = next(e for e in g["per_season"] if e["season"] == 1998)
+    assert s98["method"] == "linear_plateau" and s98["response"] == "plateau"
+    assert s98["eonr"] == pytest.approx(106, abs=1)
     rows = {r["rate"]: r for r in g["rate_table"]}
     assert rows[0]["next_step_paid_share"] > rows[80]["next_step_paid_share"]
     assert rows[160]["margin_p10"] < 0
@@ -453,7 +489,7 @@ def test_primitive_notes_a_non_factorial_run(sid, monkeypatch):
     monkeypatch.setattr(primitives.engine, "run_model", lambda m: None)
     primitives.run_model(session_id)
     out = primitives.n_response(session_id)
-    assert out.ok and any("not a factorial" in n for n in out.notes)
+    assert out.ok and any("No factors were passed" in n for n in out.notes)
 
 
 def test_primitive_with_pandas_frame():

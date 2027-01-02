@@ -9,8 +9,10 @@ in the pure suite.
 from __future__ import annotations
 
 import functools
+import os
 import re
 import threading
+import uuid
 from collections.abc import Callable
 from typing import Any, Optional, TypeVar
 
@@ -53,8 +55,6 @@ def report_progress(on_progress: Optional[ProgressFn], done: int, total: int, me
 
 
 def _startup_cwd() -> str:
-    import os
-
     try:
         return os.getcwd()
     except OSError:  # the launch folder was deleted under us
@@ -70,7 +70,6 @@ def workdir() -> str:
     """Directory for .apsimx runs AND apsimNGpy's .scratch. MUST NOT be cloud-synced
     (OneDrive/Dropbox corrupts the SQLite results DB mid-run). Override via
     APSIM_MCP_WORKDIR; otherwise a temp subdir."""
-    import os
     import re
     import tempfile
 
@@ -123,8 +122,6 @@ _BIN_GLOBS = [
 def _is_apsim_bin(path: str) -> bool:
     """True if ``path`` holds the APSIM engine (Models.dll). This skips a leftover bin
     folder after an uninstall, and any unrelated /opt/apsim* folder."""
-    import os
-
     return os.path.isfile(os.path.join(path, "Models.dll"))
 
 
@@ -147,8 +144,6 @@ def find_apsim_bin() -> Optional[str]:
     install that has Models.dll in it. None if nothing is found (apsimNGpy may still
     locate it via its own config / the APSIM env var / PATH)."""
     import glob
-    import os
-
     env = os.environ.get("APSIM_BIN_PATH")
     if env:
         return env
@@ -164,8 +159,6 @@ def min_free_gb() -> float:
     CLR import (which no try/except can unstick), so we convert it to an instant, clear,
     recoverable error. Override with APSIM_MCP_MIN_FREE_GB (e.g. lower it once you've pinned
     all scratch off the full drive)."""
-    import os
-
     try:
         return float(os.environ.get("APSIM_MCP_MIN_FREE_GB", "2"))
     except (TypeError, ValueError):
@@ -178,7 +171,6 @@ def low_disk_volumes(min_gb: float) -> list[tuple[str, float]]:
     The system drive is checked even when TEMP is redirected, because the .NET runtime / JIT
     / DLL load still needs it (TEMP=D: alone did NOT prevent the hang). Uses only stdlib
     ``shutil.disk_usage``, so this can never hang on the engine import."""
-    import os
     import shutil
     import tempfile
 
@@ -214,8 +206,6 @@ def _pin_scratch_dirs() -> None:
     the workdir volume so engine scratch avoids a possibly-full system drive. Moves TMP/TEMP
     only when unset or still on the system drive — an explicit off-system-drive choice (a
     launcher's TEMP=D:\\...) is left alone. Best-effort; never raises."""
-    import os
-
     try:
         wd = workdir()
         dot = os.path.join(wd, "dotnet")
@@ -259,8 +249,6 @@ def _apsimngpy_config_bin() -> Optional[str]:
     """The APSIM_LOCATION in apsimNGpy's own config file, read without importing apsimNGpy.
     None if it is not set or not a folder."""
     import configparser
-    import os
-
     cfg = os.path.join(os.path.expanduser("~"), ".APSIMNGpy_meta_data", "apsimNGpy_config.ini")
     parser = configparser.ConfigParser()
     try:
@@ -277,7 +265,6 @@ def _prepare_apsimngpy_import() -> Optional[str]:
     takes minutes when APSIM is not installed. If we found the bin folder, hand it over in
     APSIM_PATH (only apsimNGpy reads it). If nothing would be found on Windows, return the
     not-found reason so the caller skips the import. None when importing is safe."""
-    import os
     import sys
 
     if "apsimNGpy.config" in sys.modules:
@@ -323,8 +310,6 @@ def check_engine_ready(load_clr: bool = False) -> Optional[str]:
     ``import apsimNGpy`` alone does not start .NET. With ``load_clr=True`` this also points
     apsimNGpy at the bin folder and imports ``apsimNGpy.core.apsim``, which does start it,
     so a missing or broken .NET runtime shows up here (doctor uses this)."""
-    import os
-
     try:
         workdir()
     except Exception as e:  # e.g. APSIM_MCP_WORKDIR on a drive this machine lacks
@@ -395,8 +380,6 @@ def _import_failed(e: BaseException) -> str:
 def _apsimngpy_bin() -> Optional[str]:
     """The bin folder apsimNGpy's own config knows about, if it exists. Lets a user who
     configured apsimNGpy directly (set_apsim_bin_path) run without APSIM_BIN_PATH."""
-    import os
-
     if _prepare_apsimngpy_import():
         return None
     try:
@@ -479,7 +462,6 @@ def ensure_engine() -> None:
     not in the repo/cloud; point apsimNGpy at the APSIM bin (auto-detected if not set);
     start .NET; and bound network reads so a stalled climate/soil fetch can't freeze a call
     forever."""
-    import os
     import socket
 
     # Pin .NET single-file extraction + temp off a possibly-full system drive BEFORE
@@ -510,8 +492,6 @@ def net_timeout() -> float:
     """Seconds to wait on a stalled download, from APSIM_MCP_NET_TIMEOUT. Anything that isn't a
     positive number means the default of 45."""
     import math
-    import os
-
     try:
         seconds = float(os.environ.get("APSIM_MCP_NET_TIMEOUT", "45"))
     except ValueError:
@@ -525,8 +505,6 @@ def run_timeout() -> Optional[float]:
     work); 0 or a negative number turns the limit off. Unset or unreadable values give the
     default of 1800 s (30 minutes)."""
     import math
-    import os
-
     raw = (os.environ.get("APSIM_MCP_RUN_TIMEOUT") or "").strip()
     if not raw:
         return _DEFAULT_RUN_TIMEOUT
@@ -569,12 +547,41 @@ def engine_version() -> Optional[str]:
     return ver
 
 
+def _delete_run_files(path: str) -> None:
+    """Delete a run's .apsimx file and its results database. Best effort: Windows keeps a file
+    that is still open, and closing the session deletes the whole folder anyway."""
+    stem = os.path.splitext(path)[0]
+    for name in (path, *(stem + end for end in (".db", ".db-wal", ".db-shm", ".db-journal"))):
+        try:
+            os.remove(name)
+        except OSError:
+            pass
+
+
 @_engine_locked
 def run_model(model: Any) -> Any:
     """Run the model and return the results DataFrame (apsimNGpy: run() then the
-    .results property, per-year harvest rows). Stopped after ``run_timeout()`` seconds."""
-    model.run(verbose=False, timeout=run_timeout())
-    return model.results
+    .results property, per-year harvest rows). Stopped after ``run_timeout()`` seconds.
+
+    Every run gets its own file, and so its own results database. This process still has the
+    last run's database open. When APSIM wrote to it again, reads could return the old rows
+    with no error, or fail with "database disk image is malformed"."""
+    path, store = getattr(model, "path", None), getattr(model, "_DataStore", None)
+    if not path:
+        model.run(verbose=False, timeout=run_timeout())
+        return model.results
+    last = str(path)
+    # run() saves the model to ``path`` first, and APSIM names the database after it.
+    model.path = os.path.join(os.path.dirname(last), f"model_{uuid.uuid4().hex[:8]}.apsimx")
+    try:
+        model.run(verbose=False, timeout=run_timeout())
+        return model.results
+    finally:
+        try:
+            store.Dispose()
+        except Exception:
+            pass
+        _delete_run_files(last)
 
 
 # ===========================================================================
@@ -591,8 +598,6 @@ def run_model(model: Any) -> Any:
 # ===========================================================================
 def _sessions_root() -> str:
     """Parent dir for per-session scratch (under the non-cloud-synced workdir)."""
-    import os
-
     root = os.path.join(workdir(), "sessions")
     os.makedirs(root, exist_ok=True)
     return root
@@ -604,8 +609,6 @@ def examples_beside_bin(bin_path: Optional[str]) -> Optional[str]:
     Contents/Resources/{bin,Examples} on macOS. apsimNGpy looks in the same place when
     it opens an example by name. The Docker image ships no Examples; mount them at
     /opt/Examples (beside /opt/apsim)."""
-    import os
-
     if not bin_path:
         return None
     cand = os.path.join(os.path.dirname(bin_path.rstrip("/\\")), "Examples")
@@ -616,8 +619,6 @@ def examples_dir() -> Optional[str]:
     """Directory holding the bundled APSIM example .apsimx files, or None. Checks beside
     the bin folder first, which needs no engine import; falls back to apsimNGpy's own
     setting (which loads .NET)."""
-    import os
-
     found = examples_beside_bin(find_apsim_bin())
     if found:
         return found
@@ -638,8 +639,6 @@ def list_examples() -> list[dict[str, str]]:
     starting points to open — crops, pastures, trees, soil-only sims and more. Empty list
     if the examples dir can't be located."""
     import glob
-    import os
-
     d = examples_dir()
     if not d:
         return []
@@ -654,7 +653,6 @@ def absolutise_file_name(name: Any, base_dir: str) -> Any:
     Windows style), APSIM's ``%root%`` macro, empty values and non-strings come back
     unchanged. APSIM reads a relative name from the folder of the .apsimx, so once a
     model is copied to scratch it has to be absolute."""
-    import os
     import re
 
     if not isinstance(name, str) or not name.strip():
@@ -669,9 +667,20 @@ def absolutise_file_name(name: Any, base_dir: str) -> Any:
 _WEATHER_FILE_PROPS = ("FileName", "ConstantsFile")
 
 
+def _absolutise_levels(spec: Any, base_dir: str) -> Any:
+    """A factor's '[Weather].FileName = a.met, b.met' with each file name made absolute.
+    Any other value comes back unchanged."""
+    target, _, levels = spec.partition("=") if isinstance(spec, str) else ("", "", "")
+    if target.strip().split(".")[-1] not in _WEATHER_FILE_PROPS:
+        return spec
+    return f"{target}= " + ", ".join(
+        absolutise_file_name(x.strip(), base_dir) for x in levels.split(","))
+
+
 def _absolutise_weather_files(node: Any, base_dir: str) -> int:
     """Walk an .apsimx JSON tree in place and absolutise the file names on every
-    Models.Climate.Weather node. Returns how many values changed."""
+    Models.Climate.Weather node, in every factor that lists weather files, and on every node
+    that reads observed data (ExcelInput, Input). Returns how many values changed."""
     changed = 0
     if isinstance(node, dict):
         if str(node.get("$type", "")).split(",")[0].strip() == "Models.Climate.Weather":
@@ -681,6 +690,17 @@ def _absolutise_weather_files(node: Any, base_dir: str) -> int:
                 if new != old:
                     node[prop] = new
                     changed += 1
+        observed = node.get("FileNames")
+        if isinstance(observed, list):
+            node["FileNames"] = [absolutise_file_name(x, base_dir) for x in observed]
+            changed += node["FileNames"] != observed
+        for prop in ("Specification", "Specifications"):  # Factor has one, CompositeFactor a list
+            old = node.get(prop)
+            new = ([_absolutise_levels(x, base_dir) for x in old] if isinstance(old, list)
+                   else _absolutise_levels(old, base_dir))
+            if new != old:
+                node[prop] = new
+                changed += 1
         for child in node.get("Children") or []:
             changed += _absolutise_weather_files(child, base_dir)
     return changed
@@ -692,8 +712,6 @@ def _prepare_source_file(source: str, scratch: str) -> str:
     a copy into ``scratch`` with them made absolute and return its path; else return
     ``source``. A file that is not JSON is passed through for apsimNGpy to handle."""
     import json
-    import os
-
     try:
         with open(source, encoding="utf-8-sig") as fh:
             tree = json.load(fh)
@@ -714,8 +732,6 @@ def load_model(source: str, source_type: str = "example") -> tuple[Any, str]:
     ``(model, scratch_dir)``; the caller registers the session and owns cleanup.
     ``ensure_engine`` runs first, so a missing engine fails-closed with an actionable
     message rather than a raw ImportError."""
-    import os
-    import uuid
 
     from .session import remove_dir
 
@@ -782,12 +798,44 @@ def inspect_params_by_path(model: Any, path: str) -> dict[str, Any]:
     return dict(res) if isinstance(res, dict) else {"value": res}
 
 
+def _report_nodes(model: Any, report: str) -> list[Any]:
+    """In a file with several simulations, the live reports that ``report`` (a path or a name)
+    means. apsimNGpy finds reports by name only: it changes the report of that name in every
+    simulation, and fails if one has none. [] means leave it to apsimNGpy: the file has one
+    simulation, or the report is in a Replacements folder, which apsimNGpy edits itself."""
+    sims = list_of_type(model, "Models.Core.Simulation", fullpath=True)
+    if len(sims) < 2:
+        return []
+    name = report.rsplit(".", 1)[-1]
+    paths = [p for p in list_of_type(model, "Models.Report", fullpath=True)
+             if p.rsplit(".", 1)[-1] == name]
+    if not all(any(p.startswith(s + ".") for s in sims) for p in paths):
+        return []
+    return [node_at(model, p) for p in paths if report in (p, name)]
+
+
+def _set_reports(nodes: list[Any], variables: Any, events: Any, replace: bool = False) -> None:
+    """Add lines to each report (or reset its list), and set its events if any are given."""
+    variables = [variables] if isinstance(variables, str) else list(variables)
+    events = events.splitlines() if isinstance(events, str) else list(events or [])
+    for node in nodes:
+        now = [] if replace else list(node.VariableNames or [])
+        node.set_VariableNames(list(dict.fromkeys(now + variables)))
+        if events:
+            node.set_EventNames(events)
+
+
 @_engine_locked
 def edit_by_path(model: Any, path: str, changes: dict[str, Any], replace: bool = False) -> None:
     """Set arbitrary node properties addressed by APSIM path (wraps edit_model_by_path).
     ``replace=True`` clears the node's existing value first (clear_old) — needed to RESET an
     array property such as a report's VariableNames, which otherwise APPENDS. Raises on an
     unsupported node type / bad property so the tool can fail-closed."""
+    variables = changes.get("variable_spec") or changes.get("VariableNames")
+    nodes = _report_nodes(model, path) if variables else []
+    if nodes:
+        _set_reports(nodes, variables, changes.get("set_event_names"), replace)
+        return
     model.edit_model_by_path(path=path, clear_old=replace, **changes)
 
 
@@ -810,6 +858,10 @@ def add_report_vars(
         ordered = list(dict.fromkeys(str(e).strip() for e in events if str(e).strip()))
         if ordered:
             kw["set_event_names"] = "\n".join(ordered)
+    nodes = _report_nodes(model, report_name)
+    if nodes:
+        _set_reports(nodes, variables, kw.get("set_event_names"))
+        return
     model.add_report_variable(**kw)
 
 
@@ -1013,8 +1065,6 @@ def set_weather_web(model: Any, lat: float, lon: float,
     Returns what happened: ``{path, start, end, years_from, clock_aligned,
     clock_error, tav, amp}``. ``clock_aligned`` is None when the Clock was not touched.
     """
-    import os
-    import uuid
 
     from . import metfile
 
@@ -1083,11 +1133,12 @@ def set_weather_met(model: Any, met_path: str) -> None:
 # reuses apsimNGpy's own transform/aggregate steps, and keeps one KL/LL/XF column.
 # The swap is undone afterwards and held under a lock. We also record every fetch
 # and refuse to report success unless SoilGrids was queried at the requested point.
+#
+# The replacement also corrects three things in the values (see _make_soilgrids_profile):
+# columns APSIM has under another name, depths, and KS.
 
 # SoilGrids publishes depth bands down to 100 cm (0-5, 5-15, 15-30, 30-60, 60-100).
-# apsimNGpy interpolates between band bottoms (5..100 cm) at each layer's mid-point
-# and extrapolates outside that range. These layers keep every mid-point inside it
-# (5, 15, 30, 50, 70, 90 cm), so nothing is extrapolated and the profile stops at
+# Each layer gets the depth-weighted mean of the bands it covers, and the profile stops at
 # the 1 m the data covers.
 SOILGRIDS_LAYERS_MM: tuple[int, ...] = (100, 100, 200, 200, 200, 200)
 SOILGRIDS_MAX_DEPTH_MM = 1000
@@ -1133,11 +1184,35 @@ def _one_column_each(frame: Any) -> Any:
     return frame.loc[:, ~frame.columns.duplicated()]
 
 
+# apsimNGpy's column -> APSIM's property. apsimNGpy skips a column APSIM has no property for, so
+# without this the old soil's values stay, one per old layer.
+_SOILGRIDS_RENAME = {"organic": {"FBIOM": "FBiom"},
+                     "physical": {"Clay": "ParticleSizeClay", "Sand": "ParticleSizeSand",
+                                  "Silt": "ParticleSizeSilt"}}
+
+
+def _band_means(var: str, soil_data: Any, thickness_mm: Any, kind: str = "linear") -> Any:
+    """The depth-weighted mean of the SoilGrids bands in each layer. Stands in for apsimNGpy's
+    extend_soil_profile, which treats each band's mean as the value at the band's bottom."""
+    import numpy as np
+
+    from .apsoil import map_concentration
+
+    edges = [[float(x) * 10 for x in str(d).replace("cm", "").split("-")]
+             for d in soil_data["depth"]]
+    return np.array(map_concentration([float(v) for v in soil_data[var]],
+                                      [b - a for a, b in edges],
+                                      [float(t) for t in thickness_mm]))
+
+
 def _make_soilgrids_profile(soilgrid: Any, fetched: list[tuple[float, float]]) -> Any:
-    """A drop-in for apsimNGpy's get_soil_profile_soil_grid that honours ``lonlat``."""
+    """A drop-in for apsimNGpy's get_soil_profile_soil_grid that honours ``lonlat``, averages
+    the bands by depth, works KS out from texture, and uses APSIM's property names."""
 
     def get_soil_profile_soil_grid(lonlat, thickness_values_mm, **kw):
         import datetime as dt
+
+        from .ssurgo import saxton_rawls
 
         lon, lat = float(lonlat[0]), float(lonlat[1])
         query = dict(soilgrid.params)
@@ -1146,15 +1221,28 @@ def _make_soilgrids_profile(soilgrid: Any, fetched: list[tuple[float, float]]) -
         fetched.append((query["lat"], query["lon"]))
         _check_soilgrids_point(meta, lat, lon)
         transformed = soilgrid.transform_soil_grid_data(_soilgrids_wide(data))
+        if {"Sand", "Clay", "soc"} <= set(transformed.columns):
+            # apsimNGpy's own KS comes out at its 1000 mm/day limit for sand and clay alike.
+            transformed["KS"] = [
+                max(saxton_rawls(sand, clay, carbon * 1.724)["KS"], 0.1) for sand, clay, carbon
+                in zip(transformed["Sand"], transformed["Clay"], transformed["soc"], strict=True)]
         today = dt.date.today().isoformat()
         metadata = {
             "Latitude": lat, "Longitude": lon,
             "DataSource": f"ISRIC SoilGrids 2.0 at ({lat}, {lon}), 0-100 cm, "
                           f"downloaded {today} by apsim-mcp via apsimNGpy",
         }
-        profile = soilgrid.aggregate_data(
-            transformed, thickness_mm=list(thickness_values_mm), metadata=metadata,
-            **{k: v for k, v in kw.items() if k in _AGGREGATE_KW})
+        interpolate = getattr(soilgrid, "extend_soil_profile", None)
+        soilgrid.extend_soil_profile = _band_means
+        try:
+            profile = soilgrid.aggregate_data(
+                transformed, thickness_mm=list(thickness_values_mm), metadata=metadata,
+                **{k: v for k, v in kw.items() if k in _AGGREGATE_KW})
+        finally:
+            soilgrid.extend_soil_profile = interpolate
+        for section, names in _SOILGRIDS_RENAME.items():
+            if profile.get(section) is not None:
+                profile[section] = profile[section].rename(columns=names)
         if profile.get("soil_crop") is not None:
             profile["soil_crop"] = _one_column_each(profile["soil_crop"])
         return profile
@@ -1183,6 +1271,7 @@ def set_soil_web(model: Any, lat: float, lon: float, source: str = "isric") -> d
     if not all(callable(f) for f in needed) or not isinstance(getattr(soilgrid, "params", None), dict):
         raise RuntimeError("this apsimNGpy version's SoilGrids code is not the one apsim-mcp "
                            "knows how to correct, so the soil could not be confirmed as local")
+    _check_layer_structure(model, SOILGRIDS_MAX_DEPTH_MM)
     lat, lon = float(lat), float(lon)
     fetched: list[tuple[float, float]] = []
     with _SOILGRIDS_LOCK:
@@ -1266,6 +1355,19 @@ def _floats(arr: Any) -> Optional[list[float]]:
     return None if arr is None else [float(x) for x in arr]
 
 
+def _check_layer_structure(model: Any, depth_mm: float, soil: str = "") -> None:
+    """Raise if a LayerStructure (under ``soil``, or anywhere) goes deeper than a new soil of
+    ``depth_mm``. APSIM stops such a run."""
+    for path in list_of_type(model, _SOIL_NODE_TYPES["layer_structure"], fullpath=True):
+        if soil and not path.startswith(soil + "."):
+            continue
+        deep = sum(_floats(node_at(model, path).Thickness) or [])
+        if deep > depth_mm + 1e-6:
+            raise ValueError(f"{path} sets layers down to {deep:g} mm, but this soil stops at "
+                             f"{depth_mm:g} mm, and APSIM will not run that. Pick a soil that "
+                             "is at least as deep.")
+
+
 def _set_enum(node: Any, attr: str, name: str) -> None:
     """Set an enum property (Organic.CarbonUnits, Chemical.PHUnits) by member name."""
     cur = getattr(node, attr)
@@ -1331,6 +1433,7 @@ def set_soil_apsoil(model: Any, profile: dict[str, Any],
         if missing:
             raise ValueError(apsoil.missing_crop_message(profile, missing))
         crops_used.update(k for k in assign.values() if k)
+        _check_layer_structure(model, sum(profile["physical"]["Thickness"]), sp)
         water = under("water", sp)
         frac = fraction_full
         if water and frac is None:
@@ -1483,6 +1586,8 @@ def run_points(
             row["label"] = str(pt.get("label") or row["label"])
             lat, lon = pt.get("lat"), pt.get("lon")
             row["lat"], row["lon"] = lat, lon
+            if lat is None or lon is None:
+                raise ValueError("this point needs both lat and lon")
             latf, lonf = float(lat), float(lon)
             if not (-90 <= latf <= 90 and -180 <= lonf <= 180):
                 raise ValueError(f"lat/lon out of range: {lat}, {lon}")
@@ -1515,7 +1620,7 @@ def run_points(
             if variable not in cols:
                 raise KeyError(f"variable '{variable}' not in results columns {cols[:12]}")
             vals = [float(v) for v in frame[variable].tolist()
-                    if v is not None and float(v) == float(v)]
+                    if v is not None and abs(float(v)) < float("inf")]  # no NaN or inf
             row["n_rows"] = len(vals)
             row[variable] = _reduce(vals, agg)
             row["ok"] = row[variable] is not None

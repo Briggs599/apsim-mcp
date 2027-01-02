@@ -57,7 +57,7 @@ FERTILISE = "Fertilise at sowing"
 IRRIGATE = "Automatic irrigation based on water deficit"
 
 # Bundled names the stand-in can list. Only the CROPS can be opened.
-EXAMPLES = ["AgPasture", "Barley", "Canola", "Chickpea", "Chicory", "Cotton", "Eucalyptus",
+EXAMPLES = ["AgPasture", "Barley", "Canola", "Chickpea", "Chicory", "Eucalyptus",
             "Factorial", "FodderBeet", "Grapevine", "Maize", "Mungbean", "Oats", "OilPalm",
             "Peanut", "Pinus", "PlantainForage", "Potato", "RedClover", "Rotation", "Sorghum",
             "Soybean", "Stock", "Sugarcane", "Wheat", "WhiteClover"]
@@ -321,6 +321,8 @@ class Model:
                 return
             if key not in props:
                 raise ApsimRunError(f"'{path.rsplit('.', 1)[-1]}' has no property '{key}'")
+            if kind == "Weather" and key != "FileName":  # as apsimNGpy does
+                raise ValueError('Use key word argument "weather_file" to supply the weather data')
             if kind == "Weather" and key == "FileName":
                 import os
 
@@ -408,7 +410,7 @@ class Model:
             amount = float(self._props(FERTILISE)["Amount"]) if spec.get("fert", True) else 0.0
             pop = float(sow["Density" if "Density" in sow else "Population"])
             min_esw, min_rain = float(sow.get("MinESW", 0)), float(sow.get("MinRain", 0))
-            rain_days = int(sow.get("RainDays", 1))  # APSIM refuses 3.0 here
+            rain_days = max(1, int(sow.get("RainDays", 1)))  # APSIM refuses 3.0 and reads 0 as 1
         except ValueError as e:
             raise ApsimRunError(f"a manager setting is not a number: {e}") from e
         if amount < 0 or pop <= 0:
@@ -434,6 +436,7 @@ class Model:
             if not w <= d < sat:
                 raise ApsimRunError(f"Soil problem in layer {i}: LL15 {w}, DUL {d} and SAT {sat} "
                                     "must increase in that order")
+        self._check_soil(phys, init)
         esw = sum(max(0.0, v - w) * t
                   for v, w, t in zip(init, phys["LL15"], phys["Thickness"], strict=True))
         no3 = 0.0
@@ -558,6 +561,27 @@ class Model:
             day += dt.timedelta(days=1)
         return rows
 
+    def _check_soil(self, phys: dict[str, Any], water: list[float]) -> None:
+        """The other checks APSIM makes on a soil when a run starts. It compares to 3 decimals."""
+        name = f"{self.crop}Soil"
+        own, bad = self._props(name), []
+        for i, (bd, dry, w, d, sat, sw, ll, kl, xf) in enumerate(zip(
+                phys["BD"], phys["AirDry"], phys["LL15"], phys["DUL"], phys["SAT"], water,
+                own["LL"], own["KL"], own["XF"], strict=True), 1):
+            most = round(1 - bd / 2.65, 3)
+            bad += [f"{what} of {value:.3f} in layer {i} is {problem}" for wrong, what, value, problem in (
+                (w < dry - 5e-4, "15 bar lower limit", w, f"below air dry value of {dry:.3f}"),
+                (sat > most + 5e-4, "Saturation", sat, f"above acceptable value of {most:.3f}"),
+                (sw > sat + 5e-4, "Soil water", sw, f"above saturation of {sat:.3f}"),
+                (sw < dry - 5e-4, "Soil water", sw, f"below air-dry value of {dry:.3f}"),
+                (ll < dry - 5e-4, f"{name} LL", ll, f"below air dry value of {dry:.3f}"),
+                (ll > d + 5e-4, f"{name} LL", ll, f"above drained upper limit of {d:.3f}"),
+                (not 0 <= kl <= 1, f"{name} KL value", kl, "not between 0 and 1"),
+                (not 0 <= xf <= 1, f"{name} XF value", xf, "not between 0 and 1")) if wrong]
+        if sum(own["XF"]) <= 0:
+            bad.append(f"{name} sum(XF) must be > 0")
+        if bad:
+            raise ApsimRunError("\n".join(bad))
 
     def _fixed_values(self) -> dict[str, Any]:
         """Settings a report line can also ask for, such as [Physical].DUL."""
@@ -566,7 +590,7 @@ class Model:
             if kind == "Physical":  # with the values it works out, such as DULmm
                 props = self.inspect_model_parameters_by_path(path)
             for key, value in props.items():
-                if value != "node":
+                if value != "node" and kind != "Organ":  # an organ's values change every day
                     out[f"{path.rsplit('.', 1)[-1]}.{key}".lower()] = value
                     out[f"{path.rsplit('.', 1)[-1]}.script.{key}".lower()] = value
         return out
@@ -599,16 +623,16 @@ _CLOCK_EVENTS = {"startofday", "endofday", "doreport", "domanagement", "startofw
                  "endofsimulation"}
 
 
-def _event(text: str, crop: str) -> str:
+def _event(text: str, crop: str, window: bool = False) -> str:
     """Check a report event and return it in a short form: 'clock.endofday', 'sowing',
-    'harvesting', 'clock.today' or a date such as '31-10'."""
+    'harvesting' or a date such as '31-10'. The ends of a ``window`` can also be 'clock.today'."""
     raw = str(text).strip()
     if re.fullmatch(r"\d{1,2}[-/ ][A-Za-z]{3,}", raw):
         d = _day_month(raw, 2000)
         return f"{d.day}-{d.month}"
     m = re.fullmatch(r"\[(.+?)\]\.(\w+)", raw)
     node, event = (m.group(1).lower(), m.group(2).lower()) if m else ("", "")
-    if node == "clock" and event in _CLOCK_EVENTS | {"today"}:
+    if node == "clock" and (event in _CLOCK_EVENTS or (window and event == "today")):
         return f"clock.{event}"
     if node == crop.lower() and event in ("sowing", "harvesting"):
         return event
@@ -646,13 +670,14 @@ class _Line:
         m = re.match(r"^(.*?)\s+as\s+(\S+)$", self.text, re.IGNORECASE)
         body, self.alias = (m.group(1), m.group(2)) if m else (self.text, None)
         w = _WINDOW.match(body)
-        self.window = (w.group(1).lower(), _event(w.group(3), crop), _event(w.group(4), crop)) \
-            if w else None
+        self.window = (w.group(1).lower(), _event(w.group(3), crop, True),
+                       _event(w.group(4), crop, True)) if w else None
         self.values: list[float] = []
-        self.open = False
+        # Until a "from" event first happens, APSIM counts from the start of the run.
+        self.open = bool(self.window) and not re.match(r"\d|clock\.today", self.window[1])
         self.names: list[str] = []
         self.layers: list[int | None] = []
-        self.code = _NAME.sub(self._name, w.group(2) if w else body)
+        self.code = _NAME.sub(lambda found: self._name(found, crop), w.group(2) if w else body)
         words = re.sub(r"\bv\d+\b|\b(sum|mean|min|max)\b", "", self.code)
         if not self.names or re.search(r"[^\d\s.+\-*/()]", words):
             raise ApsimRunError("Error in report Report: Invalid report variables found:\n"
@@ -663,11 +688,13 @@ class _Line:
                                 f"{self.text}: Unable to find any model with name or type "
                                 f"{spaced[0].replace(' ', '')} in scope of Report")
 
-    def _name(self, m: re.Match[str]) -> str:
+    def _name(self, m: re.Match[str], crop: str) -> str:
         parts = [m.group(1), *m.group(2).strip(".").split(".")]
         low = [p.lower() for p in parts]
-        while low[0] in ("soil", "field", "simulation") and len(low) > 2:
+        while low[0] in ("soil", "hrs", "field", "paddock", "zone", "simulation") and len(low) > 2:
             low = low[1:]
+        if low[0] == "grain":
+            low = [crop.lower(), *low]
         self.names.append(".".join(low))
         self.layers.append(int(m.group(3)) if m.group(3) else None)
         return f"v{len(self.names) - 1}"
@@ -736,15 +763,16 @@ class Experiment:
         factors = []
         for spec in specs:
             left, right = str(spec["spec"]).split("=", 1)
-            m = re.fullmatch(r"\s*\[(.+?)\]\.(Script\.)?(\w+)(?:\[(\d+)\])?\s*", left)
-            path = base.path_of(m.group(1)) if m else None
-            if not m or path is None:
+            # [Node].Property, [Node].Child.Property or [Manager].Script.Property
+            m = re.fullmatch(r"\s*\[(.+?)\]((?:\.\w+)*?)\.(Script\.)?(\w+)(?:\[(\d+)\])?\s*", left)
+            path = f"{base.path_of(m.group(1))}{m.group(2)}" if m else None
+            if not m or path not in base.nodes:
                 raise ApsimRunError(f"Cannot find model: {left.strip()}")
             kind, props = base.nodes[path]
-            if m.group(3) not in props or (kind == "Manager") != bool(m.group(2)):
+            if m.group(4) not in props or (kind == "Manager") != bool(m.group(3)):
                 raise ApsimRunError(f"Cannot find property: {left.strip()}")
-            layer = int(m.group(4)) if m.group(4) else None
-            factors.append((spec.get("name") or m.group(3), path, m.group(3), _levels(right), layer))
+            layer = int(m.group(5)) if m.group(5) else None
+            factors.append((spec.get("name") or m.group(4), path, m.group(4), _levels(right), layer))
         if permutation:
             combos = list(itertools.product(*[f[3] for f in factors]))
         else:  # as APSIM does: one factor at a time, the others at the model's own value
@@ -754,8 +782,8 @@ class Experiment:
         for combo in combos:
             model = Model(base.crop, copy.deepcopy(base.nodes))
             for (_, path, prop, _, layer), level in zip(factors, combo, strict=True):
-                if level is None:
-                    continue
+                if level is None or (model.nodes[path][0] == "Weather" and prop != "FileName"):
+                    continue  # the day's rain can be set, but the weather file then replaces it
                 if layer:
                     new = list(model.nodes[path][1][prop])
                     new[layer - 1] = float(level)

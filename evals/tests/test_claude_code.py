@@ -145,6 +145,16 @@ def test_names():
         split_name("claude-opus-5-6@huge")
 
 
+def test_an_effort_the_version_lacks_is_refused():
+    from apsim_evals.provider import ClaudeCode
+
+    for name in ("claude-opus-4-6@max", "claude-haiku-4-5", "claude-not-listed@xhigh"):
+        ClaudeCode(name)
+    for name in ("claude-opus-4-6@xhigh", "claude-haiku-4-5@high"):
+        with pytest.raises(ValueError, match="effort"):
+            ClaudeCode(name)
+
+
 def test_a_cut_result_still_counts_as_a_success():
     assert claude_code.read_result('{"ok": true, "rows": [1, 2', False)["ok"] is True
     assert claude_code.read_result('{"ok": false, "error": "no"}', False)["ok"] is False

@@ -386,6 +386,29 @@ def test_prepare_source_file_absolutises_relative_weather(tmp_path):
         "FileName"] == "Dalby.met"  # the user's file is untouched
 
 
+def test_weather_files_listed_in_a_factor_are_made_absolute():
+    tree = {"Children": [
+        {"$type": "Models.Factorial.Factor, Models",
+         "Specification": "[Weather].FileName = a.met, %root%/b.met"},
+        {"$type": "Models.Factorial.CompositeFactor, Models",
+         "Specifications": ["[Weather].FileName = c.met", "[Sow].Script.Population = 4, 8"]},
+        {"$type": "Models.Factorial.Factor, Models", "Specification": None}]}
+    assert engine._absolutise_weather_files(tree, "/models") == 2
+    factor, composite, empty = tree["Children"]
+    assert factor["Specification"] == (
+        f"[Weather].FileName = {os.path.normpath('/models/a.met')}, %root%/b.met")
+    assert composite["Specifications"] == [
+        f"[Weather].FileName = {os.path.normpath('/models/c.met')}", "[Sow].Script.Population = 4, 8"]
+    assert empty["Specification"] is None
+
+
+def test_observed_data_files_are_made_absolute():
+    node = {"$type": "Models.PostSimulationTools.ExcelInput, Models",
+            "FileNames": ["Observed.xlsx", "%root%/b.xlsx"]}
+    assert engine._absolutise_weather_files({"Children": [node]}, "/models") == 1
+    assert node["FileNames"] == [os.path.normpath("/models/Observed.xlsx"), "%root%/b.xlsx"]
+
+
 def test_prepare_source_file_leaves_absolute_and_root_alone(tmp_path):
     import json
 

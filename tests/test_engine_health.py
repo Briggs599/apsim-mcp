@@ -178,6 +178,17 @@ def test_run_points_limits_each_site_and_keeps_root_cause(monkeypatch):
         assert r["ok"] is False and _CAUSE in r["error"] and len(r["error"]) <= 700
 
 
+def test_run_points_skips_values_json_cannot_hold(monkeypatch):
+    pd = pytest.importorskip("pandas")
+    monkeypatch.setattr(engine, "ensure_engine", lambda: None)
+    monkeypatch.setattr(engine, "load_model", lambda *a, **k: (_RunRecorder(), None))
+    monkeypatch.setattr(engine, "set_weather_web", lambda *a, **k: {"start": 1990, "end": 2000})
+    monkeypatch.setattr(engine, "results_frame", lambda *a, **k: pd.DataFrame(
+        {"Yield": [float("inf"), float("nan"), 2.0]}))
+    row = engine.run_points("Wheat", [{"lat": -27.2, "lon": 151.3}], "Yield", with_soil=False)[0]
+    assert row["Yield"] == 2.0 and row["n_rows"] == 1, row
+
+
 # --- engine_version / _engine_label (N8) ------------------------------------
 def _fake_version(monkeypatch, result="APSIM 2026.7.8065.0"):
     calls: list = []

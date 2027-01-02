@@ -254,6 +254,33 @@ def test_edit_changes_as_json_string(reg, monkeypatch):
     assert r.is_error is False and seen == {"Start": "1990-01-01"}
 
 
+def test_edit_reads_a_json_list_inside_changes(reg, monkeypatch):
+    seen = {}
+    _wire(monkeypatch, edit_by_path=lambda m, path, changes, replace=False: seen.update(changes))
+    run(_open_and("edit", {"node_path": ".Simulations.Simulation.Field.Report", "changes": {
+        "A": "[0.3, 0.4]", "B": "[Clock].Today", "C": "80"}}))
+    assert seen == {"A": [0.3, 0.4], "B": "[Clock].Today", "C": "80"}
+
+
+def test_null_optional_arguments_mean_the_default(reg, monkeypatch):
+    frame = pytest.importorskip("pandas").DataFrame({"Yield": [1.0, 3.0]})
+    _wire(monkeypatch, results_frame=lambda m, report_name=None: frame,
+          run_model=lambda m: frame)
+
+    async def go():
+        async with Client(build_server()) as c:
+            sid = (await c.call_tool("open_model", {"source": "Maize"})).structured_content["session_id"]
+            await c.call_tool("run_model", {"session_id": sid, "factors": None, "permutation": None})
+            tool = next(t for t in await c.list_tools() if t.name == "read_output")
+            nulls = dict.fromkeys(tool.input_schema["properties"])
+            return await c.call_tool("read_output", {**nulls, "session_id": sid, "run_id": 1},
+                                     raise_on_error=False)
+
+    r = run(go())
+    assert r.is_error is False, r.content
+    assert r.structured_content["mode"] == "summary"
+
+
 def test_string_params_are_never_json_parsed(reg, monkeypatch):
     seen = {}
     _wire(monkeypatch, edit_by_path=lambda m, path, changes, replace=False: seen.update(p=path))

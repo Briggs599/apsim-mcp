@@ -88,6 +88,8 @@ def date_column(frame: Any, columns: Sequence[str]) -> Optional[str]:
         dates = [c for c in columns if pdt.is_datetime64_any_dtype(frame[c].dtype)]
         if dates:
             return next((c for c in dates if c.lower().endswith("today")), dates[0])
+        # a number such as RainToDate would be read as nanoseconds since 1970
+        columns = [c for c in columns if not pdt.is_numeric_dtype(frame[c].dtype)]
     return next((c for c in columns if c.lower().endswith("today") or "date" in c.lower()), None)
 
 

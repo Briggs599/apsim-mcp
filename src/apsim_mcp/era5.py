@@ -13,10 +13,11 @@ vapour pressure, so the file has no ``vp`` column.
 
 Terms:
 * The data is CC BY 4.0. Credit both Copernicus and Open-Meteo (see ``ATTRIBUTION``).
-* Open-Meteo's free API is for non-commercial use only, up to 10,000 calls a day. For
-  commercial use, buy an Open-Meteo API key and set ``OPEN_METEO_API_KEY``: requests then
-  go to the customer server. The key goes into the request URL only and is never logged,
-  returned or included in an error message.
+* Open-Meteo's free API is for non-commercial use only, up to 10,000 calls a day, and 30
+  years for one site counts as about 310 calls (variables / 10 x days / 14). For commercial
+  use, buy an Open-Meteo API key and set ``OPEN_METEO_API_KEY``: requests then go to the
+  customer server. The key goes into the request URL only and is never logged, returned or
+  included in an error message.
 
 Docs: https://open-meteo.com/en/docs/historical-weather-api and
 https://open-meteo.com/en/terms

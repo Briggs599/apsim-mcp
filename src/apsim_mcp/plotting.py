@@ -23,6 +23,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any, Optional, Union
 
+from . import frames
 from .engine import REINSTALL
 
 KINDS = ("line", "box", "scatter", "bar", "cdf")
@@ -102,6 +103,8 @@ def axis_label(col: str) -> str:
             base = name[: -len(suffix)]
             return f"{_tidy(base + '_')} ({unit})"
     unit = _UNITS_BY_NAME.get(low.rsplit(".", 1)[-1])
+    if low.endswith("surfaceorganicmatter.wt"):
+        unit = "kg/ha"       # plant organs are in g/m²
     shown = _tidy(name) if "." not in name else name
     return f"{shown} ({unit})" if unit else shown
 
@@ -134,26 +137,16 @@ def sort_key(v: Any) -> tuple:
 
 
 def _level(v: Any) -> str:
-    """Display form of a group level: 80.0 -> '80', '80' -> '80', 'dry' -> 'dry'."""
+    """Display form of a group level: 80.0 -> '80', '80' -> '80', 'dry' -> 'dry'. Missing is
+    'not set': a run that changes one factor at a time leaves the other factors empty."""
+    if v is None:
+        return "not set"
     f = _num(v)
     if f is not None and f.is_integer() and abs(f) < 1e15:
         return str(int(f))
     if f is not None:
         return f"{f:g}"
     return str(v)
-
-
-def find_date_column(columns: Sequence[str]) -> Optional[str]:
-    """The first column that looks like a date: Clock.Today, Date, *Today, *date*."""
-    cols = [str(c) for c in columns]
-    for c in cols:
-        if c.lower() in ("clock.today", "today", "date"):
-            return c
-    for c in cols:
-        lc = c.lower()
-        if lc.endswith("today") or "date" in lc:
-            return c
-    return None
 
 
 def _missing_error(missing: list[str], cols: list[str]) -> PlotError:
@@ -196,12 +189,13 @@ def _render(frame, kind, y, x, group_by, title, formats) -> Chart:
             raise PlotError(f"format must be png or svg, got {fmt!r}.")
 
     try:
-        import matplotlib  # noqa: F401
+        import matplotlib
         import pandas as pd
         from matplotlib.backends.backend_agg import FigureCanvasAgg
         from matplotlib.figure import Figure
     except ImportError as e:
         raise PlotUnavailable(INSTALL_HINT) from e
+    matplotlib.rcParams["text.parse_math"] = False  # "$" in a title or a level is a dollar sign
 
     if frame is None or not hasattr(frame, "columns"):
         raise PlotError("the table has no data.")
@@ -210,7 +204,7 @@ def _render(frame, kind, y, x, group_by, title, formats) -> Chart:
 
     # Work out x for each kind.
     if kind == "line" and not x:
-        x = find_date_column(cols)
+        x = frames.date_column(frames.tidy(frame)[0], cols)
         if x is None:
             raise PlotError("line needs x: no date column found (such as Clock.Today). "
                             "Pass x, or add [Clock].Today to the report.")
@@ -247,7 +241,8 @@ def _render(frame, kind, y, x, group_by, title, formats) -> Chart:
 
     # Groups, ordered so that numeric levels ("0", "40", "160") sort by value.
     if gb:
-        keys = df[gb].astype(object).apply(tuple, axis=1)
+        # None for every missing level: one NaN is not equal to another
+        keys = df[gb].astype(object).where(df[gb].notna(), None).apply(tuple, axis=1)
         levels = sorted(set(keys), key=lambda t: tuple(sort_key(v) for v in t))
         if len(levels) > MAX_GROUPS:
             raise PlotError(f"{len(levels)} groups in {gb}: at most {MAX_GROUPS} fit on one "
@@ -430,7 +425,7 @@ def _r(v: Any) -> Optional[float]:
         f = float(v)
     except (TypeError, ValueError):
         return None
-    return None if math.isnan(f) else round(f, 4)
+    return None if math.isnan(f) else float(f"{f:.7g}")
 
 
 def _draw_lines(ax, groups, labels, x, y) -> list[dict[str, Any]]:
@@ -455,6 +450,14 @@ def _draw_scatter(ax, groups, labels, x, y) -> list[dict[str, Any]]:
                    alpha=0.9, label=lab, zorder=3)
         out.append({"group": lab, "n": int(len(g)), "mean": _r(g[y].mean())})
     return out
+
+
+def _category_ticks(ax: Any, pos: list[int], labels: list[str]) -> None:
+    """Name the boxes or bars, slanted when the names would run into each other."""
+    ax.set_xticks(pos, labels if labels != ["all"] else [""])
+    if len(labels) * max(len(s) for s in labels) > 90:
+        for t in ax.get_xticklabels():
+            t.set(rotation=40, ha="right", rotation_mode="anchor")
 
 
 def _draw_box(ax, groups, labels, y) -> list[dict[str, Any]]:
@@ -487,7 +490,7 @@ def _draw_box(ax, groups, labels, y) -> list[dict[str, Any]]:
         q1, q3 = np.percentile(d, [25, 75])
         out.append({"group": lab, "n": int(len(d)), "median": _r(med), "p25": _r(q1),
                     "p75": _r(q3), "min": _r(d.min()), "max": _r(d.max())})
-    ax.set_xticks(pos, labels if len(labels) > 1 or labels != ["all"] else [""])
+    _category_ticks(ax, pos, labels)
     ax.set_xlim(0.4, len(data) + 0.75)
     return out
 
@@ -501,7 +504,7 @@ def _draw_bar(ax, groups, labels, y) -> list[dict[str, Any]]:
         ax.annotate(_fmt(m), (p, m), xytext=(0, 3 if m >= 0 else -3),
                     textcoords="offset points", ha="center",
                     va="bottom" if m >= 0 else "top", fontsize=8.5, color=_INK)
-    ax.set_xticks(pos, labels if labels != ["all"] else [""])
+    _category_ticks(ax, pos, labels)
     ax.axhline(0, color=_RULE, linewidth=0.8, zorder=1)
     ax.margins(y=0.08)
     return [{"group": lab, "n": int(len(g)), "mean": _r(m)}

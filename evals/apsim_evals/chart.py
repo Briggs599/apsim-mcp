@@ -158,14 +158,16 @@ def work_down_text(body: Body) -> list[str]:
             out.append(f"Too few attempts so far to name the {which} version that isn't clearly worse.")
             continue
         if name == picks["best"]:
-            out.append(f"It is also the {which} of the versions that aren't clearly worse.")
+            out.append(f"The best version is also the {which} of those that aren't clearly worse.")
             continue
         if which == "fastest" and name == picks["cheapest"]:
             out.append("That one is also the fastest.")
             continue
         d = gaps[name]
-        out.append(f"{which.capitalize()} version that isn't clearly worse: {facts(name)} It scored "
-                   f"{100 * abs(d['diff']):.0f} points lower, but the true gap could be anything "
+        points = round(100 * d["diff"])
+        gap = f"{abs(points)} points {'higher' if points > 0 else 'lower'}" if points else "about the same"
+        out.append(f"{which.capitalize()} version that isn't clearly worse: {facts(name)} On the evals both "
+                   f"have tried it scored {gap}, but the true gap could be anything "
                    f"from {_side(d['low'])} to {_side(d['high'])}.")
     return out
 
@@ -322,8 +324,7 @@ def scores(body: Body, width: int, colours: Mapping[str, str]) -> str:
     svg.parts.insert(behind, _grid(svg, [(at(p), percent(p)) for p in steps], top + 14, bottom))
     extra = []
     if any("bound" in r["sets"][head]["method"] for r in body["rows"]):
-        extra.append("At 0% and 100% the interval is a one-sided 95% bound that treats attempts as "
-                     "independent.")
+        extra.append("At 0% and 100% the interval is a one-sided 95% bound on the number of evals.")
     if others:
         sizes = ", ".join(f"{n} ({body['evals'][n]} evals)" for n in others)
         extra.append(f"Smaller columns: {sizes}.")

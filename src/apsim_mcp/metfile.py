@@ -127,6 +127,17 @@ def year_range(text: str) -> Optional[tuple[int, int]]:
     return (min(years), max(years)) if years else None
 
 
+def day_range(path: str) -> Optional[tuple[_dt.date, _dt.date]]:
+    """First and last day in a .met file, or None."""
+    with open(path, encoding="utf-8", errors="replace") as f:
+        lines = f.read().splitlines()
+    found = _find_columns(lines)
+    if found is None:
+        return None
+    days = [d for ln in lines[found[0] + 1:] if (d := _row_date(found[1], ln.split()))]
+    return (min(days), max(days)) if days else None
+
+
 def fix_tav_amp(text: str) -> tuple[str, Optional[float], Optional[float]]:
     """Recompute ``tav`` and ``amp`` and write them into the header.
 
@@ -186,7 +197,7 @@ def has_weather_columns(text: str) -> bool:
 
 
 def fill_value_days(path: str, years: Optional[tuple[int, int]] = None) -> dict[str, int]:
-    """Days on which radn, maxt, mint or rain holds a no-data fill value (-99 or below), in
+    """Days on which radn, maxt, mint or rain holds a no-data value (NaN, or -99 or below), in
     ``years`` (first, last) if given."""
     names: list[str] = []
     out: dict[str, int] = {}
@@ -199,12 +210,13 @@ def fill_value_days(path: str, years: Optional[tuple[int, int]] = None) -> dict[
                     names = low
                 continue
             row = dict(zip(names, parts, strict=False))
-            if years and row.get("year", "").isdigit() and not years[0] <= int(row["year"]) <= years[1]:
+            year = row.get("year") or row.get("date", "")[:4]
+            if years and year.isdigit() and not years[0] <= int(year) <= years[1]:
                 continue
             for name, text in row.items():
                 if name in ("radn", "maxt", "mint", "rain"):
                     try:
-                        if float(text) <= -99:
+                        if not float(text) > -99:  # also true for NaN
                             out[name] = out.get(name, 0) + 1
                     except ValueError:
                         pass

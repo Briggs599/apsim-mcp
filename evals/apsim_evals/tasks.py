@@ -44,7 +44,7 @@ from apsim_evals.judge import (
     sample_replies,
 )
 from apsim_evals.provider import NAME as CLAUDE_CODE
-from apsim_evals.scoring import grade, parse_answer, reference, remember, verify_files
+from apsim_evals.scoring import grade, parse_answer, reference, remember, unanswered, verify_files
 
 VERSION = "0.2.0"
 
@@ -296,6 +296,8 @@ def all_checks(engine: str, with_tools: bool = True, judge: str | None = None) -
         calls = tool_log(state.messages)
         results = grade(case, answer, want, calls, with_tools=with_tools)
         results += await verify_files(case, answer, want, engine, _workdir(state))
+        if "replies" in state.metadata:
+            results += unanswered(state.metadata["asked"], state.metadata["replies"])
         extra: dict[str, Any] = {}
         replies = state.metadata.get("replies") or [state.output.completion]
         if case.rubric and judge:

@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 338" width="720" height="338" role="img" aria-label="Share of evals that Claude passed. Claude Opus 5.6: 34 of 34 regression, 46 of 48 hill-climb, 29 of 32 frontier; Claude Haiku 5.5: 32 of 34 regression, 36 of 48 hill-climb, 5 of 32 frontier." font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<rect width="720" height="338" fill="#0d1117"/>
+<text x="20" y="34" font-size="18" font-weight="600" fill="#efefef">Share of evals that Claude passed</text>
+<rect x="20.0" y="52" width="12" height="12" rx="3" fill="#338ced"/>
+<text x="38.0" y="62.5" font-size="13" fill="#efefef">Claude Opus 5.6</text>
+<rect x="170.0" y="52" width="12" height="12" rx="3" fill="#e76624"/>
+<text x="188.0" y="62.5" font-size="13" fill="#efefef">Claude Haiku 5.5</text>
+<line x1="190.0" y1="88" x2="190.0" y2="304" stroke="#474747"/>
+<text x="190.0" y="322" font-size="12" text-anchor="middle" fill="#9c9c9c">0%</text>
+<line x1="307.5" y1="88" x2="307.5" y2="304" stroke="#303030"/>
+<text x="307.5" y="322" font-size="12" text-anchor="middle" fill="#9c9c9c">25%</text>
+<line x1="425.0" y1="88" x2="425.0" y2="304" stroke="#303030"/>
+<text x="425.0" y="322" font-size="12" text-anchor="middle" fill="#9c9c9c">50%</text>
+<line x1="542.5" y1="88" x2="542.5" y2="304" stroke="#303030"/>
+<text x="542.5" y="322" font-size="12" text-anchor="middle" fill="#9c9c9c">75%</text>
+<line x1="660.0" y1="88" x2="660.0" y2="304" stroke="#303030"/>
+<text x="660.0" y="322" font-size="12" text-anchor="middle" fill="#9c9c9c">100%</text>
+<text x="20" y="119" font-size="14" font-weight="600" fill="#efefef">Regression</text>
+<text x="20" y="137" font-size="12" fill="#9c9c9c">34 evals, basic jobs</text>
+<path d="M190,103h466.0a4,4 0 0 1 4,4v12a4,4 0 0 1 -4,4h-466.0z" fill="#338ced"/>
+<text x="667.0" y="117.5" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" paint-order="stroke">100%</text>
+<path d="M190,125h438.4a4,4 0 0 1 4,4v12a4,4 0 0 1 -4,4h-438.4z" fill="#e76624"/>
+<text x="639.4" y="139.5" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" paint-order="stroke">94%</text>
+<text x="20" y="191" font-size="14" font-weight="600" fill="#efefef">Hill-climb</text>
+<text x="20" y="209" font-size="12" fill="#9c9c9c">48 evals, harder jobs</text>
+<path d="M190,175h446.4a4,4 0 0 1 4,4v12a4,4 0 0 1 -4,4h-446.4z" fill="#338ced"/>
+<text x="647.4" y="189.5" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" paint-order="stroke">96%</text>
+<path d="M190,197h348.5a4,4 0 0 1 4,4v12a4,4 0 0 1 -4,4h-348.5z" fill="#e76624"/>
+<text x="549.5" y="211.5" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" paint-order="stroke">75%</text>
+<text x="20" y="263" font-size="14" font-weight="600" fill="#efefef">Frontier</text>
+<text x="20" y="281" font-size="12" fill="#9c9c9c">32 evals, the hardest jobs</text>
+<path d="M190,247h421.9a4,4 0 0 1 4,4v12a4,4 0 0 1 -4,4h-421.9z" fill="#338ced"/>
+<text x="622.9" y="261.5" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" paint-order="stroke">91%</text>
+<path d="M190,269h69.4a4,4 0 0 1 4,4v12a4,4 0 0 1 -4,4h-69.4z" fill="#e76624"/>
+<text x="270.4" y="283.5" font-size="13" fill="#efefef" stroke="#0d1117" stroke-width="4" paint-order="stroke">16%</text>
+</svg>

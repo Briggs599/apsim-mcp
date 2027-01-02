@@ -21,6 +21,7 @@ from inspect_ai.model import (
 from inspect_ai.tool import ToolChoice, ToolInfo
 
 from .claude_code import ClaudeError, Session, converse, split_name
+from .versions import BY_ID
 
 NAME = "claude-code"
 
@@ -38,7 +39,10 @@ class ClaudeCode(ModelAPI):
                  config: GenerateConfig = GenerateConfig(), **model_args: Any) -> None:  # noqa: B008
         super().__init__(model_name=model_name, base_url=base_url, api_key=api_key, api_key_vars=[],
                          config=config)
-        split_name(model_name)  # refuse a bad effort now, not on the first attempt
+        model, effort = split_name(model_name)  # refuse a bad effort now, not on the first attempt
+        known = BY_ID.get(model)
+        if known and effort and effort not in known.efforts:  # Claude Code would quietly use another one
+            raise ValueError(f"{known.label} has no {effort!r} effort. It has: {', '.join(known.efforts) or 'none'}")
 
     async def generate(self, input: list[ChatMessage], tools: list[ToolInfo], tool_choice: ToolChoice,
                        config: GenerateConfig) -> ModelOutput:

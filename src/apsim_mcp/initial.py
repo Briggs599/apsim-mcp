@@ -249,7 +249,7 @@ def water_layers(
     else:
         if paw_mm < 0:
             raise ValueError(f"water_mm must be 0 or more, got {paw_mm:g}.")
-        if paw_mm > cap + 1e-6:
+        if paw_mm > cap + 0.0501:  # PAWC is reported to 0.1 mm, so take that number back
             raise ValueError(f"water_mm {paw_mm:g} is more than this soil can hold as plant "
                              f"available water in {where} (PAWC {cap:.1f} mm).")
         target = min(paw_mm, cap)

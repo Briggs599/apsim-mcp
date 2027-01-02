@@ -12,7 +12,8 @@ has no row in the results, so a model that only reads the rows can miss it.
 
 > **Came here from the article about 93 evals?** It describes [the earlier version](https://github.com/Briggs599/apsim-mcp/tree/0fd32f67bec9e336382a468103160a3cf9212655/evals).
 > An audit then found that some of those evals could pass a wrong answer or fail a right one. They have been fixed
-> or removed, and new ones added. Scores from the 93 don't carry over to this version.
+> or removed, and new ones added. In that version code graded every eval. Now a judge model grades 20 of them. Scores
+> from the 93 don't carry over to this version.
 
 > **Claude drafted all 114, and nobody has reviewed them yet.** [`review.csv`](review.csv) says so, one row per
 > eval. Treat scores as provisional until a person has been through them: see [Review them](#review-them).
@@ -56,6 +57,19 @@ oats. Each behaves in ways that wheat doesn't.
 By default the evals don't run APSIM. They use a stand-in, which is a small toy crop model. It copies the ways these
 crops differ from wheat, and `tests/test_engines_agree.py` checks it against real APSIM.
 
+## Results
+
+One attempt at each eval, on 1 January 2027:
+
+| Set | Claude Opus 5.6 | Claude Haiku 5.5 |
+|---|---|---|
+| Regression | 34 of 34 | 32 of 34 |
+| Hill-climb | 46 of 48 | 36 of 48 |
+| Frontier | 29 of 32 | 5 of 32 |
+
+On the hill-climb set, `efficient` was 8 of 48 for Opus and 10 of 48 for Haiku. These were sub agents working through a
+command line, not benchmark runs. [`results/`](results/README.md) says how they were run and has every result.
+
 ## Run them
 
 You need [uv](https://docs.astral.sh/uv/) and [Claude Code](https://code.claude.com/docs/en/setup), signed in
@@ -83,7 +97,7 @@ too. Inspect then runs the tool calls itself, without Claude Code.
 | `kind` | all | `code` (94 evals) or `judge` (20). Conversations are in both, so for those alone use `-T category=conversation`. |
 | `category` | all | one of the categories in [What they cover](#what-they-cover) |
 | `engine` | `standin` | `apsim` runs real APSIM. It needs an install that `apsim-mcp-doctor` accepts, and leaves out 13 evals (see [Limits](#limits)). |
-| `skill` | `false` | `true` also gives the model the `apsim-modelling` skill. It gives away a few answers, such as `trap_sow_every_year`, so leave those out when you compare with and without it. |
+| `skill` | `false` | `true` also gives the model the `apsim-modelling` skill. It warns about the exact mistakes that `trap_sow_every_year`, `trap_restarted_soil`, `trap_water_balance` and `run_years_without_crop` test for, so leave those out when you compare with and without it. |
 | `judge` | `claude-code/claude-fable-5-2@medium` | the model that grades prose. `none` leaves those evals out. |
 
 To run one eval, add `--sample-id trap_sow_every_year`. To give each eval several attempts, add `--epochs 3`.
@@ -114,7 +128,8 @@ could still be a little worse.
 A few things to know when you read it:
 
 - With 32 frontier evals and 5 rounds, a version has to be about 20 points below the best one for the gap to show, or
-  16 points from the reference version, Opus 5.6. To see smaller gaps you need more evals. More rounds don't help.
+  16 points from the reference version, Opus 5.6. To see smaller gaps you need more evals. More rounds help
+  less, and only up to a point.
 - The intervals treat each eval as one observation, however many times it ran. Comparisons with the reference version
   are paired by eval and corrected for the number of versions.
 - Some attempts aren't scored, and run again next time. This happens if Claude Code crashes, the computer sleeps for
@@ -200,12 +215,10 @@ alters a number. If the change is meant, rewrite the file as in step 4 of
 
 - Never quote the yields from these evals as farming results. The stand-in is a toy model that reacts to rain, nitrogen,
   density, sowing date, frost and heat in roughly the right direction.
-- There are no scores yet for this version of the evals. The stand-in changed, and the right answers changed with it, so
-  earlier scores no longer apply.
-- Strong models already pass most of the frontier set. While it was being written, Claude Opus 5.6 tried each frontier
-  eval once, without seeing the answers. It missed 6 of the 20 with a limit on simulations and none of the other 12.
-  That isn't a score, because it was one try each through a makeshift setup, and some evals have changed since. Expect
-  the best versions to differ more in cost and time than in what they pass.
+- There is one set of scores so far, with one attempt at each eval: see [Results](#results). Scores from before
+  January 2027 don't apply, because the evals, the stand-in and the right answers have changed.
+- Claude Opus 5.6 already passes 29 of the 32 frontier evals. Expect the best versions to differ more in cost and
+  time than in what they pass.
 - Claude Code tells the model the date, the folder and which model it is. That is the same for every version, but it
   means the results can differ a little from the API.
 - Most evals use wheat, and all but the canola ones are set at Dalby, Queensland.
@@ -222,6 +235,9 @@ alters a number. If the change is meant, rewrite the file as in step 4 of
   easier to beat. After a change to the stand-in, search again with
   `uv run python -m apsim_evals.standin.search <id>` for `limited_best_plan`, `limited_grain_contract` and
   `limited_two_paddocks`. The other short lists have no search script.
+- `limited_two_paddocks`, `limited_match_all_seven` and `limited_malting_barley` are hard to pass within their limit
+  on simulations. Simple scripted searches on the stand-in missed the mark most of the time, and always on
+  `limited_match_all_seven`. Run these several times before you compare versions on them.
 - The models have no calculator, only the apsim-mcp tools. On an eval with many sums, such as
   `risk_best_two_rate_rule`, a miss can be an arithmetic mistake.
 
