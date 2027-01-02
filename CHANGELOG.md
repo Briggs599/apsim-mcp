@@ -38,6 +38,15 @@ These matter only if you installed from GitHub before this release. Most of them
 - Downloaded weather files had the wrong `amp` value.
 - `n_response` could report a plateau when yield was still rising at the top rate.
 - `save_model` left the session tied to the saved file, so later edits and runs changed that file.
+- A second factorial in the same session also returned treatments from the first one.
+- A factor with a range and another level, such as `0 to 100 step 50, 200`, dropped the other level. APSIM reads only the range.
+- SoilGrids soils could start with no soil microbes, which cut the nitrogen they release. They also lost their clay, sand and silt, had too much carbon, and drained at the same rate whatever the texture.
+- `n_response` fitted every season with the curve that suited the average, so the range of best rates across seasons was too wide.
+- `compare_runs` could match seasons on a column such as `day_of_year`, because its name ends in "year".
+- `edit` reported a change to a report's events that hadn't happened. It now points to `add_output`.
+- In a file with several simulations, changing one report also changed the others with the same name.
+- A `.met` file with `NaN` for missing days was accepted without a warning.
+- The `yield_at_locations` prompt could average a daily report, which made canola yields about 20 times too low.
 
 Several of these were first reported in the Mage4564/apsim-mcp fork. Thank you.
 
@@ -45,6 +54,6 @@ Several of these were first reported in the Mage4564/apsim-mcp fork. Thank you.
 
 - `inspect(node_type=...)` accepts only a plain class name. apsimNGpy passes a name it doesn't know to `eval`, so a crafted value could run code on your computer.
 - If you set `APSIM_MCP_UPLOAD_DIR`, it now also covers weather files, including those named inside a model.
-- With `--http`, requests addressed to another host name are refused, so a web page can't reach the server through your browser.
+- With `--http`, requests addressed to another host name are refused, also with `--host 0.0.0.0`, so a web page can't reach the server through your browser.
 
 [0.1.0]: https://github.com/Briggs599/apsim-mcp/releases/tag/v0.1.0

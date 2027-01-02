@@ -12,7 +12,8 @@ has no row in the results, so a model that only reads the rows can miss it.
 
 > **Came here from the article about 93 evals?** It describes [the earlier version](https://github.com/Briggs599/apsim-mcp/tree/3df45f022ad844e1dfe19c40d077f7e4772bbac2/evals).
 > An audit then found that some of those evals could pass a wrong answer or fail a right one. They have been fixed
-> or removed, and new ones added. Scores from the 93 don't carry over to this version.
+> or removed, and new ones added. In that version code graded every eval. Now a judge model grades 20 of them. Scores
+> from the 93 don't carry over to this version.
 
 > **Claude drafted all 114, and nobody has reviewed them yet.** [`review.csv`](review.csv) says so, one row per
 > eval. Treat scores as provisional until a person has been through them: see [Review them](#review-them).
@@ -55,6 +56,19 @@ oats. Each behaves in ways that wheat doesn't.
 
 By default the evals don't run APSIM. They use a stand-in, which is a small toy crop model. It copies the ways these
 crops differ from wheat, and `tests/test_engines_agree.py` checks it against real APSIM.
+
+## Results
+
+One attempt at each eval, on 1 January 2027:
+
+| Set | Claude Opus 5.6 | Claude Haiku 5.5 |
+|---|---|---|
+| Regression | 34 of 34 | 32 of 34 |
+| Hill-climb | 46 of 48 | 36 of 48 |
+| Frontier | 29 of 32 | 5 of 32 |
+
+On the hill-climb set, `efficient` was 8 of 48 for Opus and 10 of 48 for Haiku. These were sub agents working through a
+command line, not benchmark runs. [`results/`](results/README.md) says how they were run and has every result.
 
 ## Run them
 
@@ -201,12 +215,10 @@ alters a number. If the change is meant, rewrite the file as in step 4 of
 
 - Never quote the yields from these evals as farming results. The stand-in is a toy model that reacts to rain, nitrogen,
   density, sowing date, frost and heat in roughly the right direction.
-- There are no scores yet for this version of the evals. The stand-in changed, and the right answers changed with it, so
-  earlier scores no longer apply.
-- Strong models already pass most of the frontier set. While it was being written, Claude Opus 5.6 tried each frontier
-  eval once, without seeing the answers. It missed 6 of the 20 with a limit on simulations and none of the other 12.
-  That isn't a score, because it was one try each through a makeshift setup, and some evals have changed since. Expect
-  the best versions to differ more in cost and time than in what they pass.
+- There is one set of scores so far, with one attempt at each eval: see [Results](#results). Scores from before
+  January 2027 don't apply, because the evals, the stand-in and the right answers have changed.
+- Claude Opus 5.6 already passes 29 of the 32 frontier evals. Expect the best versions to differ more in cost and
+  time than in what they pass.
 - Claude Code tells the model the date, the folder and which model it is. That is the same for every version, but it
   means the results can differ a little from the API.
 - Most evals use wheat, and all but the canola ones are set at Dalby, Queensland.

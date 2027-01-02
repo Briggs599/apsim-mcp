@@ -289,3 +289,27 @@ Apache-2.0. See [LICENSE](https://github.com/Briggs599/apsim-mcp/blob/main/LICEN
 - [CHIRPS](https://www.chc.ucsb.edu/data/chirps) (Climate Hazards Center, UC Santa Barbara; Funk et al. 2015) for daily rainfall in Africa and the tropics, served by NOAA CoastWatch ERDDAP. Public domain.
 - [ISRIC SoilGrids](https://soilgrids.org) for global soil data.
 - USDA NRCS [SSURGO](https://www.nrcs.usda.gov/resources/data-and-reports/soil-survey-geographic-database-ssurgo) (Soil Survey Staff, public domain) for US soil survey data, through Soil Data Access.
+
+## How well Claude does
+
+Each of the 114 [evals](https://github.com/Briggs599/apsim-mcp/blob/main/evals/README.md) is a question about a crop simulation with a known right answer, or a reply that a judge model can check. Claude tried each one once, on 1 January 2027.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Briggs599/apsim-mcp/main/docs/img/eval-results-dark.svg">
+    <img src="https://raw.githubusercontent.com/Briggs599/apsim-mcp/main/docs/img/eval-results-light.svg" alt="Bar chart of the share of evals passed. Claude Opus 5.6: 100% of regression, 96% of hill-climb and 91% of frontier evals. Claude Haiku 5.5: 94%, 75% and 16%." width="100%">
+  </picture>
+</p>
+
+| Set | Claude Opus 5.6 | Claude Haiku 5.5 |
+|---|---|---|
+| Regression: basic jobs | 34 of 34 | 32 of 34 |
+| Hill-climb: harder jobs | 46 of 48 | 36 of 48 |
+| Frontier: the hardest jobs | 29 of 32 | 5 of 32 |
+| All | 109 of 114 | 73 of 114 |
+
+Opus gets the answers right but works hard for them. On the hill-climb set it stayed within the target number of tool calls in only 8 of 48 evals, so that is the score to improve next.
+
+These are early results: one attempt each, on a simplified stand-in for APSIM, run by Claude sub agents and not through the benchmark. No person has reviewed the evals yet. [How they were run, and every result](https://github.com/Briggs599/apsim-mcp/blob/main/evals/results/README.md).
+
+If you came from the article about 93 evals, it describes [an earlier version](https://github.com/Briggs599/apsim-mcp/blob/main/evals/README.md), so its scores and these can't be compared.
