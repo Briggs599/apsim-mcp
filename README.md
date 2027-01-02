@@ -292,23 +292,23 @@ Apache-2.0. See [LICENSE](https://github.com/Briggs599/apsim-mcp/blob/main/LICEN
 
 ## How well Claude does
 
-Each of the 114 [evals](https://github.com/Briggs599/apsim-mcp/blob/main/evals/README.md) asks about a crop simulation. Code checks the answer against a known right one, or a judge model checks the reply. The scores count one attempt at each eval, on 1 January 2027.
+Each of the 114 [evals](https://github.com/Briggs599/apsim-mcp/blob/main/evals/README.md) asks about a crop simulation. Code checks the answer against a known right one, or a judge model checks the reply. The scores count one attempt at each eval, on 1 and 2 January 2027.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Briggs599/apsim-mcp/main/docs/img/eval-results-dark.svg">
-    <img src="https://raw.githubusercontent.com/Briggs599/apsim-mcp/main/docs/img/eval-results-light.svg" alt="Bar chart of the share of evals passed. Claude Opus 5.6: 100% of regression, 96% of hill-climb and 91% of frontier evals. Claude Haiku 5.5: 94%, 75% and 16%." width="100%">
+    <img src="https://raw.githubusercontent.com/Briggs599/apsim-mcp/main/docs/img/eval-results-light.svg" alt="Bar chart of the share of evals passed. Claude Opus 5.6: 100% of regression, 96% of hill-climb and 91% of frontier evals. Claude Sonnet 5.6: 100%, 94% and 47%. Claude Haiku 5.5: 94%, 75% and 16%." width="100%">
   </picture>
 </p>
 
-| Set | Claude Opus 5.6 | Claude Haiku 5.5 |
-|---|---|---|
-| Regression: basic jobs | 34 of 34 | 32 of 34 |
-| Hill-climb: harder jobs | 46 of 48 | 36 of 48 |
-| Frontier: the hardest jobs | 29 of 32 | 5 of 32 |
-| All | 109 of 114 | 73 of 114 |
+| Set | Claude Opus 5.6 | Claude Sonnet 5.6 | Claude Haiku 5.5 |
+|---|---|---|---|
+| Regression: basic jobs | 34 of 34 | 34 of 34 | 32 of 34 |
+| Hill-climb: harder jobs | 46 of 48 | 45 of 48 | 36 of 48 |
+| Frontier: the hardest jobs | 29 of 32 | 15 of 32 | 5 of 32 |
+| All | 109 of 114 | 94 of 114 | 73 of 114 |
 
-Opus gets most answers right, but uses many tool calls. On the hill-climb set it passed within the target number of tool calls in only 8 of 48 evals, so that is the score to improve next.
+Opus gets most answers right, but uses many tool calls. On the hill-climb set it passed within the target number of tool calls in only 8 of 48 evals, so that is the score to improve next. Sonnet does about as well on the first two sets, with fewer tool calls. It falls behind on the 20 frontier evals that limit the number of simulations: it passed 4 of them, and Opus passed 18.
 
 These are early results: one attempt each, on a simplified stand-in for APSIM, run by Claude sub agents and not through the benchmark. No person has reviewed the evals yet. [How they were run, and every result](https://github.com/Briggs599/apsim-mcp/blob/main/evals/results/README.md).
 

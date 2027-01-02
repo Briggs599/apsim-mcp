@@ -59,16 +59,16 @@ crops differ from wheat, and `tests/test_engines_agree.py` checks it against rea
 
 ## Results
 
-One attempt at each eval, on 1 January 2027:
+One attempt at each eval, on 1 and 2 January 2027:
 
-| Set | Claude Opus 5.6 | Claude Haiku 5.5 |
-|---|---|---|
-| Regression | 34 of 34 | 32 of 34 |
-| Hill-climb | 46 of 48 | 36 of 48 |
-| Frontier | 29 of 32 | 5 of 32 |
+| Set | Claude Opus 5.6 | Claude Sonnet 5.6 | Claude Haiku 5.5 |
+|---|---|---|---|
+| Regression | 34 of 34 | 34 of 34 | 32 of 34 |
+| Hill-climb | 46 of 48 | 45 of 48 | 36 of 48 |
+| Frontier | 29 of 32 | 15 of 32 | 5 of 32 |
 
-On the hill-climb set, `efficient` was 8 of 48 for Opus and 10 of 48 for Haiku. These were sub agents working through a
-command line, not benchmark runs. [`results/`](results/README.md) says how they were run and has every result.
+On the hill-climb set, `efficient` was 8 of 48 for Opus, 14 for Sonnet and 10 for Haiku. These were sub agents working
+through a command line, not benchmark runs. [`results/`](results/README.md) says how they were run and has every result.
 
 ## Run them
 

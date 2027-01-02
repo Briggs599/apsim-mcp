@@ -12,7 +12,7 @@ chart = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(chart)
 
 
-def test_both_models_tried_the_same_evals_once():
+def test_the_models_tried_the_same_evals_once():
     with open(EVALS / "results" / "results.csv", encoding="utf-8", newline="") as fh:
         rows = [(r["model"], r["eval"]) for r in csv.DictReader(fh)]
     assert len(rows) == len(set(rows))
@@ -32,5 +32,5 @@ def test_the_readmes_give_the_same_numbers():
         text = path.read_text("utf-8")
         for name, (label, _) in chart.SETS.items():
             row = next(line for line in text.splitlines() if line.startswith(f"| {label}"))
-            assert [c.strip() for c in row.split("|")[2:4]] == [
+            assert [c.strip() for c in row.split("|")[2:2 + len(chart.MODELS)]] == [
                 "{} of {}".format(*n[m, name]) for m in chart.MODELS]
